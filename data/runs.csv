@@ -1,0 +1,62 @@
+earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,dropoff_area
+2026-06-02,4:18 PM,Chick-fil-A,EATS,37,4.34,18.01,0.0,0.0,completed,South Richmond Hill
+2026-06-02,7:13 PM,DICK'S Sporting Goods,Shop&pay,73,11.71,28.27,6.46,0.0,completed,Brooklyn
+2026-06-02,8:16 PM,AutoZone (Atlantic Ave),EATS,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
+2026-06-02,8:24 PM,New Kiku Sushi,EATS,41,4.81,22.05,5.45,0.0,completed,Brooklyn
+2026-06-03,8:22 PM,Ideal Food Basket,Shop&pay,58,9.54,23.29,7.54,0.0,completed,Glendale
+2026-06-03,9:20 PM,Chili's Grill & Bar,EATS,43,7.98,29.03,3.22,0.0,completed,Brooklyn
+2026-06-03,10:47 PM,CVS (Queens Blvd),Shop&pay,38,6.74,30.45,14.18,0.0,completed,Brooklyn
+2026-06-03,11:22 PM,Unknown (Metropolitan Ave Bklyn),EATS,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
+2026-06-03,11:23 PM,Unknown (Metropolitan Ave Bklyn),EATS,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
+2026-06-03,11:29 PM,Milk Bar - Williamsburg,EATS,36,1.44,9.28,0.0,0.0,completed,Brooklyn
+2026-06-03,11:55 PM,KOHARU Sushi & Ramen,EATS,40,6.86,26.08,10.73,0.0,completed,Astoria
+2026-06-03,12:46 AM,New Texas Fried Chicken,EATS,38,5.49,9.05,0.0,0.0,completed,Astoria
+2026-06-03,12:47 AM,Unknown (Northern Blvd Woodside),EATS,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
+2026-06-03,1:22 AM,Unknown (31st St Astoria),EATS,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
+2026-06-03,1:27 AM,Papa Johns (Woodside),EATS,20,3.49,10.05,1.89,0.0,completed,Long Island City
+2026-06-04,7:38 PM,Petco,Shop&pay,58,7.74,24.11,3.72,0.0,completed,East Elmhurst
+2026-06-04,8:38 PM,Courier Saver,Courier Saver,58,7.47,29.4,8.46,0.0,completed,Rego Park
+2026-06-04,9:32 PM,Unknown (Jamaica Ave Woodhaven),EATS,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
+2026-06-04,9:38 PM,Chili's Grill & Bar,EATS,71,6.97,16.36,2.0,0.0,completed,Howard Beach
+2026-06-04,10:45 PM,CVS (Cross Bay Blvd),Shop&pay,38,5.22,16.71,0.0,0.0,completed,Kew Gardens
+2026-06-04,11:25 PM,Raising Cane's,Order&pay,36,4.11,16.05,0.0,0.0,completed,Corona
+2026-06-04,12:05 AM,CVS (Queens Blvd),Shop&pay,43,3.42,19.42,5.29,0.0,completed,Forest Hills
+2026-06-04,12:45 AM,Shake Shack (Forest Hills),EATS,30,7.14,16.27,6.56,0.0,completed,Flushing
+2026-06-04,1:16 AM,39 Prince Cafe,EATS,4,0.27,11.68,8.85,0.0,completed,Flushing
+2026-06-04,4:24 AM,CVS (Queens Blvd),Shop&pay,40,4.78,13.03,1.87,0.0,completed,Flushing
+2026-06-04,4:49 AM,Unknown (39th Ave Flushing),EATS,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
+2026-06-04,5:00 AM,Unknown (Main St Flushing),EATS,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
+2026-06-04,5:01 AM,Yunnan Rice Noodle House,EATS,38,6.22,8.57,0.0,0.0,completed,Elmhurst
+2026-06-05,8:02 PM,Pacsun (Elmhurst),Shop&pay,77,15.21,17.67,0.0,0.0,completed,Whitestone
+2026-06-05,9:19 PM,Target (College Point),Shop&pay,49,8.75,12.18,0.0,0.0,completed,Astoria
+2026-06-05,9:59 PM,Target (22-11 31st St),Shop&pay,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
+2026-06-05,10:21 PM,Courier (Astoria→Lexington),Courier,43,6.15,14.51,2.58,7.46,completed,Manhattan
+2026-06-05,12:17 AM,Habiba Food Truck,EATS,24,3.43,12.04,0.0,0.0,completed,Woodside
+2026-06-05,12:46 AM,CVS (Queens Blvd),Shop&pay,51,5.27,19.08,0.0,0.0,completed,Brooklyn
+2026-06-05,1:20 AM,42 Hotel,Courier Saver,0,0.0,5.0,0.0,0.0,customer_canceled_paid,Brooklyn
+2026-06-05,1:21 AM,Rosas Pizza,EATS,50,8.04,16.92,5.0,0.0,completed,Maspeth
+2026-06-05,2:11 AM,McDonald's (Maspeth),EATS,24,2.68,6.66,0.0,0.0,completed,Woodside
+2026-06-05,2:28 AM,DiWine (Steinway St),EATS,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
+2026-06-05,2:37 AM,Gopuff (Astoria),EATS,27,3.52,12.37,5.0,0.0,completed,Astoria
+2026-06-05,3:17 AM,Gopuff (Tapscott St),EATS,36,18.98,31.08,4.32,0.0,completed,Brooklyn
+2026-06-06,2:46 PM,Wegmans (Flushing Ave),Shop&pay,85,10.26,35.0,0.0,0.0,completed,Brooklyn
+2026-06-06,4:39 PM,PetSmart (Canarsie),Shop&pay,78,10.11,22.65,0.0,0.0,completed,South Richmond Hill
+2026-06-06,5:52 PM,Avenue BBQ Hut,EATS,49,6.44,17.35,5.0,0.0,completed,Fresh Meadows
+2026-06-06,6:43 PM,Sup Thai Kitchen,EATS,66,16.94,59.07,5.59,0.0,completed,Arverne
+2026-06-06,8:00 PM,Danny's Chinese Kitchen,EATS,18,3.55,30.02,5.0,0.0,completed,Brooklyn
+2026-06-06,8:54 PM,Mikado (Metropolitan Ave),EATS,44,9.74,70.0,0.0,0.0,completed,Whitestone
+2026-06-06,9:45 PM,Stop and Shop (Farrington St),Shop&pay,57,7.34,49.99,8.36,0.0,completed,Flushing
+2026-06-07,11:28 AM,Sunday in Brooklyn,EATS,133,11.79,55.46,15.92,0.0,completed,Woodside
+2026-06-07,1:05 PM,Unknown (63rd St Woodside),EATS,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
+2026-06-07,1:34 PM,Stop and Shop (Farrington St),Shop&pay,63,9.29,24.64,2.54,0.0,completed,College Point
+2026-06-07,4:05 PM,Wegmans (Flushing Ave),Shop&pay,94,18.92,35.0,0.0,0.0,completed,Saint Albans
+2026-06-07,5:44 PM,The Smokehouse Restaurant,EATS,26,3.87,9.1,0.0,0.0,completed,Cambria Heights
+2026-06-07,5:45 PM,Unknown (Linden Blvd Jamaica),EATS,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
+2026-06-07,6:19 PM,Raising Cane's,Order&pay,23,3.26,9.52,0.0,0.0,completed,Springfield Gardens
+2026-06-07,6:33 PM,Pizza Hut (Francis Lewis Blvd),EATS,28,6.72,19.42,3.0,0.0,completed,Franklin Square
+2026-06-07,7:02 PM,Naruto Ramen (Franklin Square),EATS,73,24.25,25.06,13.01,0.0,completed,Brooklyn
+2026-06-07,8:29 PM,Home Frite,EATS,56,6.8,39.07,0.0,0.0,completed,Brooklyn
+2026-06-07,9:21 PM,CVS (Kings Hwy),Shop&pay,31,3.32,10.09,0.0,0.0,completed,Brooklyn
+2026-06-07,9:59 PM,R&H Liquor (Clarendon Rd),EATS,44,14.38,35.66,1.76,0.0,completed,Brooklyn
+2026-06-07,10:49 PM,McDonald's (Bensonhurst),EATS,35,8.07,27.67,1.56,0.0,completed,Brooklyn
+2026-06-07,11:26 PM,Halal Chicken-N-Chapli,EATS,30,7.04,16.21,4.19,0.0,completed,Brooklyn

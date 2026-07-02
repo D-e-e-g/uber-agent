@@ -1,0 +1,45 @@
+# Environment files & secrets (never tracked)
+.env
+.env.*
+*.key
+*.pem
+.secrets
+
+# OS files
+.DS_Store
+._*
+
+# Editor files
+.idea/
+.vscode/*
+!.vscode/settings.json
+*.swp
+*.swo
+
+# Claude Code — machine-local state only
+.claude/settings.local.json
+.claude/worktrees/
+.claude/scheduled_tasks.lock
+
+# Tactical agent docs (PRDs, plans, research, codemaps, diagrams, reports) live
+# in the sibling agent workspace (../uber-agent-workspace/), outside this repo.
+
+# Personal screenshots (safety net — canonical home is iCloud Drive/UberCaptures, outside the repo)
+captures/
+
+# Dependencies & build outputs (for when M2 code lands)
+node_modules/
+dist/
+build/
+__pycache__/
+*.pyc
+.cache/
+coverage/
+
+# Logs & temp
+logs/
+*.log
+tmp/
+temp/
+*.tmp
+*.bak
