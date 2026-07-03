@@ -35,6 +35,10 @@ describe('parseDollarsToCents', () => {
       expect(() => parseDollarsToCents(bad)).toThrow();
     },
   );
+
+  it('rejects amounts beyond the safe integer range', () => {
+    expect(() => parseDollarsToCents('99999999999999999')).toThrow();
+  });
 });
 
 describe('formatCentsToDollars', () => {
