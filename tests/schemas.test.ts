@@ -1,0 +1,209 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DaySummarySchema,
+  RunSchema,
+  ScreenshotExtractionSchema,
+  WeekSummarySchema,
+} from '../src/schemas.js';
+
+// Fixtures are real rows from the verified golden week (data/*.csv, Jun 1-8 2026).
+const goldenRun = {
+  earningsDate: '2026-06-02',
+  startTime: '4:18 PM',
+  merchant: 'Chick-fil-A',
+  type: 'EATS',
+  durationMin: 37,
+  miles: 4.34,
+  totalCents: 1801,
+  tipCents: 0,
+  tollCents: 0,
+  status: 'completed',
+  dropoffArea: 'South Richmond Hill',
+};
+
+const goldenDay = {
+  date: '2026-06-03',
+  dayOfWeek: 'Wed',
+  onlineMin: 295,
+  activeMin: 273,
+  uberTripCount: 9,
+  completedRuns: 7,
+  netFareCents: 9967,
+  otherEarningsCents: 2887,
+  tipCents: 3756,
+  totalCents: 16610,
+};
+
+const goldenWeek = {
+  weekStart: '2026-06-01',
+  weekEnd: '2026-06-08',
+  onlineMin: 2419,
+  activeMin: 2234,
+  uberTripCount: 69,
+  netFareCents: 94660,
+  otherEarningsCents: 3523,
+  tipCents: 16905,
+  totalCents: 115088,
+  points: 214,
+};
+
+describe('RunSchema', () => {
+  it('accepts a golden completed run', () => {
+    const result = RunSchema.safeParse(goldenRun);
+    expect(result.success).toBe(true);
+  });
+
+  it('accepts a $0 driver-canceled run', () => {
+    const cancel = {
+      ...goldenRun,
+      merchant: 'Unknown (Metropolitan Ave Bklyn)',
+      durationMin: 0,
+      miles: 0,
+      totalCents: 0,
+      status: 'driver_canceled',
+      dropoffArea: 'Unknown',
+    };
+    expect(RunSchema.safeParse(cancel).success).toBe(true);
+  });
+
+  it('accepts a paid customer cancellation', () => {
+    const paidCancel = { ...goldenRun, totalCents: 500, status: 'customer_canceled_paid' };
+    expect(RunSchema.safeParse(paidCancel).success).toBe(true);
+  });
+
+  it('rejects a driver-canceled run that carries money', () => {
+    const bad = { ...goldenRun, status: 'driver_canceled' };
+    expect(RunSchema.safeParse(bad).success).toBe(false);
+  });
+
+  it('rejects tip greater than total', () => {
+    const bad = { ...goldenRun, tipCents: goldenRun.totalCents + 1 };
+    expect(RunSchema.safeParse(bad).success).toBe(false);
+  });
+
+  it.each([
+    ['US-style date', { earningsDate: '06/02/2026' }],
+    ['24h clock time', { startTime: '16:18' }],
+    ['lowercase meridiem', { startTime: '4:18 pm' }],
+    ['unknown status', { status: 'canceled' }],
+    ['fractional cents', { totalCents: 18.01 }],
+    ['negative cents', { tipCents: -1 }],
+    ['empty merchant', { merchant: '' }],
+  ])('rejects %s', (_label, override) => {
+    expect(RunSchema.safeParse({ ...goldenRun, ...override }).success).toBe(false);
+  });
+});
+
+describe('DaySummarySchema', () => {
+  it('accepts a golden day summary', () => {
+    expect(DaySummarySchema.safeParse(goldenDay).success).toBe(true);
+  });
+
+  it('rejects a breakdown that does not sum to the total', () => {
+    const bad = { ...goldenDay, totalCents: goldenDay.totalCents + 1 };
+    expect(DaySummarySchema.safeParse(bad).success).toBe(false);
+  });
+
+  it('rejects active minutes exceeding online minutes', () => {
+    const bad = { ...goldenDay, activeMin: goldenDay.onlineMin + 1 };
+    expect(DaySummarySchema.safeParse(bad).success).toBe(false);
+  });
+
+  it('rejects a spelled-out day of week', () => {
+    const bad = { ...goldenDay, dayOfWeek: 'Wednesday' };
+    expect(DaySummarySchema.safeParse(bad).success).toBe(false);
+  });
+});
+
+describe('WeekSummarySchema', () => {
+  it('accepts the golden week summary', () => {
+    expect(WeekSummarySchema.safeParse(goldenWeek).success).toBe(true);
+  });
+
+  it('rejects a breakdown that does not sum to the total', () => {
+    const bad = { ...goldenWeek, netFareCents: goldenWeek.netFareCents + 1 };
+    expect(WeekSummarySchema.safeParse(bad).success).toBe(false);
+  });
+
+  it('rejects a week that ends before it starts', () => {
+    const bad = { ...goldenWeek, weekStart: '2026-06-09' };
+    expect(WeekSummarySchema.safeParse(bad).success).toBe(false);
+  });
+});
+
+describe('ScreenshotExtractionSchema', () => {
+  const runRow = {
+    rowKind: 'run',
+    dayLabel: 'Fri, Jun 5',
+    timeLabel: '10:42 PM',
+    merchant: 'Gopuff',
+    type: 'EATS',
+    durationSec: 19 * 60 + 53,
+    miles: 3.2,
+    totalCents: 1234,
+    tipCents: 200,
+    status: 'completed',
+    dropoffArea: 'Brooklyn',
+  };
+
+  const otherEarningsRow = {
+    rowKind: 'other_earnings',
+    dayLabel: 'Fri, Jun 5',
+    timeLabel: '10:19 AM',
+    label: 'Earnings Guarantee',
+    amountCents: 636,
+  };
+
+  it('accepts a trip-list extraction with run and other-earnings rows', () => {
+    const extraction = {
+      screenType: 'trip_list',
+      rangeLabel: '6/6-6/7',
+      rows: [runRow, otherEarningsRow],
+    };
+    expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(true);
+  });
+
+  it('accepts a daily summary extraction (golden Friday)', () => {
+    const extraction = {
+      screenType: 'daily_summary',
+      date: '2026-06-05',
+      onlineMin: 419,
+      activeMin: 367,
+      uberTripCount: 9,
+      netFareCents: 13061,
+      otherEarningsCents: 636,
+      tipCents: 1690,
+      totalCents: 15387,
+    };
+    expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(true);
+  });
+
+  it('accepts a weekly summary extraction (golden week)', () => {
+    const extraction = { ...goldenWeek, screenType: 'weekly_summary' };
+    expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(true);
+  });
+
+  it('rejects an unknown screen type', () => {
+    expect(ScreenshotExtractionSchema.safeParse({ screenType: 'map_view' }).success).toBe(false);
+  });
+
+  it('rejects a trip-list row with an empty day-section label', () => {
+    const extraction = { screenType: 'trip_list', rows: [{ ...runRow, dayLabel: '' }] };
+    expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(false);
+  });
+
+  it('rejects a daily summary whose breakdown does not sum to the total', () => {
+    const extraction = {
+      screenType: 'daily_summary',
+      date: '2026-06-05',
+      onlineMin: 419,
+      activeMin: 367,
+      uberTripCount: 9,
+      netFareCents: 13061,
+      otherEarningsCents: 636,
+      tipCents: 1690,
+      totalCents: 15388,
+    };
+    expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(false);
+  });
+});
