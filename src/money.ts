@@ -4,6 +4,10 @@ const CENTS_PER_DOLLAR = 100;
 // Negative amounts never appear on Uber earnings screens and are rejected.
 const DOLLAR_AMOUNT_PATTERN = /^\$?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/;
 
+/**
+ * Parse a dollar string ("18.01", "$28.87", "1,150.88", "166.1") into integer cents.
+ * @throws when the input is not a non-negative dollar amount or overflows safe integers.
+ */
 export function parseDollarsToCents(input: string): number {
   const trimmed = input.trim();
   if (!DOLLAR_AMOUNT_PATTERN.test(trimmed)) {
@@ -21,9 +25,12 @@ export function parseDollarsToCents(input: string): number {
   return cents;
 }
 
-// Golden CSVs store Python-float-style numbers: at least one decimal digit,
-// trailing zero trimmed ("0.0", "166.1", "18.01"). Formatting is done in pure
-// integer arithmetic so no float ever touches the money.
+/**
+ * Format integer cents as the golden CSVs' Python-float-style dollar string:
+ * at least one decimal digit, trailing zero trimmed ("0.0", "166.1", "18.01").
+ * Pure integer arithmetic — no float ever touches the money.
+ * @throws when cents is negative, fractional, or beyond safe integer range.
+ */
 export function formatCentsToDollars(cents: number): string {
   if (!Number.isSafeInteger(cents) || cents < 0) {
     throw new Error(`Cents must be a non-negative safe integer, got: ${String(cents)}`);
