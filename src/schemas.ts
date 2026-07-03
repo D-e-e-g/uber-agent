@@ -1,0 +1,186 @@
+import { z } from 'zod';
+
+export const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+// Uber renders clock times as "4:18 PM" — no leading zero, uppercase meridiem.
+export const CLOCK_TIME_PATTERN = /^(?:1[0-2]|[1-9]):[0-5]\d [AP]M$/;
+
+const isoDate = z.string().regex(ISO_DATE_PATTERN, 'expected YYYY-MM-DD');
+const clockTime = z.string().regex(CLOCK_TIME_PATTERN, 'expected h:MM AM/PM');
+const cents = z.number().int().nonnegative();
+const wholeMinutes = z.number().int().nonnegative();
+const wholeCount = z.number().int().nonnegative();
+const nonemptyString = z.string().min(1);
+
+export const RunStatusSchema = z.enum([
+  'completed',
+  'customer_canceled_paid',
+  'driver_canceled',
+]);
+export type RunStatus = z.infer<typeof RunStatusSchema>;
+
+const DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+
+// Shared refinements
+type PayingRow = { totalCents: number; tipCents: number; status: RunStatus };
+const tipWithinTotal = (row: PayingRow) => row.tipCents <= row.totalCents;
+const TIP_WITHIN_TOTAL_MESSAGE = 'tip cannot exceed total';
+const driverCancelPaysZero = (row: PayingRow) =>
+  row.status !== 'driver_canceled' || (row.totalCents === 0 && row.tipCents === 0);
+const DRIVER_CANCEL_MESSAGE = 'driver-canceled runs pay $0';
+
+type MoneyBreakdown = {
+  netFareCents: number;
+  otherEarningsCents: number;
+  tipCents: number;
+  totalCents: number;
+};
+const breakdownSumsToTotal = (s: MoneyBreakdown) =>
+  s.netFareCents + s.otherEarningsCents + s.tipCents === s.totalCents;
+const BREAKDOWN_MESSAGE = 'net fare + other earnings + tip must equal total';
+
+type MinuteFields = { onlineMin: number; activeMin: number };
+const activeWithinOnline = (s: MinuteFields) => s.activeMin <= s.onlineMin;
+const ACTIVE_WITHIN_ONLINE_MESSAGE = 'active minutes cannot exceed online minutes';
+
+// Fields shared by a stored run row and a trip-list extraction row.
+const runCore = {
+  merchant: nonemptyString,
+  type: nonemptyString,
+  miles: z.number().nonnegative(),
+  totalCents: cents,
+  tipCents: cents,
+  status: RunStatusSchema,
+  dropoffArea: nonemptyString,
+};
+
+// One row of data/runs.csv: a RUN = one accepted offer with one payout,
+// bundling 1-8+ Uber "trips" (deliveries).
+export const RunSchema = z
+  .object({
+    earningsDate: isoDate,
+    startTime: clockTime,
+    durationMin: wholeMinutes,
+    tollCents: cents,
+    ...runCore,
+  })
+  .refine(tipWithinTotal, { message: TIP_WITHIN_TOTAL_MESSAGE })
+  .refine(driverCancelPaysZero, { message: DRIVER_CANCEL_MESSAGE });
+export type Run = z.infer<typeof RunSchema>;
+
+const summaryMoneyFields = {
+  netFareCents: cents,
+  otherEarningsCents: cents,
+  tipCents: cents,
+  totalCents: cents,
+};
+
+// One row of data/days.csv (one earnings-day, bounded by Uber's ~4 AM shift
+// boundary, not midnight).
+export const DaySummarySchema = z
+  .object({
+    date: isoDate,
+    dayOfWeek: z.enum(DAYS_OF_WEEK),
+    onlineMin: wholeMinutes,
+    activeMin: wholeMinutes,
+    uberTripCount: wholeCount,
+    completedRuns: wholeCount,
+    ...summaryMoneyFields,
+  })
+  .refine(activeWithinOnline, { message: ACTIVE_WITHIN_ONLINE_MESSAGE })
+  .refine(breakdownSumsToTotal, { message: BREAKDOWN_MESSAGE });
+export type DaySummary = z.infer<typeof DaySummarySchema>;
+
+// One row of data/weeks.csv (one Uber pay week, from the weekly summary screen).
+export const WeekSummarySchema = z
+  .object({
+    weekStart: isoDate,
+    weekEnd: isoDate,
+    onlineMin: wholeMinutes,
+    activeMin: wholeMinutes,
+    uberTripCount: wholeCount,
+    points: wholeCount,
+    ...summaryMoneyFields,
+  })
+  .refine((week) => week.weekStart < week.weekEnd, {
+    message: 'week must end after it starts',
+  })
+  .refine(activeWithinOnline, { message: ACTIVE_WITHIN_ONLINE_MESSAGE })
+  .refine(breakdownSumsToTotal, { message: BREAKDOWN_MESSAGE });
+export type WeekSummary = z.infer<typeof WeekSummarySchema>;
+
+// --- Per-image extraction output (what the LLM must return per screenshot) ---
+
+// dayLabel is Uber's own section header (e.g. "Fri, Jun 5") — the authority
+// for earnings-day binning. durationSec stores the raw "MM min SS sec" value;
+// legacy duration_min rounding happens downstream.
+const RunRowSchema = z
+  .object({
+    rowKind: z.literal('run'),
+    dayLabel: nonemptyString,
+    timeLabel: clockTime,
+    durationSec: z.number().int().nonnegative(),
+    ...runCore,
+  })
+  .refine(tipWithinTotal, { message: TIP_WITHIN_TOTAL_MESSAGE })
+  .refine(driverCancelPaysZero, { message: DRIVER_CANCEL_MESSAGE });
+export type RunRow = z.infer<typeof RunRowSchema>;
+
+// "Other earnings" (e.g. Earnings Guarantee) appear as timestamped line items
+// inside a day's section of the trip list.
+const OtherEarningsRowSchema = z.object({
+  rowKind: z.literal('other_earnings'),
+  dayLabel: nonemptyString,
+  timeLabel: clockTime,
+  label: nonemptyString,
+  amountCents: cents,
+});
+export type OtherEarningsRow = z.infer<typeof OtherEarningsRowSchema>;
+
+export const TripListRowSchema = z.discriminatedUnion('rowKind', [
+  RunRowSchema,
+  OtherEarningsRowSchema,
+]);
+export type TripListRow = z.infer<typeof TripListRowSchema>;
+
+const TripListExtractionSchema = z.object({
+  screenType: z.literal('trip_list'),
+  // The white calendar/date-range button (an earnings-day window, e.g. "6/6-6/7").
+  rangeLabel: nonemptyString.optional(),
+  rows: z.array(TripListRowSchema),
+});
+
+// The selected day is shown only by the highlighted blue bar — `date` is a
+// visual read and gets verified by reconciliation downstream.
+const DailySummaryExtractionSchema = z
+  .object({
+    screenType: z.literal('daily_summary'),
+    date: isoDate,
+    onlineMin: wholeMinutes,
+    activeMin: wholeMinutes,
+    uberTripCount: wholeCount,
+    points: wholeCount.optional(),
+    ...summaryMoneyFields,
+  })
+  .refine(activeWithinOnline, { message: ACTIVE_WITHIN_ONLINE_MESSAGE })
+  .refine(breakdownSumsToTotal, { message: BREAKDOWN_MESSAGE });
+
+const WeeklySummaryExtractionSchema = z
+  .object({
+    screenType: z.literal('weekly_summary'),
+    weekStart: isoDate,
+    weekEnd: isoDate,
+    onlineMin: wholeMinutes,
+    activeMin: wholeMinutes,
+    uberTripCount: wholeCount,
+    points: wholeCount,
+    ...summaryMoneyFields,
+  })
+  .refine(activeWithinOnline, { message: ACTIVE_WITHIN_ONLINE_MESSAGE })
+  .refine(breakdownSumsToTotal, { message: BREAKDOWN_MESSAGE });
+
+export const ScreenshotExtractionSchema = z.discriminatedUnion('screenType', [
+  TripListExtractionSchema,
+  DailySummaryExtractionSchema,
+  WeeklySummaryExtractionSchema,
+]);
+export type ScreenshotExtraction = z.infer<typeof ScreenshotExtractionSchema>;
