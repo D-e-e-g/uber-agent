@@ -1,6 +1,11 @@
 import { formatCentsToDollars } from '../money.js';
 import type { DaySummary, Run, WeekSummary } from '../schemas.js';
 
+// Precondition: inputs are zod-parsed (schemas.ts). The schema invariants
+// (tip ≤ total per run, non-negative cents everywhere) guarantee every figure
+// this module formats is a non-negative integer, which formatCentsToDollars
+// requires. Hand-built objects that bypass the schemas void that guarantee.
+
 /** Unit a reconciliation check is measured in. */
 export type ReconcileUnit = 'cents' | 'minutes' | 'count';
 
@@ -198,7 +203,7 @@ export function reconcileWeek(days: readonly DaySummary[], week: WeekSummary): R
         expected: expectedMin,
         actual: actualMin,
         unit: 'minutes',
-        message: `${scope}: Σ(day ${label}) is ${String(actualMin)}, the weekly summary says ${String(expectedMin)} (allowed drift ±${String(days.length)}/2 min)`,
+        message: `${scope}: Σ(day ${label}) is ${String(actualMin)}, the weekly summary says ${String(expectedMin)} (allowed drift ±${String(days.length / 2)} min)`,
       });
     }
   }
