@@ -1,0 +1,475 @@
+import { describe, expect, it } from 'vitest';
+import { parseDollarsToCents } from '../src/money.js';
+import {
+  ScreenshotExtractionSchema,
+  type RunStatus,
+  type ScreenshotExtraction,
+  type TripListRow,
+} from '../src/schemas.js';
+import { assemble, AssemblyError } from '../src/pipeline/assemble.js';
+
+// Builders mirror the per-image extraction shapes (schemas.ts). Parsing through
+// ScreenshotExtractionSchema catches fixture transcription mistakes at Arrange
+// time, the same way the reconcile suite parses its CSV-shaped builders.
+
+function runRow(
+  dayLabel: string,
+  timeLabel: string,
+  durationSec: number,
+  merchant: string,
+  type: string,
+  miles: number,
+  total: string,
+  tip: string,
+  status: RunStatus,
+  dropoffArea: string,
+): TripListRow {
+  return {
+    rowKind: 'run',
+    dayLabel,
+    timeLabel,
+    durationSec,
+    merchant,
+    type,
+    miles,
+    totalCents: parseDollarsToCents(total),
+    tipCents: parseDollarsToCents(tip),
+    status,
+    dropoffArea,
+  };
+}
+
+function otherRow(
+  dayLabel: string,
+  timeLabel: string,
+  label: string,
+  amount: string,
+): TripListRow {
+  return {
+    rowKind: 'other_earnings',
+    dayLabel,
+    timeLabel,
+    label,
+    amountCents: parseDollarsToCents(amount),
+  };
+}
+
+function tripList(rows: readonly TripListRow[], rangeLabel?: string): ScreenshotExtraction {
+  return ScreenshotExtractionSchema.parse({ screenType: 'trip_list', rangeLabel, rows });
+}
+
+function dailyShot(
+  date: string,
+  onlineMin: number,
+  activeMin: number,
+  uberTripCount: number,
+  netFare: string,
+  otherEarnings: string,
+  tip: string,
+  total: string,
+  points?: number,
+): ScreenshotExtraction {
+  return ScreenshotExtractionSchema.parse({
+    screenType: 'daily_summary',
+    date,
+    onlineMin,
+    activeMin,
+    uberTripCount,
+    points,
+    netFareCents: parseDollarsToCents(netFare),
+    otherEarningsCents: parseDollarsToCents(otherEarnings),
+    tipCents: parseDollarsToCents(tip),
+    totalCents: parseDollarsToCents(total),
+  });
+}
+
+function weeklyShot(
+  weekStart: string,
+  weekEnd: string,
+  onlineMin: number,
+  activeMin: number,
+  uberTripCount: number,
+  points: number,
+  netFare: string,
+  otherEarnings: string,
+  tip: string,
+  total: string,
+): ScreenshotExtraction {
+  return ScreenshotExtractionSchema.parse({
+    screenType: 'weekly_summary',
+    weekStart,
+    weekEnd,
+    onlineMin,
+    activeMin,
+    uberTripCount,
+    points,
+    netFareCents: parseDollarsToCents(netFare),
+    otherEarningsCents: parseDollarsToCents(otherEarnings),
+    tipCents: parseDollarsToCents(tip),
+    totalCents: parseDollarsToCents(total),
+  });
+}
+
+// Golden-week anchors (data/*.csv, week 2026-06-01 → 2026-06-08).
+const goldenWeekly = weeklyShot(
+  '2026-06-01',
+  '2026-06-08',
+  2419,
+  2234,
+  69,
+  214,
+  '946.60',
+  '35.23',
+  '169.05',
+  '1150.88',
+);
+const wedDaily = dailyShot('2026-06-03', 295, 273, 9, '99.67', '28.87', '37.56', '166.10', 43);
+
+// Real golden Wednesday rows; 3450 sec = 57:30 on screen (rounds up to 58).
+const wedIdealFoodBasket = runRow(
+  'Wed, Jun 3',
+  '8:22 PM',
+  3450,
+  'Ideal Food Basket',
+  'Shop&pay',
+  9.54,
+  '23.29',
+  '7.54',
+  'completed',
+  'Glendale',
+);
+const wedChickFilA = runRow(
+  'Wed, Jun 3',
+  '4:56 PM',
+  1104,
+  'Chick-fil-A',
+  'EATS',
+  3.2,
+  '12.50',
+  '2.00',
+  'completed',
+  'Ridgewood',
+);
+const wedDriverCancel = runRow(
+  'Wed, Jun 3',
+  '6:10 PM',
+  312,
+  'CVS',
+  'Shop&pay',
+  1.1,
+  '0.00',
+  '0.00',
+  'driver_canceled',
+  'Unknown',
+);
+
+describe('assemble — day-binning and dating', () => {
+  it('bins rows by earnings-day label and takes the year from the weekly summary', () => {
+    const result = assemble([goldenWeekly, wedDaily, tripList([wedIdealFoodBasket, wedChickFilA])]);
+
+    expect(result.runs.map((run) => run.earningsDate)).toEqual(['2026-06-03', '2026-06-03']);
+    expect(result.week).toEqual({
+      weekStart: '2026-06-01',
+      weekEnd: '2026-06-08',
+      onlineMin: 2419,
+      activeMin: 2234,
+      uberTripCount: 69,
+      points: 214,
+      netFareCents: 94660,
+      otherEarningsCents: 3523,
+      tipCents: 16905,
+      totalCents: 115088,
+    });
+  });
+
+  it('dates a New Year week on both sides of the year boundary', () => {
+    const newYearWeekly = weeklyShot(
+      '2026-12-28',
+      '2027-01-04',
+      100,
+      90,
+      5,
+      10,
+      '100.00',
+      '0.00',
+      '20.00',
+      '120.00',
+    );
+    const decRow = runRow(
+      'Thu, Dec 31',
+      '8:00 PM',
+      1200,
+      'Gopuff',
+      'EATS',
+      2.0,
+      '15.00',
+      '3.00',
+      'completed',
+      'Maspeth',
+    );
+    const janRow = runRow(
+      'Fri, Jan 1',
+      '7:15 PM',
+      900,
+      'Target',
+      'Shop&pay',
+      4.1,
+      '22.00',
+      '5.00',
+      'completed',
+      'Astoria',
+    );
+
+    const result = assemble([newYearWeekly, tripList([decRow, janRow])]);
+
+    expect(result.runs.map((run) => run.earningsDate)).toEqual(['2026-12-31', '2027-01-01']);
+  });
+});
+
+describe('assemble — ordering', () => {
+  it('sorts a day chronologically and rounds duration seconds to the nearest minute', () => {
+    const result = assemble([goldenWeekly, tripList([wedIdealFoodBasket, wedChickFilA])]);
+
+    expect(result.runs.map((run) => run.startTime)).toEqual(['4:56 PM', '8:22 PM']);
+    expect(result.runs.map((run) => run.durationMin)).toEqual([18, 58]);
+    // The trip list carries no toll figure; toll stays informational-only.
+    expect(result.runs.map((run) => run.tollCents)).toEqual([0, 0]);
+  });
+
+  it('sorts post-midnight spillover after the evening rows of the same earnings day', () => {
+    const thuEvening = runRow(
+      'Thu, Jun 4',
+      '7:38 PM',
+      1800,
+      'Petco',
+      'Shop&pay',
+      5.0,
+      '18.00',
+      '4.00',
+      'completed',
+      'Forest Hills',
+    );
+    const thuSpillover = runRow(
+      'Thu, Jun 4',
+      '1:16 AM',
+      1500,
+      'Gopuff',
+      'EATS',
+      2.4,
+      '11.00',
+      '2.50',
+      'completed',
+      'Rego Park',
+    );
+
+    const result = assemble([goldenWeekly, tripList([thuSpillover, thuEvening])]);
+
+    expect(result.runs.map((run) => run.startTime)).toEqual(['7:38 PM', '1:16 AM']);
+    expect(result.runs.map((run) => run.earningsDate)).toEqual(['2026-06-04', '2026-06-04']);
+  });
+});
+
+describe('assemble — dedupe across capture windows', () => {
+  it('merges an identical row captured in two overlapping windows', () => {
+    const windowA = tripList([wedIdealFoodBasket, wedChickFilA]);
+    const windowB = tripList([wedChickFilA, wedDriverCancel]);
+
+    const result = assemble([goldenWeekly, windowA, windowB]);
+
+    expect(result.runs).toHaveLength(3);
+    expect(result.runs.filter((run) => run.merchant === 'Chick-fil-A')).toHaveLength(1);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('fails loudly when two captures disagree about one row, never guessing', () => {
+    const conflicting = { ...wedIdealFoodBasket, tipCents: parseDollarsToCents('8.54') };
+
+    expect(() =>
+      assemble([goldenWeekly, tripList([wedIdealFoodBasket]), tripList([conflicting])]),
+    ).toThrow(AssemblyError);
+    expect(() =>
+      assemble([goldenWeekly, tripList([wedIdealFoodBasket]), tripList([conflicting])]),
+    ).toThrow(/disagree/);
+  });
+
+  it('dedupes other-earnings line items and dates them like runs', () => {
+    const guarantee = otherRow('Wed, Jun 3', '5:20 PM', 'Earnings Guarantee', '28.87');
+    const windowA = tripList([wedChickFilA, guarantee]);
+    const windowB = tripList([guarantee, wedIdealFoodBasket]);
+
+    const result = assemble([goldenWeekly, windowA, windowB]);
+
+    expect(result.otherEarnings).toEqual([
+      { date: '2026-06-03', timeLabel: '5:20 PM', label: 'Earnings Guarantee', amountCents: 2887 },
+    ]);
+    // The shared line item is overlap evidence: the two windows chain together.
+    expect(result.warnings).toEqual([]);
+  });
+});
+
+describe('assemble — scroll gaps', () => {
+  it('raises a suspected scroll gap when two windows of one day share no row', () => {
+    const result = assemble([
+      goldenWeekly,
+      tripList([wedChickFilA]),
+      tripList([wedIdealFoodBasket]),
+    ]);
+
+    expect(result.runs).toHaveLength(2);
+    expect(result.warnings).toEqual([
+      {
+        kind: 'suspected_scroll_gap',
+        date: '2026-06-03',
+        message: expect.stringContaining('2026-06-03') as string,
+      },
+    ]);
+  });
+
+  it('raises no gap warning when windows chain through shared rows', () => {
+    const windowA = tripList([wedChickFilA, wedDriverCancel]);
+    const windowB = tripList([wedDriverCancel, wedIdealFoodBasket]);
+    const thuEvening = runRow(
+      'Thu, Jun 4',
+      '7:38 PM',
+      1800,
+      'Petco',
+      'Shop&pay',
+      5.0,
+      '18.00',
+      '4.00',
+      'completed',
+      'Forest Hills',
+    );
+    const windowC = tripList([wedIdealFoodBasket, thuEvening]);
+
+    const result = assemble([goldenWeekly, windowA, windowB, windowC]);
+
+    expect(result.warnings).toEqual([]);
+  });
+});
+
+describe('assemble — day summaries', () => {
+  it('builds each day with its weekday derived and completed runs counted from rows', () => {
+    const result = assemble([
+      goldenWeekly,
+      wedDaily,
+      tripList([wedIdealFoodBasket, wedChickFilA, wedDriverCancel]),
+    ]);
+
+    expect(result.days).toEqual([
+      {
+        date: '2026-06-03',
+        dayOfWeek: 'Wed',
+        onlineMin: 295,
+        activeMin: 273,
+        uberTripCount: 9,
+        completedRuns: 2,
+        netFareCents: 9967,
+        otherEarningsCents: 2887,
+        tipCents: 3756,
+        totalCents: 16610,
+      },
+    ]);
+  });
+
+  it('merges duplicate identical daily summaries', () => {
+    const result = assemble([goldenWeekly, wedDaily, wedDaily]);
+
+    expect(result.days).toHaveLength(1);
+  });
+
+  it('fails loudly on conflicting daily summaries for the same date', () => {
+    const conflicting = dailyShot('2026-06-03', 296, 273, 9, '99.67', '28.87', '37.56', '166.10');
+
+    expect(() => assemble([goldenWeekly, wedDaily, conflicting])).toThrow(AssemblyError);
+    expect(() => assemble([goldenWeekly, wedDaily, conflicting])).toThrow(/2026-06-03/);
+  });
+
+  it('merges duplicate identical weekly summaries', () => {
+    const result = assemble([goldenWeekly, goldenWeekly, wedDaily]);
+
+    expect(result.week.weekStart).toBe('2026-06-01');
+  });
+
+  it('fails loudly on conflicting weekly summaries', () => {
+    const conflicting = weeklyShot(
+      '2026-06-01',
+      '2026-06-08',
+      2420,
+      2234,
+      69,
+      214,
+      '946.60',
+      '35.23',
+      '169.05',
+      '1150.88',
+    );
+
+    expect(() => assemble([goldenWeekly, conflicting])).toThrow(AssemblyError);
+    expect(() => assemble([goldenWeekly, conflicting])).toThrow(/weekly/i);
+  });
+});
+
+describe('assemble — hard errors on undatable batches', () => {
+  it('rejects a batch with no weekly summary — rows cannot be dated', () => {
+    expect(() => assemble([wedDaily, tripList([wedIdealFoodBasket])])).toThrow(AssemblyError);
+    expect(() => assemble([wedDaily, tripList([wedIdealFoodBasket])])).toThrow(/weekly summary/i);
+  });
+
+  it('rejects a day label whose weekday contradicts the resolved date', () => {
+    // 2026-06-03 is a Wednesday; a "Fri" label on Jun 3 is a misread.
+    const misread = runRow(
+      'Fri, Jun 3',
+      '4:56 PM',
+      1104,
+      'Chick-fil-A',
+      'EATS',
+      3.2,
+      '12.50',
+      '2.00',
+      'completed',
+      'Ridgewood',
+    );
+
+    expect(() => assemble([goldenWeekly, tripList([misread])])).toThrow(AssemblyError);
+    expect(() => assemble([goldenWeekly, tripList([misread])])).toThrow(/Fri, Jun 3/);
+  });
+
+  it('rejects a day label naming a month outside the week window', () => {
+    const stray = runRow(
+      'Sat, May 30',
+      '4:56 PM',
+      1104,
+      'Chick-fil-A',
+      'EATS',
+      3.2,
+      '12.50',
+      '2.00',
+      'completed',
+      'Ridgewood',
+    );
+
+    expect(() => assemble([goldenWeekly, tripList([stray])])).toThrow(AssemblyError);
+    expect(() => assemble([goldenWeekly, tripList([stray])])).toThrow(/May 30/);
+  });
+
+  it('rejects a malformed day label', () => {
+    const malformed = { ...wedChickFilA, dayLabel: 'June 3' };
+
+    expect(() => assemble([goldenWeekly, tripList([malformed])])).toThrow(AssemblyError);
+    expect(() => assemble([goldenWeekly, tripList([malformed])])).toThrow(/day label/i);
+  });
+});
+
+describe('assemble — immutability', () => {
+  it('reads frozen inputs without mutating them', () => {
+    const rows = Object.freeze([wedIdealFoodBasket, wedChickFilA]);
+    const list = tripList(rows);
+    if (list.screenType === 'trip_list') {
+      Object.freeze(list.rows);
+    }
+    const batch = Object.freeze([goldenWeekly, wedDaily, Object.freeze(list)]);
+
+    expect(() => assemble(batch)).not.toThrow();
+  });
+});
