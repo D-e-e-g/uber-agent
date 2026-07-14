@@ -140,11 +140,31 @@ function resolveDayLabel(dayLabel: string, week: WeekSummary): string {
     );
   }
 
-  const isoDate = `${String(year)}-${pad2(month)}-${pad2(Number(dayText))}`;
+  const dayOfMonth = Number(dayText);
+  const isoDate = `${String(year)}-${pad2(month)}-${pad2(dayOfMonth)}`;
+
+  // JS Date rolls impossible days over (Jun 31 → Jul 1) instead of failing,
+  // which could hand the weekday check a "matching" rolled-over date — so the
+  // constructed date must round-trip to the same month and day.
+  const parsed = new Date(`${isoDate}T00:00:00Z`);
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.getUTCMonth() + 1 !== month ||
+    parsed.getUTCDate() !== dayOfMonth
+  ) {
+    throw new AssemblyError(`day label "${dayLabel}" is not a real calendar date`);
+  }
+
   const actualWeekday = weekdayOf(isoDate);
   if (actualWeekday !== labelWeekday) {
     throw new AssemblyError(
       `day label "${dayLabel}" resolves to ${isoDate}, which is a ${actualWeekday} — weekday mismatch, check the extraction`,
+    );
+  }
+
+  if (isoDate < week.weekStart || isoDate > week.weekEnd) {
+    throw new AssemblyError(
+      `day label "${dayLabel}" resolves to ${isoDate}, outside the week ${week.weekStart} to ${week.weekEnd}`,
     );
   }
   return isoDate;

@@ -380,6 +380,31 @@ describe('assemble — day summaries', () => {
     expect(() => assemble([goldenWeekly, wedDaily, conflicting])).toThrow(/2026-06-03/);
   });
 
+  it('keeps a paid customer cancel in the runs but out of the completed count', () => {
+    // Golden Friday's real case: "Customer canceled" pays a fee — money that
+    // must reach the day's run totals without counting as a delivery.
+    const paidCancel = runRow(
+      'Wed, Jun 3',
+      '7:05 PM',
+      240,
+      'Chipotle',
+      'EATS',
+      0.8,
+      '5.00',
+      '0.00',
+      'customer_canceled_paid',
+      'Middle Village',
+    );
+
+    const result = assemble([goldenWeekly, wedDaily, tripList([wedChickFilA, paidCancel])]);
+
+    expect(result.runs.find((run) => run.merchant === 'Chipotle')).toMatchObject({
+      status: 'customer_canceled_paid',
+      totalCents: 500,
+    });
+    expect(result.days[0]?.completedRuns).toBe(1);
+  });
+
   it('merges duplicate identical weekly summaries', () => {
     const result = assemble([goldenWeekly, goldenWeekly, wedDaily]);
 
@@ -454,16 +479,66 @@ describe('assemble — hard errors on undatable batches', () => {
     expect(() => assemble([goldenWeekly, tripList([malformed])])).toThrow(AssemblyError);
     expect(() => assemble([goldenWeekly, tripList([malformed])])).toThrow(/day label/i);
   });
+
+  it('rejects a day label naming an impossible calendar date', () => {
+    // Jun 31 does not exist. JS Date would roll it over to Jul 1 — a Wednesday,
+    // so the label's weekday "matches" and must not slip past the guard.
+    const impossible = runRow(
+      'Wed, Jun 31',
+      '4:56 PM',
+      1104,
+      'Chick-fil-A',
+      'EATS',
+      3.2,
+      '12.50',
+      '2.00',
+      'completed',
+      'Ridgewood',
+    );
+
+    expect(() => assemble([goldenWeekly, tripList([impossible])])).toThrow(AssemblyError);
+    expect(() => assemble([goldenWeekly, tripList([impossible])])).toThrow(/Jun 31/);
+  });
+
+  it('rejects a day label resolving outside the week window', () => {
+    // 2026-06-10 IS a Wednesday, but the batch's week only covers Jun 1–8.
+    const outOfWeek = runRow(
+      'Wed, Jun 10',
+      '4:56 PM',
+      1104,
+      'Chick-fil-A',
+      'EATS',
+      3.2,
+      '12.50',
+      '2.00',
+      'completed',
+      'Ridgewood',
+    );
+
+    expect(() => assemble([goldenWeekly, tripList([outOfWeek])])).toThrow(AssemblyError);
+    expect(() => assemble([goldenWeekly, tripList([outOfWeek])])).toThrow(/Jun 10/);
+  });
 });
 
-describe('assemble — immutability', () => {
-  it('reads frozen inputs without mutating them', () => {
-    const rows = Object.freeze([wedIdealFoodBasket, wedChickFilA]);
-    const list = tripList(rows);
-    if (list.screenType === 'trip_list') {
-      Object.freeze(list.rows);
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === 'object') {
+    for (const child of Object.values(value)) {
+      deepFreeze(child);
     }
-    const batch = Object.freeze([goldenWeekly, wedDaily, Object.freeze(list)]);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+describe('assemble — immutability', () => {
+  it('reads deeply frozen inputs without mutating them', () => {
+    // Freeze every object down to the row level: any in-place mutation inside
+    // assemble would throw a TypeError in strict mode.
+    const batch = deepFreeze([
+      goldenWeekly,
+      wedDaily,
+      tripList([wedIdealFoodBasket, wedChickFilA]),
+    ]);
 
     expect(() => assemble(batch)).not.toThrow();
   });
