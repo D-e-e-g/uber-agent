@@ -39,12 +39,7 @@ function runRow(
   };
 }
 
-function otherRow(
-  dayLabel: string,
-  timeLabel: string,
-  label: string,
-  amount: string,
-): TripListRow {
+function otherRow(dayLabel: string, timeLabel: string, label: string, amount: string): TripListRow {
   return {
     rowKind: 'other_earnings',
     dayLabel,
