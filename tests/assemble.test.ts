@@ -352,9 +352,10 @@ describe('assemble — scroll gaps', () => {
     expect(result.warnings).toHaveLength(1);
     const message = result.warnings[0]?.message ?? '';
     expect(message).toContain('3 groups of capture windows');
-    expect(message).toContain('between 4:56 PM (Chick-fil-A) and 5:20 PM (Earnings Guarantee)');
     expect(message).toContain(
-      'between 5:20 PM (Earnings Guarantee) and 8:22 PM (Ideal Food Basket)',
+      'no coverage between 4:56 PM (Chick-fil-A) and 5:20 PM (Earnings Guarantee), ' +
+        'or between 5:20 PM (Earnings Guarantee) and 8:22 PM (Ideal Food Basket); ' +
+        're-shoot a bridging window',
     );
   });
 

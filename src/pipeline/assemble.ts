@@ -255,7 +255,9 @@ function collectRows(tripLists: readonly TripListExtraction[], week: WeekSummary
 }
 
 /** The last row of each island and the first row of the next, in day order —
- * the exact stretches no capture window vouches for. */
+ * the exact stretches no capture window vouches for.
+ * Precondition: islandOf must be the post-union find — every window of a day
+ * already glued to its final root — or rows would be grouped mid-merge. */
 function describeGapBoundaries(
   dayRows: readonly CollectedRow[],
   islandOf: (windowIndex: number) => number,
