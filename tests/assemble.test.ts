@@ -358,6 +358,19 @@ describe('assemble — scroll gaps', () => {
     );
   });
 
+  it('uses the last row of a multi-row island as the gap boundary, not its first', () => {
+    const result = assemble([
+      goldenWeekly,
+      tripList([wedChickFilA, wedDriverCancel]),
+      tripList([wedIdealFoodBasket]),
+    ]);
+
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]?.message).toContain(
+      'between 6:10 PM (CVS) and 8:22 PM (Ideal Food Basket)',
+    );
+  });
+
   it('orders gap boundaries spillover-aware: the evening row precedes the post-midnight row', () => {
     const thuEvening = runRow(
       'Thu, Jun 4',

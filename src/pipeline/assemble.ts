@@ -264,8 +264,9 @@ function describeGapBoundaries(
   for (const entry of dayRows) {
     const [head] = [...entry.windows];
     if (head === undefined) continue;
-    const members = islands.get(islandOf(head));
-    if (members === undefined) islands.set(islandOf(head), [entry]);
+    const root = islandOf(head);
+    const members = islands.get(root);
+    if (members === undefined) islands.set(root, [entry]);
     else members.push(entry);
   }
 
