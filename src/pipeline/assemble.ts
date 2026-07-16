@@ -220,9 +220,12 @@ function rowIdentity(row: TripListRow): string {
     : ['other', row.dayLabel, row.timeLabel, row.label, String(row.amountCents)].join('|');
 }
 
+function rowName(row: TripListRow): string {
+  return row.rowKind === 'run' ? row.merchant : row.label;
+}
+
 function rowDescription(row: TripListRow): string {
-  const what = row.rowKind === 'run' ? row.merchant : row.label;
-  return `"${row.dayLabel} ${row.timeLabel} ${what}"`;
+  return `"${row.dayLabel} ${row.timeLabel} ${rowName(row)}"`;
 }
 
 /** Merge every trip-list row across windows: identical duplicates collapse,
@@ -249,6 +252,47 @@ function collectRows(tripLists: readonly TripListExtraction[], week: WeekSummary
     }
   });
   return [...byIdentity.values()];
+}
+
+/** The last row of each island and the first row of the next, in day order —
+ * the exact stretches no capture window vouches for. */
+function describeGapBoundaries(
+  dayRows: readonly CollectedRow[],
+  islandOf: (windowIndex: number) => number,
+): string {
+  const islands = new Map<number, CollectedRow[]>();
+  for (const entry of dayRows) {
+    const [head] = [...entry.windows];
+    if (head === undefined) continue;
+    const members = islands.get(islandOf(head));
+    if (members === undefined) islands.set(islandOf(head), [entry]);
+    else members.push(entry);
+  }
+
+  const coverages = [...islands.values()]
+    .flatMap((members) => {
+      const ordered = [...members].sort(
+        (a, b) => daySortMinutes(a.row.timeLabel) - daySortMinutes(b.row.timeLabel),
+      );
+      const first = ordered[0];
+      const last = ordered[ordered.length - 1];
+      return first === undefined || last === undefined ? [] : [{ first, last }];
+    })
+    .sort(
+      (a, b) => daySortMinutes(a.first.row.timeLabel) - daySortMinutes(b.first.row.timeLabel),
+    );
+
+  return coverages
+    .slice(0, -1)
+    .flatMap((island, index) => {
+      const next = coverages[index + 1];
+      if (next === undefined) return [];
+      return [
+        `between ${island.last.row.timeLabel} (${rowName(island.last.row)}) and ` +
+          `${next.first.row.timeLabel} (${rowName(next.first.row)})`,
+      ];
+    })
+    .join(', or ');
 }
 
 /**
@@ -282,7 +326,7 @@ function detectScrollGaps(rows: readonly CollectedRow[]): AssemblyWarning[] {
       {
         kind: 'suspected_scroll_gap' as const,
         date,
-        message: `${date}: ${String(components.size)} groups of capture windows cover this day without overlapping rows — a scroll gap may hide rows; re-shoot a bridging window`,
+        message: `${date}: ${String(components.size)} groups of capture windows cover this day without overlapping rows — no coverage ${describeGapBoundaries(dayRows, find)}; re-shoot a bridging window`,
       },
     ];
   });
