@@ -58,9 +58,10 @@ function parseAttempt(raw: string): ParseAttempt {
   }
   return {
     ok: false,
-    problems: parsed.error.issues.map(
-      (issue) => `${issue.path.map(String).join('.')}: ${issue.message}`,
-    ),
+    problems: parsed.error.issues.map((issue) => {
+      const path = issue.path.map(String).join('.');
+      return path === '' ? issue.message : `${path}: ${issue.message}`;
+    }),
   };
 }
 
