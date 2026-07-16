@@ -24,7 +24,7 @@ function messageResponse(
   return { content, stop_reason: stopReason } as unknown as Anthropic.Message;
 }
 
-function stubClient(impl: () => Promise<Anthropic.Message>) {
+function stubClient(impl: (params: Anthropic.MessageCreateParams) => Promise<Anthropic.Message>) {
   const create = vi.fn(impl);
   const client = { messages: { create } } as unknown as AnthropicClientLike;
   return { client, create };
@@ -110,6 +110,15 @@ describe('AnthropicAdapter — request shape', () => {
 });
 
 describe('AnthropicAdapter — explicit error surface', () => {
+  it('refuses to construct with an empty API key', () => {
+    expect(() => new AnthropicAdapter({ apiKey: '', model: 'claude-opus-4-8' })).toThrow(
+      LlmError,
+    );
+    expect(() => new AnthropicAdapter({ apiKey: '', model: 'claude-opus-4-8' })).toThrow(
+      /ANTHROPIC_API_KEY/,
+    );
+  });
+
   it('maps AuthenticationError to LlmError kind "auth"', async () => {
     const { client } = stubClient(() =>
       Promise.reject(sdkError(Anthropic.AuthenticationError.prototype, 401, 'invalid x-api-key')),
