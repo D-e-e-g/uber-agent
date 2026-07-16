@@ -320,6 +320,78 @@ describe('assemble — scroll gaps', () => {
     ]);
   });
 
+  it('names the gap boundary rows so the driver knows where to re-shoot', () => {
+    const result = assemble([
+      goldenWeekly,
+      tripList([wedChickFilA]),
+      tripList([wedIdealFoodBasket]),
+    ]);
+
+    expect(result.warnings).toEqual([
+      {
+        kind: 'suspected_scroll_gap',
+        date: '2026-06-03',
+        message:
+          '2026-06-03: 2 groups of capture windows cover this day without overlapping rows — ' +
+          'no coverage between 4:56 PM (Chick-fil-A) and 8:22 PM (Ideal Food Basket); ' +
+          're-shoot a bridging window',
+      },
+    ]);
+  });
+
+  it('names every boundary when three islands leave two gaps, using labels for other earnings', () => {
+    const guarantee = otherRow('Wed, Jun 3', '5:20 PM', 'Earnings Guarantee', '28.87');
+
+    const result = assemble([
+      goldenWeekly,
+      tripList([wedChickFilA]),
+      tripList([guarantee]),
+      tripList([wedIdealFoodBasket]),
+    ]);
+
+    expect(result.warnings).toHaveLength(1);
+    const message = result.warnings[0]?.message ?? '';
+    expect(message).toContain('3 groups of capture windows');
+    expect(message).toContain('between 4:56 PM (Chick-fil-A) and 5:20 PM (Earnings Guarantee)');
+    expect(message).toContain(
+      'between 5:20 PM (Earnings Guarantee) and 8:22 PM (Ideal Food Basket)',
+    );
+  });
+
+  it('orders gap boundaries spillover-aware: the evening row precedes the post-midnight row', () => {
+    const thuEvening = runRow(
+      'Thu, Jun 4',
+      '7:38 PM',
+      1800,
+      'Petco',
+      'Shop&pay',
+      5.0,
+      '18.00',
+      '4.00',
+      'completed',
+      'Forest Hills',
+    );
+    const thuSpillover = runRow(
+      'Thu, Jun 4',
+      '1:16 AM',
+      900,
+      'Taco Bell',
+      'EATS',
+      2.4,
+      '9.75',
+      '1.50',
+      'completed',
+      'Ridgewood',
+    );
+
+    const result = assemble([goldenWeekly, tripList([thuEvening]), tripList([thuSpillover])]);
+
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]?.message).toContain(
+      'between 7:38 PM (Petco) and 1:16 AM (Taco Bell)',
+    );
+  });
+
   it('raises no gap warning when windows chain through shared rows', () => {
     const windowA = tripList([wedChickFilA, wedDriverCancel]);
     const windowB = tripList([wedDriverCancel, wedIdealFoodBasket]);
