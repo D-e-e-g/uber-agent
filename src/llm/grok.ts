@@ -9,7 +9,7 @@ export interface GrokHttpResponseLike {
 
 export type GrokFetchLike = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body: string },
+  init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal },
 ) => Promise<GrokHttpResponseLike>;
 
 export interface GrokAdapterOptions {
@@ -21,28 +21,31 @@ export interface GrokAdapterOptions {
 
 const DEFAULT_MAX_OUTPUT_TOKENS = 16000;
 const DEFAULT_BASE_URL = 'https://api.x.ai/v1';
+type GrokImageDetail = 'high' | 'low' | 'auto';
 /** Full-fidelity image reads — the screenshots carry small dense text. */
-const IMAGE_DETAIL = 'high';
+const IMAGE_DETAIL: GrokImageDetail = 'high';
+/** Vision requests with large outputs can run minutes; a hung socket must not stall the loop forever. */
+const REQUEST_TIMEOUT_MS = 300_000;
+const MAX_ERROR_BODY_CHARS = 300;
 
-type GrokContent =
-  | string
-  | ({ type: 'image_url'; image_url: { url: string; detail: string } } | { type: 'text'; text: string })[];
+type GrokContentBlock =
+  | { type: 'image_url'; image_url: { url: string; detail: GrokImageDetail } }
+  | { type: 'text'; text: string };
+type GrokContent = string | GrokContentBlock[];
 
 function toGrokContent(message: AdapterMessage): GrokContent {
   const images = message.images ?? [];
   if (images.length === 0) {
     return message.text;
   }
-  return [
-    ...images.map((image) => ({
-      type: 'image_url' as const,
-      image_url: {
-        url: `data:${image.mediaType};base64,${image.base64Data}`,
-        detail: IMAGE_DETAIL,
-      },
-    })),
-    { type: 'text' as const, text: message.text },
-  ];
+  const imageBlocks: GrokContentBlock[] = images.map((image) => ({
+    type: 'image_url',
+    image_url: {
+      url: `data:${image.mediaType};base64,${image.base64Data}`,
+      detail: IMAGE_DETAIL,
+    },
+  }));
+  return [...imageBlocks, { type: 'text', text: message.text }];
 }
 
 /** xAI error bodies come as {code, error: string} or OpenAI-style {error: {message}}. */
@@ -59,7 +62,7 @@ function extractErrorMessage(body: unknown): string {
       }
     }
   }
-  return JSON.stringify(body).slice(0, 300);
+  return JSON.stringify(body).slice(0, MAX_ERROR_BODY_CHARS);
 }
 
 function errorKindForStatus(status: number): 'auth' | 'rate_limit' | 'api' {
@@ -87,6 +90,8 @@ export class GrokAdapter implements VisionAdapter {
     if (options.apiKey === '') {
       throw new LlmError('auth', 'xAI API key is empty — set XAI_API_KEY');
     }
+    // Real fetch's broader RequestInit overloads structurally accept our
+    // narrower init; the double cast only bridges the DOM signature.
     this.fetchFn = fetchFn ?? (globalThis.fetch as unknown as GrokFetchLike);
     this.apiKey = options.apiKey;
     this.model = options.model;
@@ -114,8 +119,15 @@ export class GrokAdapter implements VisionAdapter {
             })),
           ],
         }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (error: unknown) {
+      if (error instanceof Error && error.name === 'TimeoutError') {
+        throw new LlmError(
+          'api',
+          `xAI request timed out after ${String(REQUEST_TIMEOUT_MS)}ms`,
+        );
+      }
       const detail = error instanceof Error ? error.message : String(error);
       throw new LlmError('api', `xAI request failed: ${detail}`);
     }
@@ -128,7 +140,12 @@ export class GrokAdapter implements VisionAdapter {
       );
     }
 
-    const completion = (await response.json()) as GrokChatCompletion;
+    let completion: GrokChatCompletion;
+    try {
+      completion = (await response.json()) as GrokChatCompletion;
+    } catch {
+      throw new LlmError('malformed_response', 'xAI response body was not valid JSON');
+    }
     const choice = completion.choices?.[0];
     if (choice?.finish_reason === 'length') {
       throw new LlmError(

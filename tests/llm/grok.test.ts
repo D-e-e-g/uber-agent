@@ -38,6 +38,7 @@ interface SentRequest {
   url: string;
   method: string | undefined;
   headers: Record<string, string>;
+  signal: AbortSignal | undefined;
   body: {
     model: string;
     max_tokens: number;
@@ -46,8 +47,17 @@ interface SentRequest {
 }
 
 function sentRequest(fetchFn: ReturnType<typeof vi.fn>): SentRequest {
-  const [url, init] = fetchFn.mock.calls[0] as [string, { method?: string; headers: Record<string, string>; body: string }];
-  return { url, method: init.method, headers: init.headers, body: JSON.parse(init.body) as SentRequest['body'] };
+  const [url, init] = fetchFn.mock.calls[0] as [
+    string,
+    { method?: string; headers: Record<string, string>; body: string; signal?: AbortSignal },
+  ];
+  return {
+    url,
+    method: init.method,
+    headers: init.headers,
+    signal: init.signal,
+    body: JSON.parse(init.body) as SentRequest['body'],
+  };
 }
 
 describe('GrokAdapter — request shape', () => {
@@ -62,6 +72,7 @@ describe('GrokAdapter — request shape', () => {
     expect(request.method).toBe('POST');
     expect(request.headers.Authorization).toBe('Bearer test-key');
     expect(request.headers['Content-Type']).toBe('application/json');
+    expect(request.signal).toBeInstanceOf(AbortSignal);
     expect(request.body.model).toBe('grok-4.5');
     expect(request.body.max_tokens).toBeGreaterThan(0);
     expect(request.body.messages[0]).toEqual({ role: 'system', content: 'You read screenshots.' });
@@ -144,6 +155,43 @@ describe('GrokAdapter — explicit error surface', () => {
     await expect(adapterWith(fetchFn).complete('sys', IMAGE_TURN)).rejects.toMatchObject({
       kind: 'api',
       message: expect.stringContaining('overloaded') as string,
+    });
+  });
+
+  it('extracts OpenAI-style nested error messages', async () => {
+    const { fetchFn } = stubFetch(() =>
+      Promise.resolve(errorResponse(429, { error: { message: 'quota exceeded' } })),
+    );
+
+    await expect(adapterWith(fetchFn).complete('sys', IMAGE_TURN)).rejects.toMatchObject({
+      kind: 'rate_limit',
+      message: expect.stringContaining('quota exceeded') as string,
+    });
+  });
+
+  it('maps a timed-out request to kind "api", naming the timeout', async () => {
+    const timeout = new Error('The operation was aborted due to timeout');
+    timeout.name = 'TimeoutError';
+    const { fetchFn } = stubFetch(() => Promise.reject(timeout));
+
+    await expect(adapterWith(fetchFn).complete('sys', IMAGE_TURN)).rejects.toMatchObject({
+      kind: 'api',
+      message: expect.stringContaining('timed out') as string,
+    });
+  });
+
+  it('treats a 2xx response with a non-JSON body as malformed', async () => {
+    const { fetchFn } = stubFetch(() =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.reject(new SyntaxError('Unexpected token <')),
+      }),
+    );
+
+    await expect(adapterWith(fetchFn).complete('sys', IMAGE_TURN)).rejects.toMatchObject({
+      kind: 'malformed_response',
+      message: expect.stringContaining('not valid JSON') as string,
     });
   });
 
