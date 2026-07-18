@@ -207,17 +207,38 @@ function selectDailies(extractions: readonly ScreenshotExtraction[]): DailyExtra
   return [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
 }
 
+/** One merged row before its day is known: the union of every capture of the
+ * same physical row. dayLabel is the union of witnessed labels — absent means
+ * no window ever showed a header above this row. */
 interface CollectedRow {
   row: TripListRow;
-  date: string;
+  dayLabel?: string;
   /** Indices of the capture windows (trip_list extractions) that showed this row. */
   windows: Set<number>;
 }
 
+/** A merged row after propagation: its earnings day is proven. */
+interface DatedRow {
+  row: TripListRow;
+  date: string;
+  windows: Set<number>;
+}
+
+// Identity is day-independent: a labeled capture and a headerless capture of
+// the same physical row must merge, so the witnessed day cannot be part of
+// the fingerprint.
 function rowIdentity(row: TripListRow): string {
   return row.rowKind === 'run'
-    ? ['run', row.dayLabel, row.timeLabel, row.merchant, String(row.totalCents)].join('|')
-    : ['other', row.dayLabel, row.timeLabel, row.label, String(row.amountCents)].join('|');
+    ? ['run', row.timeLabel, row.merchant, String(row.totalCents)].join('|')
+    : ['other', row.timeLabel, row.label, String(row.amountCents)].join('|');
+}
+
+/** Comparison key over the row-internal fields only. dayLabel is excluded:
+ * it comes from the section header above the row, which can be out of frame,
+ * so two honest captures of one row may legitimately differ on it. */
+function pixelKey(row: TripListRow): string {
+  const { dayLabel: _witnessed, ...rowInternalFields } = row;
+  return canonical(rowInternalFields);
 }
 
 function rowName(row: TripListRow): string {
@@ -225,33 +246,134 @@ function rowName(row: TripListRow): string {
 }
 
 function rowDescription(row: TripListRow): string {
-  return `"${row.dayLabel} ${row.timeLabel} ${rowName(row)}"`;
+  return `"${row.timeLabel} ${rowName(row)}"`;
 }
 
-/** Merge every trip-list row across windows: identical duplicates collapse,
- * same-identity disagreements are refused — never guess which capture is right. */
-function collectRows(tripLists: readonly TripListExtraction[], week: WeekSummary): CollectedRow[] {
+interface CollectedBatch {
+  rows: CollectedRow[];
+  /** Same-day constraints between row identities: within one window, a row
+   * with NO label sits under no new header, so it shares the day of the row
+   * directly above it. (A labeled lower row witnesses a boundary instead.) */
+  sameDayEdges: [string, string][];
+}
+
+/** Merge every trip-list row across windows: identical duplicates collapse
+ * (witnessed labels union — one window seeing the header is enough), pixel
+ * disagreements and conflicting witnessed labels are refused — never guess
+ * which capture is right. */
+function collectRows(tripLists: readonly TripListExtraction[]): CollectedBatch {
   const byIdentity = new Map<string, CollectedRow>();
+  const sameDayEdges: [string, string][] = [];
   tripLists.forEach((tripList, windowIndex) => {
+    let identityAbove: string | undefined;
     for (const row of tripList.rows) {
       const identity = rowIdentity(row);
       const seen = byIdentity.get(identity);
       if (seen === undefined) {
         byIdentity.set(identity, {
           row,
-          date: resolveDayLabel(row.dayLabel, week),
+          dayLabel: row.dayLabel,
           windows: new Set([windowIndex]),
         });
-      } else if (canonical(seen.row) !== canonical(row)) {
+      } else if (pixelKey(seen.row) !== pixelKey(row)) {
         throw new AssemblyError(
           `two captures disagree about the row ${rowDescription(row)} — re-shoot that stretch`,
         );
+      } else if (
+        row.dayLabel !== undefined &&
+        seen.dayLabel !== undefined &&
+        row.dayLabel !== seen.dayLabel
+      ) {
+        throw new AssemblyError(
+          `two captures disagree about the day of ${rowDescription(row)} ` +
+            `("${seen.dayLabel}" vs "${row.dayLabel}") — check for the pinned-header trap and re-shoot`,
+        );
       } else {
         seen.windows.add(windowIndex);
+        if (seen.dayLabel === undefined && row.dayLabel !== undefined) {
+          byIdentity.set(identity, { ...seen, dayLabel: row.dayLabel });
+        }
       }
+      if (identityAbove !== undefined && row.dayLabel === undefined) {
+        sameDayEdges.push([identityAbove, identity]);
+      }
+      identityAbove = identity;
     }
   });
-  return [...byIdentity.values()];
+  return { rows: [...byIdentity.values()], sameDayEdges };
+}
+
+function describeUnwitnessedStretch(members: readonly CollectedRow[]): string {
+  const ordered = [...members].sort(
+    (a, b) => daySortMinutes(a.row.timeLabel) - daySortMinutes(b.row.timeLabel),
+  );
+  const earliest = ordered[0];
+  const latest = ordered[ordered.length - 1];
+  if (earliest === undefined || latest === undefined || earliest === latest) {
+    const only = earliest ?? latest;
+    return only === undefined
+      ? 'an empty stretch'
+      : `the row ${only.row.timeLabel} (${rowName(only.row)})`;
+  }
+  return (
+    `rows between ${latest.row.timeLabel} (${rowName(latest.row)}) ` +
+    `and ${earliest.row.timeLabel} (${rowName(earliest.row)})`
+  );
+}
+
+/**
+ * Prove each merged row's earnings day. Witnessed headers date their own rows;
+ * same-day edges (see collectRows) carry a day through headerless stretches
+ * that the capture windows prove are continuous. A connected stretch that no
+ * witnessed header reaches is refused by name — the day is genuinely not in
+ * the captured pixels, and guessing is reconcile's enemy.
+ */
+function propagateDays(batch: CollectedBatch, week: WeekSummary): DatedRow[] {
+  const parent = new Map<string, string>();
+  const find = (node: string): string => {
+    const above = parent.get(node) ?? node;
+    if (above === node) return node;
+    const root = find(above);
+    parent.set(node, root);
+    return root;
+  };
+  for (const [a, b] of batch.sameDayEdges) {
+    parent.set(find(a), find(b));
+  }
+
+  const components = new Map<string, CollectedRow[]>();
+  for (const entry of batch.rows) {
+    const root = find(rowIdentity(entry.row));
+    const members = components.get(root);
+    if (members === undefined) components.set(root, [entry]);
+    else members.push(entry);
+  }
+
+  return [...components.values()].flatMap((members) => {
+    const witnessedDates = new Set(
+      members
+        .map((member) => member.dayLabel)
+        .filter((label): label is string => label !== undefined)
+        .map((label) => resolveDayLabel(label, week)),
+    );
+    if (witnessedDates.size === 0) {
+      throw new AssemblyError(
+        `day for ${describeUnwitnessedStretch(members)} is unwitnessed — ` +
+          `no visible header reaches it through overlapping windows; re-shoot that stretch`,
+      );
+    }
+    if (witnessedDates.size > 1) {
+      throw new AssemblyError(
+        `witnessed headers disagree within one continuous stretch ` +
+          `(${describeUnwitnessedStretch(members)} resolves to ${[...witnessedDates].sort().join(' and ')}) — ` +
+          `check the extractions and re-shoot`,
+      );
+    }
+    const [date] = [...witnessedDates];
+    return date === undefined
+      ? []
+      : members.map((member) => ({ row: member.row, date, windows: member.windows }));
+  });
 }
 
 /** The last row of each island and the first row of the next, in day order —
@@ -259,10 +381,10 @@ function collectRows(tripLists: readonly TripListExtraction[], week: WeekSummary
  * Precondition: islandOf must be the post-union find — every window of a day
  * already glued to its final root — or rows would be grouped mid-merge. */
 function describeGapBoundaries(
-  dayRows: readonly CollectedRow[],
+  dayRows: readonly DatedRow[],
   islandOf: (windowIndex: number) => number,
 ): string {
-  const islands = new Map<number, CollectedRow[]>();
+  const islands = new Map<number, DatedRow[]>();
   for (const entry of dayRows) {
     const [head] = [...entry.windows];
     if (head === undefined) continue;
@@ -303,7 +425,7 @@ function describeGapBoundaries(
  * gap between them: connected windows vouch for continuous coverage, disjoint
  * groups do not. Overlap through ANY shared row of that day counts.
  */
-function detectScrollGaps(rows: readonly CollectedRow[]): AssemblyWarning[] {
+function detectScrollGaps(rows: readonly DatedRow[]): AssemblyWarning[] {
   const dates = [...new Set(rows.map((entry) => entry.date))].sort();
   return dates.flatMap((date) => {
     const dayRows = rows.filter((entry) => entry.date === date);
@@ -335,7 +457,7 @@ function detectScrollGaps(rows: readonly CollectedRow[]): AssemblyWarning[] {
   });
 }
 
-function toRun(entry: CollectedRow): Run | null {
+function toRun(entry: DatedRow): Run | null {
   if (entry.row.rowKind !== 'run') return null;
   const { timeLabel, durationSec, merchant, type, miles, totalCents, tipCents, status } = entry.row;
   return RunSchema.parse({
@@ -355,7 +477,7 @@ function toRun(entry: CollectedRow): Run | null {
   });
 }
 
-function toOtherEarning(entry: CollectedRow): AssembledOtherEarning | null {
+function toOtherEarning(entry: DatedRow): AssembledOtherEarning | null {
   if (entry.row.rowKind !== 'other_earnings') return null;
   return {
     date: entry.date,
@@ -388,8 +510,9 @@ function toDaySummary(daily: DailyExtraction, completedRuns: number): DaySummary
 /**
  * Turn one capture batch (many overlapping screenshots) into the single clean
  * dataset the reconcile gate verifies: rows deduped across windows, dated by
- * Uber's own earnings-day labels (never the clock date), sorted spillover-aware,
- * with suspected scroll gaps surfaced as warnings — data, not exceptions.
+ * Uber's own earnings-day headers — witnessed directly or propagated through
+ * proven-continuous stretches, never guessed — sorted spillover-aware, with
+ * suspected scroll gaps surfaced as warnings — data, not exceptions.
  */
 export function assemble(extractions: readonly ScreenshotExtraction[]): AssembledDataset {
   const week = selectWeek(extractions);
@@ -397,7 +520,7 @@ export function assemble(extractions: readonly ScreenshotExtraction[]): Assemble
     (extraction): extraction is TripListExtraction => extraction.screenType === 'trip_list',
   );
 
-  const collected = collectRows(tripLists, week);
+  const collected = propagateDays(collectRows(tripLists), week);
   const warnings = detectScrollGaps(collected);
 
   const runs = collected

@@ -111,12 +111,14 @@ export type WeekSummary = z.infer<typeof WeekSummarySchema>;
 // --- Per-image extraction output (what the LLM must return per screenshot) ---
 
 // dayLabel is Uber's own section header (e.g. "Fri, Jun 5") — the authority
-// for earnings-day binning. durationSec stores the raw "MM min SS sec" value;
+// for earnings-day binning. It is optional: absent means no header was visible
+// in the frame (assembly resolves the day via window stitching), while an empty
+// string stays illegal. durationSec stores the raw "MM min SS sec" value;
 // legacy duration_min rounding happens downstream.
 const RunRowSchema = z
   .object({
     rowKind: z.literal('run'),
-    dayLabel: nonemptyString,
+    dayLabel: nonemptyString.optional(),
     timeLabel: clockTime,
     durationSec: z.number().int().nonnegative(),
     ...runCore,
@@ -129,7 +131,7 @@ export type RunRow = z.infer<typeof RunRowSchema>;
 // inside a day's section of the trip list.
 const OtherEarningsRowSchema = z.object({
   rowKind: z.literal('other_earnings'),
-  dayLabel: nonemptyString,
+  dayLabel: nonemptyString.optional(),
   timeLabel: clockTime,
   label: nonemptyString,
   amountCents: cents,

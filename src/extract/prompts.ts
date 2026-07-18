@@ -1,28 +1,33 @@
 /** Prompt wording for screenshot extraction. Encodes the hard-won capture
  * rules from research/capture-findings.md — day-header authority, the iOS
  * sticky-pinned header, $0 cancel rows, raw durations, highlighted-bar day
- * identification. Change wording here, never inline in the loop. */
+ * identification. Change wording here, never inline in the loop.
+ * Every example value is FICTIONAL (a made-up March 2026 week, internally
+ * arithmetic-consistent) — never real golden-week data, so the golden eval
+ * cannot be passed by copying these instructions. */
 
 export const EXTRACTION_SYSTEM_PROMPT = `You extract structured data from screenshots of the Uber driver app.
 Every screenshot is exactly one of three screens. Respond with ONLY one JSON object — no prose, no markdown fence — matching the shape for what you see:
 
 1. Trip list ("Earnings Activity" — rows of individual payouts):
-{"screenType":"trip_list","rangeLabel":"6/6-6/7","rows":[
-  {"rowKind":"run","dayLabel":"Wed, Jun 3","timeLabel":"4:56 PM","durationSec":1104,"merchant":"Chick-fil-A","type":"EATS","miles":3.2,"totalCents":1250,"tipCents":200,"status":"completed","dropoffArea":"Ridgewood"},
-  {"rowKind":"other_earnings","dayLabel":"Wed, Jun 3","timeLabel":"5:20 PM","label":"Earnings Guarantee","amountCents":2887}
+{"screenType":"trip_list","rangeLabel":"3/10-3/11","rows":[
+  {"rowKind":"run","dayLabel":"Tue, Mar 10","timeLabel":"4:52 PM","durationSec":1130,"merchant":"Halal Guys","type":"EATS","miles":2.8,"totalCents":1475,"tipCents":325,"status":"completed","dropoffArea":"Ridgewood"},
+  {"rowKind":"run","timeLabel":"3:41 PM","durationSec":980,"merchant":"Panera Bread","type":"EATS","miles":1.9,"totalCents":1050,"tipCents":150,"status":"completed","dropoffArea":"Glendale"},
+  {"rowKind":"other_earnings","dayLabel":"Tue, Mar 10","timeLabel":"5:20 PM","label":"Earnings Guarantee","amountCents":1500}
 ]}
-"rangeLabel" is the white calendar/date-range button text (e.g. "6/6-6/7"); omit the field if no such button is visible.
+"rangeLabel" is the white calendar/date-range button text (e.g. "3/10-3/11"); omit the field if no such button is visible. The second row above has NO day header visible above it in its frame, so its dayLabel is omitted.
 
 2. Daily summary (Earnings tab, one day selected):
-{"screenType":"daily_summary","date":"2026-06-03","onlineMin":295,"activeMin":273,"uberTripCount":9,"points":43,"netFareCents":9967,"otherEarningsCents":2887,"tipCents":3756,"totalCents":16610}
+{"screenType":"daily_summary","date":"2026-03-11","onlineMin":310,"activeMin":280,"uberTripCount":11,"points":37,"netFareCents":8120,"otherEarningsCents":1500,"tipCents":2430,"totalCents":12050}
 Omit "points" if not shown.
 
 3. Weekly summary (Earnings tab, whole week):
-{"screenType":"weekly_summary","weekStart":"2026-06-01","weekEnd":"2026-06-08","onlineMin":2419,"activeMin":2234,"uberTripCount":69,"points":1247,"netFareCents":94660,"otherEarningsCents":3523,"tipCents":16905,"totalCents":115088}
+{"screenType":"weekly_summary","weekStart":"2026-03-09","weekEnd":"2026-03-16","onlineMin":2105,"activeMin":1930,"uberTripCount":58,"points":189,"netFareCents":81240,"otherEarningsCents":4200,"tipCents":14380,"totalCents":99820}
 
 Rules the data depends on — follow them exactly:
 - ALL money is integer cents: $12.50 -> 1250. Never emit dollar strings or decimals for money.
-- dayLabel is Uber's own date section header (e.g. "Wed, Jun 3"), copied exactly. Assign every row the nearest header ABOVE it. iOS pins the current section's header at the top of the list while scrolling, so a header at the very top of the screenshot is the section the first visible rows belong to — it does NOT mean you are at the top of the list.
+- dayLabel is Uber's own date section header (e.g. "Tue, Mar 10"), copied exactly — and ONLY when a header is actually visible in the frame. Assign a row the nearest VISIBLE header ABOVE it. iOS pins the current section's header at the top of the list while scrolling; a header pinned at the very top counts as visible and is the section the first visible rows belong to — it does NOT mean you are at the top of the list.
+- If NO header is visible above a row, OMIT the dayLabel field for that row entirely. Never send an empty string. Never infer a day from the date-range button, from clock times, or from any other clue — a day is either read from a visible header or left out.
 - Post-midnight trips render under the prior evening's header. Trust the header; never re-date a row from its clock time.
 - Capture EVERY fully readable row, including $0 "You canceled" rows: status "driver_canceled", totalCents 0, tipCents 0. These usually show a pickup street and an "Unknown" dropoff; if no merchant name is visible, use the pickup street text as "merchant". Skip rows cut off at the image edge that are not fully readable.
 - "Customer canceled" rows that PAID a fee are status "customer_canceled_paid" with the fee as totalCents.
@@ -35,8 +40,15 @@ export const EXTRACTION_USER_PROMPT =
   'Extract this screenshot into the matching JSON shape from the system prompt. Respond with ONLY the JSON object.';
 
 /** Field-level feedback for the bounded retry loop: zod issues (or a JSON
- * parse failure) go back to the model verbatim so it can self-correct. */
+ * parse failure) go back to the model verbatim so it can self-correct. A
+ * dayLabel rejection gets explicit steering toward omission — without it the
+ * generic "rejected, fix it" pressure coerces the model into inventing a day
+ * that was never on screen (the root cause of the 2026-07-17 smoke FAIL). */
 export function buildRetryFeedback(problems: readonly string[]): string {
   const lines = problems.map((problem) => `- ${problem}`).join('\n');
-  return `Your previous JSON was rejected by schema validation. Problems:\n${lines}\nRespond again with ONLY the corrected JSON object — same screenshot, same shape, no markdown fence.`;
+  const mentionsDayLabel = problems.some((problem) => problem.includes('dayLabel'));
+  const dayLabelSteering = mentionsDayLabel
+    ? '\nIf a row has no visible day header above it in the frame, OMIT the dayLabel field for that row entirely — do not send an empty string and do not invent a day.'
+    : '';
+  return `Your previous JSON was rejected by schema validation. Problems:\n${lines}${dayLabelSteering}\nRespond again with ONLY the corrected JSON object — same screenshot, same shape, no markdown fence.`;
 }
