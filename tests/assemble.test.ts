@@ -606,6 +606,218 @@ describe('assemble — hard errors on undatable batches', () => {
   });
 });
 
+// Headerless-frame builder: the model saw no day header above this row, so the
+// row carries NO dayLabel at all (the fix legalizes the model's honest reply).
+// Pixel fields must exactly match the labeled twin for union-merge to apply.
+function unlabeledRun(
+  timeLabel: string,
+  durationSec: number,
+  merchant: string,
+  type: string,
+  miles: number,
+  total: string,
+  tip: string,
+  status: RunStatus,
+  dropoffArea: string,
+): TripListRow {
+  return {
+    rowKind: 'run',
+    timeLabel,
+    durationSec,
+    merchant,
+    type,
+    miles,
+    totalCents: parseDollarsToCents(total),
+    tipCents: parseDollarsToCents(tip),
+    status,
+    dropoffArea,
+  };
+}
+
+// The real golden Saturday chain (screenshot sweep 2026-07-17): the header
+// "Sat, Jun 6" is in-frame only in Image (6); Images (2) and (14) are
+// headerless and resolve purely through shared-row stitching.
+const satMikado = runRow(
+  'Sat, Jun 6',
+  '8:54 PM',
+  2100,
+  'Mikado',
+  'EATS',
+  4.2,
+  '70.00',
+  '15.00',
+  'completed',
+  'Forest Hills',
+);
+const satDannys = runRow(
+  'Sat, Jun 6',
+  '8:00 PM',
+  1695,
+  "Danny's",
+  'EATS',
+  3.1,
+  '30.02',
+  '8.00',
+  'completed',
+  'Glendale',
+);
+const dannysUnlabeled = unlabeledRun(
+  '8:00 PM',
+  1695,
+  "Danny's",
+  'EATS',
+  3.1,
+  '30.02',
+  '8.00',
+  'completed',
+  'Glendale',
+);
+const supThaiUnlabeled = unlabeledRun(
+  '6:43 PM',
+  1500,
+  'Sup Thai',
+  'EATS',
+  2.7,
+  '59.07',
+  '20.00',
+  'completed',
+  'Ridgewood',
+);
+const wingstopUnlabeled = unlabeledRun(
+  '5:52 PM',
+  1200,
+  'Wingstop',
+  'EATS',
+  2.0,
+  '17.35',
+  '4.00',
+  'completed',
+  'Maspeth',
+);
+const sunHomeFrite = runRow(
+  'Sun, Jun 7',
+  '8:29 PM',
+  1800,
+  'Home Frite',
+  'EATS',
+  3.5,
+  '39.07',
+  '10.00',
+  'completed',
+  'Astoria',
+);
+const sunNaruto = runRow(
+  'Sun, Jun 7',
+  '7:02 PM',
+  1400,
+  'Naruto Ramen',
+  'EATS',
+  2.9,
+  '25.06',
+  '6.00',
+  'completed',
+  'Rego Park',
+);
+const narutoUnlabeled = unlabeledRun(
+  '7:02 PM',
+  1400,
+  'Naruto Ramen',
+  'EATS',
+  2.9,
+  '25.06',
+  '6.00',
+  'completed',
+  'Rego Park',
+);
+
+describe('assemble — headerless windows: stitching + propagation', () => {
+  it('dates a headerless window through the witnessed Saturday chain (Image 6→2→14 shape)', () => {
+    const window6 = tripList([satMikado, satDannys]);
+    const window2 = tripList([dannysUnlabeled, supThaiUnlabeled]);
+    const window14 = tripList([supThaiUnlabeled, wingstopUnlabeled]);
+
+    const result = assemble([goldenWeekly, window6, window2, window14]);
+
+    expect(result.runs).toHaveLength(4);
+    expect(result.runs.map((run) => run.earningsDate)).toEqual([
+      '2026-06-06',
+      '2026-06-06',
+      '2026-06-06',
+      '2026-06-06',
+    ]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('merges a labeled and an unlabeled capture of the same row, keeping the witnessed day', () => {
+    const result = assemble([
+      goldenWeekly,
+      tripList([satDannys]),
+      tripList([dannysUnlabeled]),
+    ]);
+
+    expect(result.runs).toHaveLength(1);
+    expect(result.runs[0]?.earningsDate).toBe('2026-06-06');
+  });
+
+  it('refuses two windows whose witnessed labels disagree about one row', () => {
+    // The pinned-header trap shape: same pixel row, two different witnessed days.
+    const sunDannys = runRow(
+      'Sun, Jun 7',
+      '8:00 PM',
+      1695,
+      "Danny's",
+      'EATS',
+      3.1,
+      '30.02',
+      '8.00',
+      'completed',
+      'Glendale',
+    );
+
+    expect(() =>
+      assemble([goldenWeekly, tripList([satDannys]), tripList([sunDannys])]),
+    ).toThrow(AssemblyError);
+    expect(() =>
+      assemble([goldenWeekly, tripList([satDannys]), tripList([sunDannys])]),
+    ).toThrow(/disagree/);
+  });
+
+  it('refuses an unwitnessed stretch, naming its bounding rows', () => {
+    // Both windows are headerless and no witnessed header reaches them.
+    const window2 = tripList([dannysUnlabeled, supThaiUnlabeled]);
+    const window14 = tripList([supThaiUnlabeled, wingstopUnlabeled]);
+
+    expect(() => assemble([goldenWeekly, window2, window14])).toThrow(AssemblyError);
+    expect(() => assemble([goldenWeekly, window2, window14])).toThrow(/unwitnessed/);
+    expect(() => assemble([goldenWeekly, window2, window14])).toThrow(/5:52 PM \(Wingstop\)/);
+  });
+
+  it('dates rows above an in-frame header to their own day, never inheriting the header below', () => {
+    // Boundary-in-frame shape: Naruto (Sunday's section tail) sits ABOVE the
+    // "Sat, Jun 6" header; its own day is witnessed only in the Sunday window.
+    const windowSun = tripList([sunHomeFrite, sunNaruto]);
+    const windowBoundary = tripList([narutoUnlabeled, satMikado, satDannys]);
+
+    const result = assemble([goldenWeekly, windowSun, windowBoundary]);
+
+    expect(result.runs.map((run) => run.earningsDate)).toEqual([
+      '2026-06-06',
+      '2026-06-06',
+      '2026-06-07',
+      '2026-06-07',
+    ]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('refuses a row above an in-frame header when no window witnesses its day', () => {
+    const windowBoundary = tripList([narutoUnlabeled, satMikado, satDannys]);
+
+    expect(() => assemble([goldenWeekly, windowBoundary])).toThrow(AssemblyError);
+    expect(() => assemble([goldenWeekly, windowBoundary])).toThrow(/unwitnessed/);
+    expect(() => assemble([goldenWeekly, windowBoundary])).toThrow(/7:02 PM/);
+  });
+});
+
 function deepFreeze<T>(value: T): T {
   if (value !== null && typeof value === 'object') {
     for (const child of Object.values(value)) {

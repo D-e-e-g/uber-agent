@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest';
+import { EXTRACTION_SYSTEM_PROMPT, buildRetryFeedback } from '../../src/extract/prompts.js';
+
+// The dayLabel defect (smoke FAIL 2026-07-17): on headerless trip lists the
+// model's honest first reply omitted dayLabel or sent "", our required schema
+// rejected it, and the retry feedback coerced an invented day. These tests pin
+// the prompt-side contract of the fix: omission must be legal AND demanded.
+
+describe('extraction prompt — dayLabel omission contract', () => {
+  it('instructs the model to omit dayLabel when no header is visible, never an empty string', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/omit the dayLabel/i);
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/empty string/i);
+  });
+
+  it('forbids inferring a day from the range button or clock times', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/never infer/i);
+  });
+
+  it('keeps the golden eval clean: no real golden-week values in the examples', () => {
+    // Every literal below is real verified data (data/*.csv, week Jun 1-8 2026).
+    // A prompt containing them contaminates the golden eval: the model could
+    // pass by copying its own instructions instead of reading the screen.
+    const goldenLiterals = [
+      '115088',
+      '94660',
+      '16905',
+      '3523',
+      '16610',
+      '9967',
+      '2887',
+      '3756',
+      '2419',
+      '2234',
+      '1247',
+      '2026-06-01',
+      '2026-06-08',
+      '2026-06-03',
+    ];
+    for (const literal of goldenLiterals) {
+      expect(EXTRACTION_SYSTEM_PROMPT).not.toContain(literal);
+    }
+  });
+});
+
+describe('buildRetryFeedback — dayLabel steering', () => {
+  it('steers an empty-string dayLabel rejection toward omission, not invention', () => {
+    const feedback = buildRetryFeedback(['rows.0.dayLabel: expected non-empty string']);
+
+    expect(feedback).toMatch(/omit/i);
+    expect(feedback).toMatch(/empty string/i);
+  });
+
+  it('keeps feedback for unrelated problems free of the omission note', () => {
+    const feedback = buildRetryFeedback(['rows.0.totalCents: expected number']);
+
+    expect(feedback).not.toMatch(/omit/i);
+  });
+});

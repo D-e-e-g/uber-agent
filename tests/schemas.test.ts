@@ -192,6 +192,18 @@ describe('ScreenshotExtractionSchema', () => {
     expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(false);
   });
 
+  it('accepts a run row with dayLabel omitted — no header visible in-frame', () => {
+    const { dayLabel: _omitted, ...unlabeled } = runRow;
+    const extraction = { screenType: 'trip_list', rows: [unlabeled] };
+    expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(true);
+  });
+
+  it('accepts an other-earnings row with dayLabel omitted', () => {
+    const { dayLabel: _omitted, ...unlabeled } = otherEarningsRow;
+    const extraction = { screenType: 'trip_list', rows: [unlabeled] };
+    expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(true);
+  });
+
   it('rejects a daily summary whose breakdown does not sum to the total', () => {
     const extraction = {
       screenType: 'daily_summary',
