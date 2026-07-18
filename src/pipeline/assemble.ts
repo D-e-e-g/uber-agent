@@ -294,6 +294,9 @@ function collectRows(tripLists: readonly TripListExtraction[]): CollectedBatch {
           byIdentity.set(identity, { ...seen, dayLabel: row.dayLabel });
         }
       }
+      // Rows are trusted in the model's top-to-bottom visual order (extraction
+      // contract): an unlabeled row sits under no new header in this frame, so
+      // it provably shares the day of the row directly above it.
       if (identityAbove !== undefined && row.dayLabel === undefined) {
         sameDayEdges.push([identityAbove, identity]);
       }
@@ -350,29 +353,29 @@ function propagateDays(batch: CollectedBatch, week: WeekSummary): DatedRow[] {
   }
 
   return [...components.values()].flatMap((members) => {
-    const witnessedDates = new Set(
-      members
-        .map((member) => member.dayLabel)
-        .filter((label): label is string => label !== undefined)
-        .map((label) => resolveDayLabel(label, week)),
-    );
-    if (witnessedDates.size === 0) {
+    const witnessedDates = [
+      ...new Set(
+        members
+          .map((member) => member.dayLabel)
+          .filter((label): label is string => label !== undefined)
+          .map((label) => resolveDayLabel(label, week)),
+      ),
+    ].sort();
+    const [date, ...conflicting] = witnessedDates;
+    if (date === undefined) {
       throw new AssemblyError(
         `day for ${describeUnwitnessedStretch(members)} is unwitnessed — ` +
           `no visible header reaches it through overlapping windows; re-shoot that stretch`,
       );
     }
-    if (witnessedDates.size > 1) {
+    if (conflicting.length > 0) {
       throw new AssemblyError(
         `witnessed headers disagree within one continuous stretch ` +
-          `(${describeUnwitnessedStretch(members)} resolves to ${[...witnessedDates].sort().join(' and ')}) — ` +
+          `(${describeUnwitnessedStretch(members)} resolves to ${witnessedDates.join(' and ')}) — ` +
           `check the extractions and re-shoot`,
       );
     }
-    const [date] = [...witnessedDates];
-    return date === undefined
-      ? []
-      : members.map((member) => ({ row: member.row, date, windows: member.windows }));
+    return members.map((member) => ({ row: member.row, date, windows: member.windows }));
   });
 }
 

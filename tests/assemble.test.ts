@@ -816,6 +816,41 @@ describe('assemble — headerless windows: stitching + propagation', () => {
     expect(() => assemble([goldenWeekly, windowBoundary])).toThrow(/unwitnessed/);
     expect(() => assemble([goldenWeekly, windowBoundary])).toThrow(/7:02 PM/);
   });
+
+  it('refuses two different witnessed days joined into one continuous stretch', () => {
+    // Defensive path: a headerless row bridged to a Sat witness in one window
+    // and a Sun witness in another. One of the captures must be a misread
+    // (a header between them would have labeled the lower row) — refuse.
+    const bridgeUnlabeled = unlabeledRun(
+      '7:30 PM',
+      1300,
+      'Shake Shack',
+      'EATS',
+      2.2,
+      '21.40',
+      '5.00',
+      'completed',
+      'Middle Village',
+    );
+    const sunRaisingCanes = runRow(
+      'Sun, Jun 7',
+      '6:19 PM',
+      1100,
+      "Raising Cane's",
+      'EATS',
+      1.8,
+      '9.52',
+      '2.00',
+      'completed',
+      'Glendale',
+    );
+    const windowSat = tripList([satDannys, bridgeUnlabeled]);
+    const windowSun = tripList([sunRaisingCanes, bridgeUnlabeled]);
+
+    expect(() => assemble([goldenWeekly, windowSat, windowSun])).toThrow(AssemblyError);
+    expect(() => assemble([goldenWeekly, windowSat, windowSun])).toThrow(/disagree/);
+    expect(() => assemble([goldenWeekly, windowSat, windowSun])).toThrow(/2026-06-06 and 2026-06-07/);
+  });
 });
 
 function deepFreeze<T>(value: T): T {
