@@ -104,8 +104,9 @@ function clockTimeToMinutes(timeLabel: string): number {
   return (meridiem === 'PM' ? hour + 12 : hour) * 60 + Number(minuteText);
 }
 
-/** Sort key within one earnings day: spillover clock times follow the evening. */
-function daySortMinutes(timeLabel: string): number {
+/** Sort key within one earnings day: spillover clock times follow the evening.
+ * Exported for the CSV store, which must order merged rows by the same rule. */
+export function daySortMinutes(timeLabel: string): number {
   const minutes = clockTimeToMinutes(timeLabel);
   return minutes < SPILLOVER_CUTOFF_MIN ? minutes + MINUTES_PER_DAY : minutes;
 }

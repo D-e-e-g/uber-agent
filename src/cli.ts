@@ -1,0 +1,185 @@
+import { readFile, readdir } from 'node:fs/promises';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { CAPTURE_ROOT, LLM_MODEL } from './config.js';
+import { extractImages, type ScreenshotImage } from './extract/extractImages.js';
+import type { VisionAdapter, VisionImage } from './llm/adapter.js';
+import { AnthropicAdapter } from './llm/anthropic.js';
+import { GrokAdapter } from './llm/grok.js';
+import { assemble, type AssembledDataset } from './pipeline/assemble.js';
+import { reconcile, type ReconcileReport } from './pipeline/reconcile.js';
+import { formatCentsToDollars } from './money.js';
+import { loadDataStore, mergeDataset, saveDataStore } from './store/csv.js';
+
+// The ingest command: screenshots -> extract -> assemble -> reconcile gate ->
+// CSVs, with a human-readable report. A failed gate writes nothing (PRD: no
+// unverified data ever lands in the golden files).
+
+const IMAGE_MEDIA_TYPES: Readonly<Record<string, VisionImage['mediaType']>> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+};
+
+/** Pick the provider from the model id alone (PRD b2: model is config, never
+ * a code dependency): grok-* speaks the xAI API, everything else Anthropic. */
+export function createAdapter(
+  model: string,
+  env: Readonly<Record<string, string | undefined>>,
+): VisionAdapter {
+  if (model.startsWith('grok')) {
+    const apiKey = env.XAI_API_KEY;
+    if (apiKey === undefined || apiKey === '') {
+      throw new Error(`model "${model}" requires XAI_API_KEY to be set`);
+    }
+    return new GrokAdapter({ apiKey, model });
+  }
+  const apiKey = env.ANTHROPIC_API_KEY;
+  if (apiKey === undefined || apiKey === '') {
+    throw new Error(`model "${model}" requires ANTHROPIC_API_KEY to be set`);
+  }
+  return new AnthropicAdapter({ apiKey, model });
+}
+
+/** Absolute paths stay; ./relative resolves against cwd; bare names live
+ * under CAPTURE_ROOT (the iCloud UberCaptures folder). */
+export function resolveCapturesDir(input: string): string {
+  if (path.isAbsolute(input)) return input;
+  if (input.startsWith('.')) return path.resolve(input);
+  return path.join(CAPTURE_ROOT, input);
+}
+
+async function loadScreenshots(capturesDir: string): Promise<ScreenshotImage[]> {
+  const names = (await readdir(capturesDir))
+    .filter((name) => path.extname(name).toLowerCase() in IMAGE_MEDIA_TYPES)
+    .sort();
+  if (names.length === 0) {
+    throw new Error(`no screenshots (.png/.jpg) found in ${capturesDir}`);
+  }
+  return Promise.all(
+    names.map(async (name) => ({
+      file: name,
+      mediaType: IMAGE_MEDIA_TYPES[path.extname(name).toLowerCase()] ?? 'image/png',
+      base64Data: (await readFile(path.join(capturesDir, name))).toString('base64'),
+    })),
+  );
+}
+
+interface IngestOutcome {
+  screenshotCount: number;
+  capturesDir: string;
+  dataset: AssembledDataset;
+  gate: ReconcileReport;
+}
+
+function formatIngestReport(outcome: IngestOutcome): string {
+  const { dataset, gate } = outcome;
+  const lines = [
+    `Extracted ${String(outcome.screenshotCount)} screenshot(s) from ${outcome.capturesDir}.`,
+    'Days landed:',
+    ...dataset.days.map((day) => {
+      const runCount = dataset.runs.filter((run) => run.earningsDate === day.date).length;
+      return `  ${day.date} (${day.dayOfWeek}) - ${String(runCount)} run(s), day total $${formatCentsToDollars(day.totalCents)}`;
+    }),
+    `Week ${dataset.week.weekStart} to ${dataset.week.weekEnd}: $${formatCentsToDollars(dataset.week.totalCents)}.`,
+  ];
+  if (dataset.warnings.length > 0) {
+    lines.push('Warnings:', ...dataset.warnings.map((warning) => `  ${warning.message}`));
+  }
+  if (gate.ok) {
+    lines.push('All reconciliation checksums passed. CSVs updated.');
+  } else {
+    lines.push(
+      'RECONCILE GATE FAILED - nothing was written:',
+      ...gate.failures.map((failure) => `  ${failure.message}`),
+    );
+  }
+  return lines.join('\n');
+}
+
+export interface IngestOptions {
+  capturesDir: string;
+  dataDir: string;
+  adapter: VisionAdapter;
+}
+
+export interface IngestResult {
+  ok: boolean;
+  report: string;
+}
+
+/**
+ * The full ingest pipeline. Existing CSVs are loaded and merged (day-level
+ * replace) only after the reconcile gate passes; a failing gate returns the
+ * failure report without touching the data dir.
+ */
+export async function ingest(options: IngestOptions): Promise<IngestResult> {
+  const images = await loadScreenshots(options.capturesDir);
+  const extractions = await extractImages(options.adapter, images);
+  const dataset = assemble(extractions);
+  const gate = reconcile(dataset.runs, dataset.days, dataset.week);
+  if (gate.ok) {
+    const existing = await loadDataStore(options.dataDir);
+    await saveDataStore(options.dataDir, mergeDataset(existing, dataset));
+  }
+  return {
+    ok: gate.ok,
+    report: formatIngestReport({
+      screenshotCount: images.length,
+      capturesDir: options.capturesDir,
+      dataset,
+      gate,
+    }),
+  };
+}
+
+const USAGE = 'usage: node dist/cli.js ingest <captures-dir> [--data <data-dir>]';
+
+interface ParsedArgs {
+  capturesDir: string;
+  dataDir: string;
+}
+
+function parseArgs(argv: readonly string[]): ParsedArgs {
+  const [command, ...rest] = argv;
+  if (command !== 'ingest') {
+    throw new Error(USAGE);
+  }
+  const positional: string[] = [];
+  let dataDir = path.resolve('data');
+  for (let index = 0; index < rest.length; index += 1) {
+    const arg = rest[index];
+    if (arg === '--data') {
+      const value = rest[index + 1];
+      if (value === undefined) throw new Error(USAGE);
+      dataDir = path.resolve(value);
+      index += 1;
+    } else if (arg !== undefined) {
+      positional.push(arg);
+    }
+  }
+  const [capturesArg] = positional;
+  if (capturesArg === undefined || positional.length !== 1) {
+    throw new Error(USAGE);
+  }
+  return { capturesDir: resolveCapturesDir(capturesArg), dataDir };
+}
+
+async function main(argv: readonly string[]): Promise<number> {
+  try {
+    const args = parseArgs(argv);
+    const adapter = createAdapter(LLM_MODEL, process.env);
+    const result = await ingest({ ...args, adapter });
+    console.log(result.report);
+    return result.ok ? 0 : 1;
+  } catch (error: unknown) {
+    console.error(error instanceof Error ? `${error.name}: ${error.message}` : String(error));
+    return 1;
+  }
+}
+
+const isDirectRun =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isDirectRun) {
+  process.exitCode = await main(process.argv.slice(2));
+}
