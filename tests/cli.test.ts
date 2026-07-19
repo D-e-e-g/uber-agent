@@ -1,0 +1,298 @@
+import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { CAPTURE_ROOT } from '../src/config.js';
+import type { VisionAdapter } from '../src/llm/adapter.js';
+import { AnthropicAdapter } from '../src/llm/anthropic.js';
+import { GrokAdapter } from '../src/llm/grok.js';
+import { ExtractionError } from '../src/extract/extractImages.js';
+import { createAdapter, ingest, resolveCapturesDir } from '../src/cli.js';
+
+// A stub adapter replaying canned raw model replies in image order. It throws
+// on over-consumption, so a stray non-image file reaching the model is caught.
+function cannedAdapter(replies: readonly string[]): VisionAdapter {
+  let calls = 0;
+  return {
+    complete: () => {
+      const reply = replies[calls];
+      calls += 1;
+      if (reply === undefined) {
+        throw new Error(`canned adapter exhausted after ${String(replies.length)} replies`);
+      }
+      return Promise.resolve(reply);
+    },
+  };
+}
+
+// A coherent one-day mini-batch: two runs on Wed Jun 3 (one labeled, one
+// resolved via the same-day edge), a matching daily summary, and a weekly
+// summary equal to that single day. All checksums balance to the penny.
+const TRIP_LIST_REPLY = JSON.stringify({
+  screenType: 'trip_list',
+  rangeLabel: '6/3',
+  rows: [
+    {
+      rowKind: 'run',
+      dayLabel: 'Wed, Jun 3',
+      timeLabel: '7:02 PM',
+      durationSec: 1800,
+      merchant: 'Merchant A',
+      type: 'EATS',
+      miles: 5.5,
+      totalCents: 2000,
+      tipCents: 500,
+      status: 'completed',
+      dropoffArea: 'Areaville',
+    },
+    {
+      rowKind: 'run',
+      timeLabel: '6:30 PM',
+      durationSec: 600,
+      merchant: 'Merchant B',
+      type: 'EATS',
+      miles: 2,
+      totalCents: 1050,
+      tipCents: 0,
+      status: 'completed',
+      dropoffArea: 'Areaville B',
+    },
+  ],
+});
+
+function dailyReply(netFareCents: number, tipCents: number): string {
+  return JSON.stringify({
+    screenType: 'daily_summary',
+    date: '2026-06-03',
+    onlineMin: 200,
+    activeMin: 150,
+    uberTripCount: 2,
+    netFareCents,
+    otherEarningsCents: 0,
+    tipCents,
+    totalCents: 3050,
+  });
+}
+
+const WEEKLY_REPLY = JSON.stringify({
+  screenType: 'weekly_summary',
+  weekStart: '2026-06-01',
+  weekEnd: '2026-06-08',
+  onlineMin: 200,
+  activeMin: 150,
+  uberTripCount: 2,
+  points: 10,
+  netFareCents: 2550,
+  otherEarningsCents: 0,
+  tipCents: 500,
+  totalCents: 3050,
+});
+
+const EXPECTED_RUNS_CSV =
+  'earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,dropoff_area\n' +
+  '2026-06-03,6:30 PM,Merchant B,EATS,10,2.0,10.5,0.0,0.0,completed,Areaville B\n' +
+  '2026-06-03,7:02 PM,Merchant A,EATS,30,5.5,20.0,5.0,0.0,completed,Areaville\n';
+
+const EXPECTED_DAYS_CSV =
+  'date,day_of_week,online_min,active_min,uber_trip_count,completed_runs,net_fare,other_earnings,tip,total\n' +
+  '2026-06-03,Wed,200,150,2,2,25.5,0.0,5.0,30.5\n';
+
+const EXPECTED_WEEKS_CSV =
+  'week_start,week_end,online_min,active_min,uber_trip_count,net_fare,other_earnings,tip,total,points\n' +
+  '2026-06-01,2026-06-08,200,150,2,25.5,0.0,5.0,30.5,10\n';
+
+async function makeCapturesDir(fileNames: readonly string[]): Promise<string> {
+  const dir = await mkdtemp(path.join(tmpdir(), 'uber-agent-captures-'));
+  for (const name of fileNames) {
+    await writeFile(path.join(dir, name), 'fake-image-bytes');
+  }
+  return dir;
+}
+
+async function makeDataDir(): Promise<string> {
+  return mkdtemp(path.join(tmpdir(), 'uber-agent-data-'));
+}
+
+describe('createAdapter', () => {
+  it('builds a GrokAdapter for grok-prefixed models from XAI_API_KEY', () => {
+    expect(createAdapter('grok-4.5', { XAI_API_KEY: 'key' })).toBeInstanceOf(GrokAdapter);
+  });
+
+  it('builds an AnthropicAdapter for other models from ANTHROPIC_API_KEY', () => {
+    expect(createAdapter('claude-opus-4-8', { ANTHROPIC_API_KEY: 'key' })).toBeInstanceOf(
+      AnthropicAdapter,
+    );
+  });
+
+  it('refuses a grok model without XAI_API_KEY, naming the variable', () => {
+    expect(() => createAdapter('grok-4.5', {})).toThrow(/XAI_API_KEY/);
+  });
+
+  it('refuses a claude model without ANTHROPIC_API_KEY, naming the variable', () => {
+    expect(() => createAdapter('claude-opus-4-8', {})).toThrow(/ANTHROPIC_API_KEY/);
+  });
+});
+
+describe('resolveCapturesDir', () => {
+  it('keeps absolute paths as-is', () => {
+    expect(resolveCapturesDir('/somewhere/shots')).toBe('/somewhere/shots');
+  });
+
+  it('resolves dot-relative paths against the working directory', () => {
+    expect(resolveCapturesDir('./shots')).toBe(path.resolve('./shots'));
+  });
+
+  it('resolves bare names under CAPTURE_ROOT', () => {
+    expect(resolveCapturesDir('golden-week')).toBe(path.join(CAPTURE_ROOT, 'golden-week'));
+  });
+});
+
+describe('ingest', () => {
+  it('extracts, assembles, reconciles, and writes all three CSVs byte-exactly', async () => {
+    // Arrange - a stray .txt file must never reach the adapter.
+    const capturesDir = await makeCapturesDir([
+      'a-trips.png',
+      'b-daily.png',
+      'c-weekly.png',
+      'notes.txt',
+    ]);
+    const dataDir = await makeDataDir();
+    const adapter = cannedAdapter([TRIP_LIST_REPLY, dailyReply(2550, 500), WEEKLY_REPLY]);
+
+    // Act
+    const result = await ingest({ capturesDir, dataDir, adapter });
+
+    // Assert
+    expect(result.ok).toBe(true);
+    expect(await readFile(path.join(dataDir, 'runs.csv'), 'utf8')).toBe(EXPECTED_RUNS_CSV);
+    expect(await readFile(path.join(dataDir, 'days.csv'), 'utf8')).toBe(EXPECTED_DAYS_CSV);
+    expect(await readFile(path.join(dataDir, 'weeks.csv'), 'utf8')).toBe(EXPECTED_WEEKS_CSV);
+    expect(result.report).toContain('2026-06-03');
+    expect(result.report).toContain('2 run(s)');
+    expect(result.report).toMatch(/checksums passed/i);
+  });
+
+  it('re-ingesting the same day is idempotent (day-level replace, no duplicates)', async () => {
+    // Arrange
+    const capturesDir = await makeCapturesDir(['a-trips.png', 'b-daily.png', 'c-weekly.png']);
+    const dataDir = await makeDataDir();
+    const replies = () => cannedAdapter([TRIP_LIST_REPLY, dailyReply(2550, 500), WEEKLY_REPLY]);
+
+    // Act
+    await ingest({ capturesDir, dataDir, adapter: replies() });
+    await ingest({ capturesDir, dataDir, adapter: replies() });
+
+    // Assert
+    expect(await readFile(path.join(dataDir, 'runs.csv'), 'utf8')).toBe(EXPECTED_RUNS_CSV);
+    expect(await readFile(path.join(dataDir, 'days.csv'), 'utf8')).toBe(EXPECTED_DAYS_CSV);
+    expect(await readFile(path.join(dataDir, 'weeks.csv'), 'utf8')).toBe(EXPECTED_WEEKS_CSV);
+  });
+
+  it('writes nothing when the reconcile gate fails, and says so', async () => {
+    // Arrange - daily summary claims tips of $6.00; the runs only carry $5.00.
+    const capturesDir = await makeCapturesDir(['a-trips.png', 'b-daily.png', 'c-weekly.png']);
+    const dataDir = await makeDataDir();
+    await writeFile(path.join(dataDir, 'runs.csv'), 'SENTINEL');
+    const adapter = cannedAdapter([TRIP_LIST_REPLY, dailyReply(2450, 600), WEEKLY_REPLY]);
+
+    // Act
+    const result = await ingest({ capturesDir, dataDir, adapter });
+
+    // Assert - untouched sentinel, no new files, failure named in the report.
+    expect(result.ok).toBe(false);
+    expect(await readFile(path.join(dataDir, 'runs.csv'), 'utf8')).toBe('SENTINEL');
+    expect((await readdir(dataDir)).sort()).toStrictEqual(['runs.csv']);
+    expect(result.report).toMatch(/nothing was written/i);
+    expect(result.report).toContain('day tip');
+  });
+
+  it('surfaces assembly warnings (bridge-shot requests) in the report', async () => {
+    // Arrange - two windows cover Jun 3 without any shared row: suspected gap.
+    const soloWindow = (timeLabel: string, merchant: string, totalCents: number, tipCents: number) =>
+      JSON.stringify({
+        screenType: 'trip_list',
+        rows: [
+          {
+            rowKind: 'run',
+            dayLabel: 'Wed, Jun 3',
+            timeLabel,
+            durationSec: 600,
+            merchant,
+            type: 'EATS',
+            miles: 1,
+            totalCents,
+            tipCents,
+            status: 'completed',
+            dropoffArea: 'Area',
+          },
+        ],
+      });
+    const capturesDir = await makeCapturesDir([
+      'a-w0.png',
+      'b-w1.png',
+      'c-daily.png',
+      'd-weekly.png',
+    ]);
+    const dataDir = await makeDataDir();
+    const adapter = cannedAdapter([
+      soloWindow('6:00 PM', 'Solo A', 1000, 0),
+      soloWindow('9:00 PM', 'Solo B', 2000, 500),
+      JSON.stringify({
+        screenType: 'daily_summary',
+        date: '2026-06-03',
+        onlineMin: 100,
+        activeMin: 50,
+        uberTripCount: 2,
+        netFareCents: 2500,
+        otherEarningsCents: 0,
+        tipCents: 500,
+        totalCents: 3000,
+      }),
+      JSON.stringify({
+        screenType: 'weekly_summary',
+        weekStart: '2026-06-01',
+        weekEnd: '2026-06-08',
+        onlineMin: 100,
+        activeMin: 50,
+        uberTripCount: 2,
+        points: 5,
+        netFareCents: 2500,
+        otherEarningsCents: 0,
+        tipCents: 500,
+        totalCents: 3000,
+      }),
+    ]);
+
+    // Act
+    const result = await ingest({ capturesDir, dataDir, adapter });
+
+    // Assert - a warning is not a failure: data lands, but the gap is named.
+    expect(result.ok).toBe(true);
+    expect(result.report).toContain('Warnings');
+    expect(result.report).toContain('re-shoot');
+  });
+
+  it('refuses a captures dir with no readable screenshots', async () => {
+    // Arrange
+    const capturesDir = await makeCapturesDir(['notes.txt']);
+    const dataDir = await makeDataDir();
+
+    // Act + Assert
+    await expect(
+      ingest({ capturesDir, dataDir, adapter: cannedAdapter([]) }),
+    ).rejects.toThrow(/no screenshots/i);
+  });
+
+  it('propagates extraction failures without touching the data dir', async () => {
+    // Arrange - the model never produces valid JSON for the first image.
+    const capturesDir = await makeCapturesDir(['a-trips.png']);
+    const dataDir = await makeDataDir();
+    const adapter: VisionAdapter = {
+      complete: () => Promise.resolve('not json at all'),
+    };
+
+    // Act + Assert
+    await expect(ingest({ capturesDir, dataDir, adapter })).rejects.toThrow(ExtractionError);
+    expect(await readdir(dataDir)).toStrictEqual([]);
+  });
+});
