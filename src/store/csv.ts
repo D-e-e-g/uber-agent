@@ -1,4 +1,4 @@
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { formatCentsToDollars, parseDollarsToCents } from '../money.js';
 import { daySortMinutes } from '../pipeline/assemble.js';
@@ -120,8 +120,10 @@ export function serializeWeeks(weeks: readonly WeekSummary[]): string {
 
 // --- parsing ---
 
-/** Split CSV text into records, honoring RFC-4180 quoting (embedded commas,
- * doubled quotes, newlines inside quoted fields). */
+/** Split CSV text into records with lenient RFC-4180 quoting: quoted fields
+ * honor embedded commas, doubled quotes, and newlines; a quote appearing
+ * mid-field is taken literally rather than rejected. Everything this store
+ * WRITES is strictly escaped, so its own output always re-parses exactly. */
 function parseCsvRecords(text: string): string[][] {
   const records: string[][] = [];
   let fields: string[] = [];
@@ -247,7 +249,14 @@ function parseRows<T>(
   header: string,
   fromFields: (fields: readonly string[]) => T,
 ): T[] {
-  const [headerRecord, ...rows] = parseCsvRecords(text);
+  let records: string[][];
+  try {
+    records = parseCsvRecords(text);
+  } catch (error: unknown) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`${file}: ${detail}`, { cause: error });
+  }
+  const [headerRecord, ...rows] = records;
   const expectedFieldCount = header.split(',').length;
   if (headerRecord === undefined || headerRecord.join(',') !== header) {
     throw new Error(`${file}:1: unexpected header - expected "${header}"`);
@@ -333,17 +342,33 @@ export function mergeDataset(existing: DataStore, incoming: IngestedDataset): Da
   return { runs, days, weeks };
 }
 
-/** Write via temp file + rename so a crash mid-write never truncates a CSV. */
-async function writeFileAtomic(filePath: string, content: string): Promise<void> {
-  const tempPath = `${filePath}.tmp`;
-  await writeFile(tempPath, content, 'utf8');
-  await rename(tempPath, filePath);
-}
-
+/**
+ * Two-phase atomic save: stage all three CSVs as temp files first, and only
+ * when every write has succeeded publish them via same-directory renames.
+ * A failure during staging leaves the live files untouched; renames after a
+ * successful same-dir write fail only on hard faults (EIO/EACCES), so the
+ * window for a torn cross-file snapshot is near-zero. Staged temp files are
+ * cleaned up on any failure.
+ */
 export async function saveDataStore(dataDir: string, store: DataStore): Promise<void> {
-  await Promise.all([
-    writeFileAtomic(path.join(dataDir, RUNS_FILE), serializeRuns(store.runs)),
-    writeFileAtomic(path.join(dataDir, DAYS_FILE), serializeDays(store.days)),
-    writeFileAtomic(path.join(dataDir, WEEKS_FILE), serializeWeeks(store.weeks)),
-  ]);
+  await mkdir(dataDir, { recursive: true });
+  const entries = [
+    { file: RUNS_FILE, content: serializeRuns(store.runs) },
+    { file: DAYS_FILE, content: serializeDays(store.days) },
+    { file: WEEKS_FILE, content: serializeWeeks(store.weeks) },
+  ].map(({ file, content }) => ({
+    content,
+    finalPath: path.join(dataDir, file),
+    tempPath: path.join(dataDir, `${file}.tmp`),
+  }));
+  try {
+    await Promise.all(
+      entries.map((entry) => writeFile(entry.tempPath, entry.content, 'utf8')),
+    );
+    await Promise.all(entries.map((entry) => rename(entry.tempPath, entry.finalPath)));
+  } catch (error: unknown) {
+    // Best-effort cleanup: a temp already renamed away is simply gone (ENOENT).
+    await Promise.allSettled(entries.map((entry) => unlink(entry.tempPath)));
+    throw error;
+  }
 }

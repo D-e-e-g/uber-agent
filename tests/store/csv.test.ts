@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -261,6 +261,72 @@ describe('loadDataStore', () => {
     await expect(loadDataStore(dir)).rejects.toThrow(/runs\.csv:2/);
   });
 
+  it('rejects an unterminated quoted field naming the file', async () => {
+    // Arrange - a lone opening quote never closes.
+    const dir = await tempDir();
+    await writeFile(
+      path.join(dir, 'runs.csv'),
+      'earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,dropoff_area\n' +
+        '2026-06-02,4:18 PM,"Broken,EATS,37,4.34,18.01,0.0,0.0,completed,Somewhere\n',
+    );
+
+    // Act + Assert
+    await expect(loadDataStore(dir)).rejects.toThrow(/runs\.csv.*unterminated/);
+  });
+
+  it('rejects a row with the wrong field count naming the file and line', async () => {
+    // Arrange - line 2 carries 3 fields instead of 10.
+    const dir = await tempDir();
+    await writeFile(
+      path.join(dir, 'days.csv'),
+      'date,day_of_week,online_min,active_min,uber_trip_count,completed_runs,net_fare,other_earnings,tip,total\n' +
+        '2026-06-02,Tue,190\n',
+    );
+
+    // Act + Assert
+    await expect(loadDataStore(dir)).rejects.toThrow(/days\.csv:2: expected 10 fields, got 3/);
+  });
+
+  it('rejects a file whose header does not match the golden format', async () => {
+    // Arrange
+    const dir = await tempDir();
+    await writeFile(path.join(dir, 'weeks.csv'), 'totally,wrong,header\n');
+
+    // Act + Assert
+    await expect(loadDataStore(dir)).rejects.toThrow(/weeks\.csv:1: unexpected header/);
+  });
+
+  it('round-trips a newline inside a quoted field through save and load', async () => {
+    // Arrange - RFC-4180 quoted fields may span lines.
+    const dir = await tempDir();
+    const store: DataStore = {
+      runs: [
+        run(
+          '2026-06-02',
+          '4:18 PM',
+          'Chick-fil-A',
+          'EATS',
+          37,
+          4.34,
+          '18.01',
+          '0.0',
+          '0.0',
+          'completed',
+          'Line One\nLine Two',
+        ),
+      ],
+      days: [],
+      weeks: [],
+    };
+
+    // Act
+    await saveDataStore(dir, store);
+    const loaded = await loadDataStore(dir);
+
+    // Assert
+    expect(loaded.runs).toStrictEqual(store.runs);
+  });
+
   it('round-trips quoted fields through save and load', async () => {
     // Arrange
     const dir = await tempDir();
@@ -518,6 +584,30 @@ describe('saveDataStore', () => {
     expect(await readFile(path.join(dir, 'runs.csv'), 'utf8')).toBe(serializeRuns(store.runs));
     expect(await readFile(path.join(dir, 'days.csv'), 'utf8')).toBe(serializeDays(store.days));
     expect(await readFile(path.join(dir, 'weeks.csv'), 'utf8')).toBe(serializeWeeks(store.weeks));
+  });
+
+  it('creates a missing data dir on first save', async () => {
+    // Arrange - the --data flag may point at a directory that does not exist.
+    const dir = path.join(await tempDir(), 'nested', 'data');
+    const store: DataStore = { runs: [], days: [], weeks: [] };
+
+    // Act
+    await saveDataStore(dir, store);
+
+    // Assert
+    expect(await readFile(path.join(dir, 'runs.csv'), 'utf8')).toBe(serializeRuns([]));
+  });
+
+  it('cleans up staged temp files when publishing fails', async () => {
+    // Arrange - days.csv exists as a DIRECTORY, so its rename must fail.
+    const dir = await tempDir();
+    await mkdir(path.join(dir, 'days.csv'));
+    const store: DataStore = { runs: [], days: [], weeks: [] };
+
+    // Act + Assert - the save fails loudly and leaves no .tmp residue behind.
+    await expect(saveDataStore(dir, store)).rejects.toThrow();
+    const leftover = (await readdir(dir)).filter((name) => name.endsWith('.tmp'));
+    expect(leftover).toStrictEqual([]);
   });
 
   it('replaces existing files completely', async () => {
