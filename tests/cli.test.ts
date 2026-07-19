@@ -7,7 +7,7 @@ import type { VisionAdapter } from '../src/llm/adapter.js';
 import { AnthropicAdapter } from '../src/llm/anthropic.js';
 import { GrokAdapter } from '../src/llm/grok.js';
 import { ExtractionError } from '../src/extract/extractImages.js';
-import { createAdapter, ingest, resolveCapturesDir } from '../src/cli.js';
+import { createAdapter, ingest, parseArgs, resolveCapturesDir } from '../src/cli.js';
 
 // A stub adapter replaying canned raw model replies in image order. It throws
 // on over-consumption, so a stray non-image file reaching the model is caught.
@@ -144,6 +144,29 @@ describe('resolveCapturesDir', () => {
 
   it('resolves bare names under CAPTURE_ROOT', () => {
     expect(resolveCapturesDir('golden-week')).toBe(path.join(CAPTURE_ROOT, 'golden-week'));
+  });
+});
+
+describe('parseArgs', () => {
+  it('parses the captures dir and defaults the data dir to ./data', () => {
+    expect(parseArgs(['ingest', 'golden-week'])).toStrictEqual({
+      capturesDir: path.join(CAPTURE_ROOT, 'golden-week'),
+      dataDir: path.resolve('data'),
+    });
+  });
+
+  it('honors --data with an explicit directory', () => {
+    expect(parseArgs(['ingest', 'golden-week', '--data', '/tmp/copy'])).toStrictEqual({
+      capturesDir: path.join(CAPTURE_ROOT, 'golden-week'),
+      dataDir: path.resolve('/tmp/copy'),
+    });
+  });
+
+  it('rejects unknown commands, missing dirs, and a dangling --data with usage', () => {
+    expect(() => parseArgs(['harvest', 'x'])).toThrow(/usage/);
+    expect(() => parseArgs(['ingest'])).toThrow(/usage/);
+    expect(() => parseArgs(['ingest', 'a', 'b'])).toThrow(/usage/);
+    expect(() => parseArgs(['ingest', 'golden-week', '--data'])).toThrow(/usage/);
   });
 });
 

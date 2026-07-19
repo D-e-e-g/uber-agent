@@ -135,12 +135,12 @@ export async function ingest(options: IngestOptions): Promise<IngestResult> {
 
 const USAGE = 'usage: node dist/cli.js ingest <captures-dir> [--data <data-dir>]';
 
-interface ParsedArgs {
+export interface ParsedArgs {
   capturesDir: string;
   dataDir: string;
 }
 
-function parseArgs(argv: readonly string[]): ParsedArgs {
+export function parseArgs(argv: readonly string[]): ParsedArgs {
   const [command, ...rest] = argv;
   if (command !== 'ingest') {
     throw new Error(USAGE);
