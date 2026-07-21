@@ -246,6 +246,35 @@ function rowName(row: TripListRow): string {
   return row.rowKind === 'run' ? row.merchant : row.label;
 }
 
+/** Money fields print in dollars, matching the golden report's convention. */
+function formatPixelValue(key: string, value: unknown): string {
+  if (value === undefined) return '(missing)';
+  if (key.endsWith('Cents') && typeof value === 'number') return `$${(value / 100).toFixed(2)}`;
+  return JSON.stringify(value);
+}
+
+/** Field-by-field diff of the row-internal fields two captures rendered, so a
+ * refusal pinpoints exactly what to look at instead of "something differs". */
+function pixelDiff(a: TripListRow, b: TripListRow): string {
+  const left = a as unknown as Record<string, unknown>;
+  const right = b as unknown as Record<string, unknown>;
+  return [...new Set([...Object.keys(left), ...Object.keys(right)])]
+    .filter((key) => key !== 'dayLabel' && canonical(left[key]) !== canonical(right[key]))
+    .map((key) => {
+      const name = key.endsWith('Cents') ? key.slice(0, -'Cents'.length) : key;
+      return `${name}: ${formatPixelValue(key, left[key])} vs ${formatPixelValue(key, right[key])}`;
+    })
+    .join('; ');
+}
+
+/** Day pinpoint from whichever capture(s) witnessed a header above the row. */
+function dayHint(a: TripListRow, b: TripListRow): string {
+  const labels = [...new Set([a.dayLabel, b.dayLabel])].filter(
+    (label): label is string => label !== undefined,
+  );
+  return labels.length === 0 ? '' : ` (day: ${labels.map((label) => `"${label}"`).join(' vs ')})`;
+}
+
 function rowDescription(row: TripListRow): string {
   return `"${row.timeLabel} ${rowName(row)}"`;
 }
@@ -278,7 +307,8 @@ function collectRows(tripLists: readonly TripListExtraction[]): CollectedBatch {
         });
       } else if (pixelKey(seen.row) !== pixelKey(row)) {
         throw new AssemblyError(
-          `two captures disagree about the row ${rowDescription(row)} — re-shoot that stretch`,
+          `two captures disagree about the row ${rowDescription(row)}${dayHint(seen.row, row)}: ` +
+            `${pixelDiff(seen.row, row)} — re-shoot that stretch`,
         );
       } else if (
         row.dayLabel !== undefined &&
