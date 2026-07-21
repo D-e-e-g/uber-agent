@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { type ScreenshotImage } from '../extract/extractImages.js';
 import type { VisionAdapter } from '../llm/adapter.js';
 import { formatCentsToDollars } from '../money.js';
@@ -114,8 +115,26 @@ interface EntityComparison {
   extra: string[];
 }
 
-/** Grade one entity kind: pair golden and actual rows by key, compare every
- * field of every paired row, and account whole missing rows as unmatched. */
+/** Index rows by key, disambiguating repeats as "key (#2)", "key (#3)"…
+ * Duplicate keys are real (two same-minute, same-merchant $0 cancels), and a
+ * plain Map would collapse the twins - grading both golden rows against one
+ * actual row and hiding its lost twin, a silent false PASS on the exit gate.
+ * Occurrence-indexed keys keep every pairing one-to-one. */
+function indexByKey<T>(items: readonly T[], keyOf: (item: T) => string): Map<string, T> {
+  const occurrences = new Map<string, number>();
+  const byKey = new Map<string, T>();
+  for (const item of items) {
+    const base = keyOf(item);
+    const seen = occurrences.get(base) ?? 0;
+    occurrences.set(base, seen + 1);
+    byKey.set(seen === 0 ? base : `${base} (#${String(seen + 1)})`, item);
+  }
+  return byKey;
+}
+
+/** Grade one entity kind: pair golden and actual rows one-to-one by key,
+ * compare every field of every paired row, and account whole missing rows
+ * as unmatched. */
 function compareEntities<T>(
   entity: ComparedEntity,
   golden: readonly T[],
@@ -123,14 +142,13 @@ function compareEntities<T>(
   keyOf: (item: T) => string,
   fields: readonly FieldSpec<T>[],
 ): EntityComparison {
-  const actualByKey = new Map(actual.map((item) => [keyOf(item), item]));
-  const goldenKeys = new Set(golden.map(keyOf));
+  const goldenByKey = indexByKey(golden, keyOf);
+  const actualByKey = indexByKey(actual, keyOf);
   const mismatches: FieldMismatch[] = [];
   const missing: string[] = [];
   let fieldsMatched = 0;
 
-  for (const goldenItem of golden) {
-    const key = keyOf(goldenItem);
+  for (const [key, goldenItem] of goldenByKey) {
     const actualItem = actualByKey.get(key);
     if (actualItem === undefined) {
       missing.push(`${entity} ${key}`);
@@ -148,9 +166,8 @@ function compareEntities<T>(
     }
   }
 
-  const extra = actual
-    .map(keyOf)
-    .filter((key) => !goldenKeys.has(key))
+  const extra = [...actualByKey.keys()]
+    .filter((key) => !goldenByKey.has(key))
     .map((key) => `${entity} ${key}`);
 
   return {
@@ -252,6 +269,14 @@ export interface EvalGoldenResult {
  * proves the pipeline can reproduce the golden data, it never touches it.
  */
 export async function evalGolden(options: EvalGoldenOptions): Promise<EvalGoldenResult> {
+  const dataRoot = path.resolve(options.dataDir);
+  const cacheRoot = path.resolve(options.cacheDir);
+  if (cacheRoot === dataRoot || cacheRoot.startsWith(dataRoot + path.sep)) {
+    throw new Error(
+      `cache dir ${cacheRoot} is inside the golden data dir ${dataRoot}, which is read-only ground truth - pick a cache dir outside it`,
+    );
+  }
+
   const golden = await loadDataStore(options.dataDir);
   if (golden.runs.length === 0 && golden.days.length === 0 && golden.weeks.length === 0) {
     throw new Error(

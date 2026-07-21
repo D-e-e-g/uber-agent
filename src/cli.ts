@@ -165,6 +165,8 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         sawCacheFlag = true;
       }
       index += 1;
+    } else if (arg !== undefined && arg.startsWith('--')) {
+      throw new Error(USAGE);
     } else if (arg !== undefined) {
       positional.push(arg);
     }

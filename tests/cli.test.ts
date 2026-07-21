@@ -193,6 +193,12 @@ describe('parseArgs', () => {
     expect(() => parseArgs(['eval-golden', '--data'])).toThrow(/usage/);
     expect(() => parseArgs(['eval-golden', '--cache'])).toThrow(/usage/);
   });
+
+  it('rejects unknown flags and --cache on ingest instead of swallowing them', () => {
+    expect(() => parseArgs(['eval-golden', '--foo'])).toThrow(/usage/);
+    expect(() => parseArgs(['ingest', 'golden-week', '--verbose'])).toThrow(/usage/);
+    expect(() => parseArgs(['ingest', 'golden-week', '--cache', '/tmp/c'])).toThrow(/usage/);
+  });
 });
 
 describe('ingest', () => {

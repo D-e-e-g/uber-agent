@@ -73,6 +73,7 @@ export async function extractImagesWithCache(
     },
   };
 
+  await mkdir(options.cacheDir, { recursive: true });
   const extractions: ScreenshotExtraction[] = [];
   let hits = 0;
   let misses = 0;
@@ -89,7 +90,6 @@ export async function extractImagesWithCache(
     if (extraction === undefined) {
       throw new Error(`extraction produced no result for ${image.file}`);
     }
-    await mkdir(options.cacheDir, { recursive: true });
     await writeFile(filePath, JSON.stringify(extraction, null, 2) + '\n', 'utf8');
     extractions.push(extraction);
   }

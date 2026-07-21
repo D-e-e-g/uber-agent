@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -214,6 +214,37 @@ describe('compareDataset', () => {
       expected: '150',
       actual: '149',
     });
+  });
+
+  it('pairs duplicate-key rows one-to-one instead of collapsing them', () => {
+    // Arrange - two same-minute, same-merchant $0 cancels: identical keys.
+    const cancelTwin = (durationMin: number) =>
+      makeRun({
+        startTime: '8:00 PM',
+        merchant: 'Twin Mart',
+        durationMin,
+        totalCents: 0,
+        tipCents: 0,
+        status: 'driver_canceled',
+      });
+    const golden = goldenStore({ runs: [secondRun, makeRun(), cancelTwin(5), cancelTwin(20)] });
+    const bothTwins = actualDataset({
+      runs: [secondRun, makeRun(), cancelTwin(5), cancelTwin(20)],
+    });
+    const oneTwinLost = actualDataset({ runs: [secondRun, makeRun(), cancelTwin(5)] });
+
+    // Act
+    const complete = compareDataset(golden, bothTwins);
+    const lost = compareDataset(golden, oneTwinLost);
+
+    // Assert - four runs x 8 fields + day 9 + week 9 = 50.
+    expect(complete.pass).toBe(true);
+    expect(complete.fieldsCompared).toBe(50);
+    expect(complete.fieldsMatched).toBe(50);
+    expect(lost.pass).toBe(false);
+    expect(lost.missing).toStrictEqual(['run 2026-06-03 8:00 PM Twin Mart (#2)']);
+    expect(lost.fieldsCompared).toBe(50);
+    expect(lost.fieldsMatched).toBe(50 - 8);
   });
 
   it('compares the week row and treats a different week_start as missing plus extra', () => {
@@ -472,6 +503,56 @@ describe('evalGolden', () => {
     expect(result.report).toMatch(/VERDICT: FAIL/);
     expect(result.report).toContain('online_min');
     expect(result.report).toContain('expected 201');
+  });
+
+  it('never writes to the golden data dir (read-only ground truth)', async () => {
+    // Arrange
+    const dataDir = await makeGoldenDir();
+    const cacheDir = await makeCacheDir();
+    const readAll = async () => ({
+      files: (await readdir(dataDir)).sort(),
+      runs: await readFile(path.join(dataDir, 'runs.csv'), 'utf8'),
+      days: await readFile(path.join(dataDir, 'days.csv'), 'utf8'),
+      weeks: await readFile(path.join(dataDir, 'weeks.csv'), 'utf8'),
+    });
+    const before = await readAll();
+
+    // Act
+    await evalGolden({
+      images: IMAGES,
+      dataDir,
+      cacheDir,
+      adapter: cannedAdapter([TRIP_LIST_REPLY, DAILY_REPLY, WEEKLY_REPLY]),
+      model: 'claude-opus-4-8',
+    });
+
+    // Assert - byte-identical files, nothing added, nothing removed.
+    expect(await readAll()).toStrictEqual(before);
+  });
+
+  it('refuses a cache dir inside the golden data dir', async () => {
+    // Arrange
+    const dataDir = await makeGoldenDir();
+
+    // Act + Assert - both the data dir itself and a nested path are refused.
+    await expect(
+      evalGolden({
+        images: IMAGES,
+        dataDir,
+        cacheDir: dataDir,
+        adapter: cannedAdapter([]),
+        model: 'claude-opus-4-8',
+      }),
+    ).rejects.toThrow(/read-only/i);
+    await expect(
+      evalGolden({
+        images: IMAGES,
+        dataDir,
+        cacheDir: path.join(dataDir, 'cache'),
+        adapter: cannedAdapter([]),
+        model: 'claude-opus-4-8',
+      }),
+    ).rejects.toThrow(/read-only/i);
   });
 
   it('refuses an empty golden data dir by name', async () => {
