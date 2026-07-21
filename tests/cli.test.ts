@@ -150,6 +150,7 @@ describe('resolveCapturesDir', () => {
 describe('parseArgs', () => {
   it('parses the captures dir and defaults the data dir to ./data', () => {
     expect(parseArgs(['ingest', 'golden-week'])).toStrictEqual({
+      command: 'ingest',
       capturesDir: path.join(CAPTURE_ROOT, 'golden-week'),
       dataDir: path.resolve('data'),
     });
@@ -157,16 +158,40 @@ describe('parseArgs', () => {
 
   it('honors --data with an explicit directory', () => {
     expect(parseArgs(['ingest', 'golden-week', '--data', '/tmp/copy'])).toStrictEqual({
+      command: 'ingest',
       capturesDir: path.join(CAPTURE_ROOT, 'golden-week'),
       dataDir: path.resolve('/tmp/copy'),
     });
   });
 
-  it('rejects unknown commands, missing dirs, and a dangling --data with usage', () => {
+  it('parses eval-golden with golden-week, ./data, and .cache/extractions defaults', () => {
+    expect(parseArgs(['eval-golden'])).toStrictEqual({
+      command: 'eval-golden',
+      capturesDir: path.join(CAPTURE_ROOT, 'golden-week'),
+      dataDir: path.resolve('data'),
+      cacheDir: path.resolve('.cache/extractions'),
+    });
+  });
+
+  it('honors explicit eval-golden captures, --data, and --cache directories', () => {
+    expect(
+      parseArgs(['eval-golden', './shots', '--data', '/tmp/golden', '--cache', '/tmp/cache']),
+    ).toStrictEqual({
+      command: 'eval-golden',
+      capturesDir: path.resolve('./shots'),
+      dataDir: path.resolve('/tmp/golden'),
+      cacheDir: path.resolve('/tmp/cache'),
+    });
+  });
+
+  it('rejects unknown commands, missing dirs, and dangling flags with usage', () => {
     expect(() => parseArgs(['harvest', 'x'])).toThrow(/usage/);
     expect(() => parseArgs(['ingest'])).toThrow(/usage/);
     expect(() => parseArgs(['ingest', 'a', 'b'])).toThrow(/usage/);
     expect(() => parseArgs(['ingest', 'golden-week', '--data'])).toThrow(/usage/);
+    expect(() => parseArgs(['eval-golden', 'a', 'b'])).toThrow(/usage/);
+    expect(() => parseArgs(['eval-golden', '--data'])).toThrow(/usage/);
+    expect(() => parseArgs(['eval-golden', '--cache'])).toThrow(/usage/);
   });
 });
 
