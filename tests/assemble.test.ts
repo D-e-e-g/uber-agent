@@ -284,7 +284,22 @@ describe('assemble — dedupe across capture windows', () => {
     ).toThrow(AssemblyError);
     expect(() =>
       assemble([goldenWeekly, tripList([wedIdealFoodBasket]), tripList([conflicting])]),
-    ).toThrow(/disagree/);
+    ).toThrow(
+      'two captures disagree about the row "8:22 PM Ideal Food Basket" (day: "Wed, Jun 3"): ' +
+        'tip: $7.54 vs $8.54 — re-shoot that stretch',
+    );
+  });
+
+  it('names every differing field and omits the day hint when no header was witnessed', () => {
+    const { dayLabel: _seenDay, ...headless } = wedIdealFoodBasket;
+    const conflicting = { ...headless, dropoffArea: 'Ridgewood', tipCents: parseDollarsToCents('8.54') };
+
+    expect(() =>
+      assemble([goldenWeekly, tripList([headless]), tripList([conflicting])]),
+    ).toThrow(
+      'two captures disagree about the row "8:22 PM Ideal Food Basket": ' +
+        'tip: $7.54 vs $8.54; dropoffArea: "Glendale" vs "Ridgewood" — re-shoot that stretch',
+    );
   });
 
   it('dedupes other-earnings line items and dates them like runs', () => {
