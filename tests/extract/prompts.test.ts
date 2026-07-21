@@ -67,6 +67,28 @@ describe('extraction prompt — verbatim transcription contract', () => {
   });
 });
 
+describe('extraction prompt — clipped-row and map-tile contract', () => {
+  // Live finding (2026-07-21, all 20 golden disputes): every wrong reading came
+  // from a row clipped at the frame edge, where the model either fabricated
+  // "Unknown" for an off-screen line, borrowed a neighbor row's text, or read
+  // labels baked into the route-map thumbnail ("MARS BLVD", "ELMHUR", a hotel
+  // POI). These tests pin the prompt rules that shut that whole class down.
+  it('forbids emitting a row unless both text lines are fully visible', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/BOTH its text lines/);
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/SKIP the whole row/);
+  });
+
+  it('forbids filling a clipped line with Unknown or a neighbor row text', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/never fill a missing line/i);
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/nearby row/i);
+  });
+
+  it('forbids reading map-tile labels as row text', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/PICTURE, not data/);
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/POI/);
+  });
+});
+
 describe('buildRetryFeedback — dayLabel steering', () => {
   it('steers an empty-string dayLabel rejection toward omission, not invention', () => {
     const feedback = buildRetryFeedback(['rows.0.dayLabel: expected non-empty string']);
