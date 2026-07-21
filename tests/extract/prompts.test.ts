@@ -46,9 +46,15 @@ describe('extraction prompt — dayLabel omission contract', () => {
 });
 
 describe('extraction prompt — verbatim transcription contract', () => {
-  it('instructs verbatim transcription of the type label as rendered on screen', () => {
-    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/type.*exactly as (rendered|shown)/i);
-    expect(EXTRACTION_SYSTEM_PROMPT).toContain('Shop and pay');
+  it('declares uber-agent-owned standard type values, independent of screen rendering', () => {
+    // The driver's call (2026-07-21): type is a category WE own, not screen
+    // text - a future Uber re-rendering ("SHOP AND PAY") must not change data.
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/standard type/i);
+    const standards = ['EATS Delivery', 'Shop and pay', 'Order and pay', 'Courier', 'Courier Saver'];
+    for (const standard of standards) {
+      expect(EXTRACTION_SYSTEM_PROMPT).toContain(standard);
+    }
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/casing or wording/i);
   });
 
   it('instructs verbatim transcription of the full merchant/pickup line', () => {
