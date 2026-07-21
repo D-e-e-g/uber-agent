@@ -11,8 +11,8 @@ Every screenshot is exactly one of three screens. Respond with ONLY one JSON obj
 
 1. Trip list ("Earnings Activity" — rows of individual payouts):
 {"screenType":"trip_list","rangeLabel":"3/10-3/11","rows":[
-  {"rowKind":"run","dayLabel":"Tue, Mar 10","timeLabel":"4:52 PM","durationSec":1130,"merchant":"Halal Guys","type":"EATS","miles":2.8,"totalCents":1475,"tipCents":325,"status":"completed","dropoffArea":"Ridgewood"},
-  {"rowKind":"run","timeLabel":"3:41 PM","durationSec":980,"merchant":"Panera Bread","type":"EATS","miles":1.9,"totalCents":1050,"tipCents":150,"status":"completed","dropoffArea":"Glendale"},
+  {"rowKind":"run","dayLabel":"Tue, Mar 10","timeLabel":"4:52 PM","durationSec":1130,"merchant":"Halal Guys (30-12 Steinway St.)","type":"EATS Delivery","miles":2.8,"totalCents":1475,"tipCents":325,"status":"completed","dropoffArea":"60th Ln, Ridgewood, NY, US"},
+  {"rowKind":"run","timeLabel":"3:41 PM","durationSec":980,"merchant":"Panera Bread","type":"Shop and pay","miles":1.9,"totalCents":1050,"tipCents":150,"status":"completed","dropoffArea":"Myrtle Ave, Glendale, NY, US"},
   {"rowKind":"other_earnings","dayLabel":"Tue, Mar 10","timeLabel":"5:20 PM","label":"Earnings Guarantee","amountCents":1500}
 ]}
 "rangeLabel" is the white calendar/date-range button text (e.g. "3/10-3/11"); omit the field if no such button is visible. The second row above has NO day header visible above it in its frame, so its dayLabel is omitted.
@@ -33,6 +33,9 @@ Rules the data depends on — follow them exactly:
 - "Customer canceled" rows that PAID a fee are status "customer_canceled_paid" with the fee as totalCents.
 - durationSec is the raw duration in seconds: "57 min 30 sec" -> 3450. Do NOT round to minutes.
 - timeLabel exactly as rendered: "4:56 PM" (no leading zero, uppercase AM/PM).
+- type is the order-type label copied exactly as rendered on the row: "EATS Delivery", "Shop and pay", "Order and pay", "Courier", "Courier Saver", ... Copy the label as shown; never substitute a category of your own.
+- merchant is the merchant/pickup line copied character for character, INCLUDING any parenthesized street or store detail: "CVS (12-08 Example Blvd.)" stays exactly that. Never drop the parenthetical, never abbreviate.
+- dropoffArea is the entire dropoff line as rendered, complete: "Grand Ave, Ridgewood, NY, US" — never shorten it, never drop the ", NY, US" tail, never expand a partial one. "Unknown" stays "Unknown".
 - Daily/weekly summary: the selected day is shown ONLY by the highlighted (blue) bar in the chart — read which bar is highlighted to determine "date". The breakdown must satisfy netFareCents + otherEarningsCents + tipCents = totalCents, and activeMin <= onlineMin. Read the numbers carefully; never invent or force them.
 - Transcribe what is on screen. If a value is genuinely unreadable, re-read the image before answering; do not guess.`;
 
