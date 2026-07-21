@@ -1,0 +1,282 @@
+import { type ScreenshotImage } from '../extract/extractImages.js';
+import type { VisionAdapter } from '../llm/adapter.js';
+import { formatCentsToDollars } from '../money.js';
+import { assemble } from '../pipeline/assemble.js';
+import { reconcile } from '../pipeline/reconcile.js';
+import type { DaySummary, Run, WeekSummary } from '../schemas.js';
+import { loadDataStore } from '../store/csv.js';
+import { extractImagesWithCache } from './extractionCache.js';
+
+// The M2 exit gate: run the full pipeline on the golden-week screenshots and
+// grade every produced field against the hand-verified CSVs. duration_min is
+// compared with ±1 tolerance (known rounding noise, PRD risk table); every
+// other field must match exactly. The eval never writes to the data dir.
+
+export type ComparedEntity = 'run' | 'day' | 'week';
+
+export interface FieldMismatch {
+  entity: ComparedEntity;
+  key: string;
+  field: string;
+  expected: string;
+  actual: string;
+}
+
+export interface GoldenComparison {
+  pass: boolean;
+  /** Denominator: every field of every golden row (missing rows included). */
+  fieldsCompared: number;
+  fieldsMatched: number;
+  mismatches: FieldMismatch[];
+  /** Golden rows the pipeline output never produced, as "entity key" labels. */
+  missing: string[];
+  /** Output rows the golden data never had, as "entity key" labels. */
+  extra: string[];
+}
+
+/** The golden CSVs as loaded from disk (store shape, weeks plural). */
+export interface GoldenStore {
+  runs: readonly Run[];
+  days: readonly DaySummary[];
+  weeks: readonly WeekSummary[];
+}
+
+/** The pipeline's assembled output (assemble.ts shape, one week). */
+export interface EvalDataset {
+  runs: readonly Run[];
+  days: readonly DaySummary[];
+  week: WeekSummary;
+}
+
+const DURATION_TOLERANCE_MIN = 1;
+
+/** One graded field: CSV column name, display form, and (optionally) a
+ * non-exact match rule. Default rule: display strings must be identical. */
+interface FieldSpec<T> {
+  field: string;
+  display: (item: T) => string;
+  matches?: (golden: T, actual: T) => boolean;
+}
+
+function dollars(cents: number): string {
+  return `$${formatCentsToDollars(cents)}`;
+}
+
+const RUN_FIELDS: readonly FieldSpec<Run>[] = [
+  {
+    field: 'duration_min',
+    display: (run) => String(run.durationMin),
+    matches: (golden, actual) =>
+      Math.abs(golden.durationMin - actual.durationMin) <= DURATION_TOLERANCE_MIN,
+  },
+  { field: 'miles', display: (run) => String(run.miles) },
+  { field: 'total', display: (run) => dollars(run.totalCents) },
+  { field: 'tip', display: (run) => dollars(run.tipCents) },
+  { field: 'toll', display: (run) => dollars(run.tollCents) },
+  { field: 'type', display: (run) => run.type },
+  { field: 'status', display: (run) => run.status },
+  { field: 'dropoff_area', display: (run) => run.dropoffArea },
+];
+
+const DAY_FIELDS: readonly FieldSpec<DaySummary>[] = [
+  { field: 'day_of_week', display: (day) => day.dayOfWeek },
+  { field: 'online_min', display: (day) => String(day.onlineMin) },
+  { field: 'active_min', display: (day) => String(day.activeMin) },
+  { field: 'uber_trip_count', display: (day) => String(day.uberTripCount) },
+  { field: 'completed_runs', display: (day) => String(day.completedRuns) },
+  { field: 'net_fare', display: (day) => dollars(day.netFareCents) },
+  { field: 'other_earnings', display: (day) => dollars(day.otherEarningsCents) },
+  { field: 'tip', display: (day) => dollars(day.tipCents) },
+  { field: 'total', display: (day) => dollars(day.totalCents) },
+];
+
+const WEEK_FIELDS: readonly FieldSpec<WeekSummary>[] = [
+  { field: 'week_end', display: (week) => week.weekEnd },
+  { field: 'online_min', display: (week) => String(week.onlineMin) },
+  { field: 'active_min', display: (week) => String(week.activeMin) },
+  { field: 'uber_trip_count', display: (week) => String(week.uberTripCount) },
+  { field: 'net_fare', display: (week) => dollars(week.netFareCents) },
+  { field: 'other_earnings', display: (week) => dollars(week.otherEarningsCents) },
+  { field: 'tip', display: (week) => dollars(week.tipCents) },
+  { field: 'total', display: (week) => dollars(week.totalCents) },
+  { field: 'points', display: (week) => String(week.points) },
+];
+
+function runKey(run: Run): string {
+  return `${run.earningsDate} ${run.startTime} ${run.merchant}`;
+}
+
+interface EntityComparison {
+  fieldsCompared: number;
+  fieldsMatched: number;
+  mismatches: FieldMismatch[];
+  missing: string[];
+  extra: string[];
+}
+
+/** Grade one entity kind: pair golden and actual rows by key, compare every
+ * field of every paired row, and account whole missing rows as unmatched. */
+function compareEntities<T>(
+  entity: ComparedEntity,
+  golden: readonly T[],
+  actual: readonly T[],
+  keyOf: (item: T) => string,
+  fields: readonly FieldSpec<T>[],
+): EntityComparison {
+  const actualByKey = new Map(actual.map((item) => [keyOf(item), item]));
+  const goldenKeys = new Set(golden.map(keyOf));
+  const mismatches: FieldMismatch[] = [];
+  const missing: string[] = [];
+  let fieldsMatched = 0;
+
+  for (const goldenItem of golden) {
+    const key = keyOf(goldenItem);
+    const actualItem = actualByKey.get(key);
+    if (actualItem === undefined) {
+      missing.push(`${entity} ${key}`);
+      continue;
+    }
+    for (const spec of fields) {
+      const expected = spec.display(goldenItem);
+      const actualValue = spec.display(actualItem);
+      const isMatch = spec.matches?.(goldenItem, actualItem) ?? expected === actualValue;
+      if (isMatch) {
+        fieldsMatched += 1;
+      } else {
+        mismatches.push({ entity, key, field: spec.field, expected, actual: actualValue });
+      }
+    }
+  }
+
+  const extra = actual
+    .map(keyOf)
+    .filter((key) => !goldenKeys.has(key))
+    .map((key) => `${entity} ${key}`);
+
+  return {
+    fieldsCompared: golden.length * fields.length,
+    fieldsMatched,
+    mismatches,
+    missing,
+    extra,
+  };
+}
+
+/** Grade the pipeline's assembled dataset against the golden CSVs. */
+export function compareDataset(golden: GoldenStore, actual: EvalDataset): GoldenComparison {
+  const parts = [
+    compareEntities('run', golden.runs, actual.runs, runKey, RUN_FIELDS),
+    compareEntities('day', golden.days, actual.days, (day) => day.date, DAY_FIELDS),
+    compareEntities('week', golden.weeks, [actual.week], (week) => week.weekStart, WEEK_FIELDS),
+  ];
+  const mismatches = parts.flatMap((part) => part.mismatches);
+  const missing = parts.flatMap((part) => part.missing);
+  const extra = parts.flatMap((part) => part.extra);
+  return {
+    pass: mismatches.length === 0 && missing.length === 0 && extra.length === 0,
+    fieldsCompared: parts.reduce((sum, part) => sum + part.fieldsCompared, 0),
+    fieldsMatched: parts.reduce((sum, part) => sum + part.fieldsMatched, 0),
+    mismatches,
+    missing,
+    extra,
+  };
+}
+
+export interface GoldenReportInputs {
+  model: string;
+  screenshotCount: number;
+  cacheHits: number;
+  cacheMisses: number;
+  llmCalls: number;
+  gateOk: boolean;
+  comparison: GoldenComparison;
+}
+
+/** Human-readable eval report: score, provenance (model, cache, retries),
+ * and every graded difference by name. */
+export function formatGoldenReport(inputs: GoldenReportInputs): string {
+  const { comparison } = inputs;
+  const retries = Math.max(0, inputs.llmCalls - inputs.cacheMisses);
+  const accuracy =
+    comparison.fieldsCompared === 0
+      ? '100.0'
+      : ((100 * comparison.fieldsMatched) / comparison.fieldsCompared).toFixed(1);
+  const pass = comparison.pass && inputs.gateOk;
+
+  const lines = [
+    `Golden eval - model ${inputs.model}`,
+    `Screenshots: ${String(inputs.screenshotCount)} (cache hits ${String(inputs.cacheHits)}, misses ${String(inputs.cacheMisses)}) - LLM calls ${String(inputs.llmCalls)} (${String(retries)} retries)`,
+    `Reconcile gate: ${inputs.gateOk ? 'PASS' : 'FAIL'}`,
+    `Field accuracy: ${accuracy}% (${String(comparison.fieldsMatched)}/${String(comparison.fieldsCompared)} fields)`,
+  ];
+  if (comparison.mismatches.length > 0) {
+    lines.push(
+      'Mismatches:',
+      ...comparison.mismatches.map(
+        (mismatch) =>
+          `  ${mismatch.entity} ${mismatch.key}: ${mismatch.field} expected ${mismatch.expected}, got ${mismatch.actual}`,
+      ),
+    );
+  }
+  if (comparison.missing.length > 0) {
+    lines.push('Missing from output:', ...comparison.missing.map((item) => `  ${item}`));
+  }
+  if (comparison.extra.length > 0) {
+    lines.push('Extra in output:', ...comparison.extra.map((item) => `  ${item}`));
+  }
+  lines.push(
+    pass
+      ? `VERDICT: PASS - 100% end-to-end match (model ${inputs.model})`
+      : 'VERDICT: FAIL - fix the extraction/prompt (or re-shoot) and re-run',
+  );
+  return lines.join('\n');
+}
+
+export interface EvalGoldenOptions {
+  images: readonly ScreenshotImage[];
+  /** Directory of the golden CSVs (read-only ground truth; never written). */
+  dataDir: string;
+  cacheDir: string;
+  adapter: VisionAdapter;
+  model: string;
+}
+
+export interface EvalGoldenResult {
+  pass: boolean;
+  report: string;
+}
+
+/**
+ * The full golden eval: extract (cache-aware) → assemble → reconcile →
+ * compare against the golden CSVs → verdict. Read-only by design: the eval
+ * proves the pipeline can reproduce the golden data, it never touches it.
+ */
+export async function evalGolden(options: EvalGoldenOptions): Promise<EvalGoldenResult> {
+  const golden = await loadDataStore(options.dataDir);
+  if (golden.runs.length === 0 && golden.days.length === 0 && golden.weeks.length === 0) {
+    throw new Error(
+      `no golden data in ${options.dataDir} - runs.csv/days.csv/weeks.csv are missing or empty`,
+    );
+  }
+
+  const batch = await extractImagesWithCache(options.adapter, options.images, {
+    cacheDir: options.cacheDir,
+    model: options.model,
+  });
+  const dataset = assemble(batch.extractions);
+  const gate = reconcile(dataset.runs, dataset.days, dataset.week);
+  const comparison = compareDataset(golden, dataset);
+
+  return {
+    pass: comparison.pass && gate.ok,
+    report: formatGoldenReport({
+      model: options.model,
+      screenshotCount: options.images.length,
+      cacheHits: batch.hits,
+      cacheMisses: batch.misses,
+      llmCalls: batch.llmCalls,
+      gateOk: gate.ok,
+      comparison,
+    }),
+  };
+}

@@ -2,6 +2,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CAPTURE_ROOT, LLM_MODEL } from './config.js';
+import { evalGolden } from './eval/golden.js';
 import { extractImages, type ScreenshotImage } from './extract/extractImages.js';
 import type { VisionAdapter, VisionImage } from './llm/adapter.js';
 import { AnthropicAdapter } from './llm/anthropic.js';
@@ -133,45 +134,82 @@ export async function ingest(options: IngestOptions): Promise<IngestResult> {
   };
 }
 
-const USAGE = 'usage: node dist/cli.js ingest <captures-dir> [--data <data-dir>]';
+const USAGE = [
+  'usage: node dist/cli.js ingest <captures-dir> [--data <data-dir>]',
+  '       node dist/cli.js eval-golden [captures-dir] [--data <data-dir>] [--cache <cache-dir>]',
+].join('\n');
 
-export interface ParsedArgs {
-  capturesDir: string;
-  dataDir: string;
-}
+const DEFAULT_EVAL_CAPTURES = 'golden-week';
+
+export type ParsedArgs =
+  | { command: 'ingest'; capturesDir: string; dataDir: string }
+  | { command: 'eval-golden'; capturesDir: string; dataDir: string; cacheDir: string };
 
 export function parseArgs(argv: readonly string[]): ParsedArgs {
   const [command, ...rest] = argv;
-  if (command !== 'ingest') {
+  if (command !== 'ingest' && command !== 'eval-golden') {
     throw new Error(USAGE);
   }
   const positional: string[] = [];
   let dataDir = path.resolve('data');
+  let cacheDir = path.resolve('.cache/extractions');
+  let sawCacheFlag = false;
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
-    if (arg === '--data') {
+    if (arg === '--data' || arg === '--cache') {
       const value = rest[index + 1];
       if (value === undefined) throw new Error(USAGE);
-      dataDir = path.resolve(value);
+      if (arg === '--data') dataDir = path.resolve(value);
+      else {
+        cacheDir = path.resolve(value);
+        sawCacheFlag = true;
+      }
       index += 1;
     } else if (arg !== undefined) {
       positional.push(arg);
     }
   }
   const [capturesArg] = positional;
-  if (capturesArg === undefined || positional.length !== 1) {
+  if (command === 'ingest') {
+    if (capturesArg === undefined || positional.length !== 1 || sawCacheFlag) {
+      throw new Error(USAGE);
+    }
+    return { command, capturesDir: resolveCapturesDir(capturesArg), dataDir };
+  }
+  if (positional.length > 1) {
     throw new Error(USAGE);
   }
-  return { capturesDir: resolveCapturesDir(capturesArg), dataDir };
+  return {
+    command,
+    capturesDir: resolveCapturesDir(capturesArg ?? DEFAULT_EVAL_CAPTURES),
+    dataDir,
+    cacheDir,
+  };
 }
 
 async function main(argv: readonly string[]): Promise<number> {
   try {
     const args = parseArgs(argv);
     const adapter = createAdapter(LLM_MODEL, process.env);
-    const result = await ingest({ ...args, adapter });
+    if (args.command === 'ingest') {
+      const result = await ingest({
+        capturesDir: args.capturesDir,
+        dataDir: args.dataDir,
+        adapter,
+      });
+      console.log(result.report);
+      return result.ok ? 0 : 1;
+    }
+    const images = await loadScreenshots(args.capturesDir);
+    const result = await evalGolden({
+      images,
+      dataDir: args.dataDir,
+      cacheDir: args.cacheDir,
+      adapter,
+      model: LLM_MODEL,
+    });
     console.log(result.report);
-    return result.ok ? 0 : 1;
+    return result.pass ? 0 : 1;
   } catch (error: unknown) {
     console.error(error instanceof Error ? `${error.name}: ${error.message}` : String(error));
     return 1;

@@ -230,7 +230,7 @@ describe('compareDataset', () => {
     // Assert
     expect(pointsResult.mismatches).toContainEqual({
       entity: 'week',
-      key: 'week 2026-06-01',
+      key: '2026-06-01',
       field: 'points',
       expected: '10',
       actual: '9',

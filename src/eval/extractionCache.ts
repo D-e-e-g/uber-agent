@@ -1,0 +1,97 @@
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { extractImages, type ScreenshotImage } from '../extract/extractImages.js';
+import { EXTRACTION_SYSTEM_PROMPT, EXTRACTION_USER_PROMPT } from '../extract/prompts.js';
+import type { AdapterMessage, VisionAdapter } from '../llm/adapter.js';
+import { ScreenshotExtractionSchema, type ScreenshotExtraction } from '../schemas.js';
+
+// Disk cache of validated extractions so repeated golden-eval runs only pay
+// the LLM for images not yet extracted under this exact model + prompts. The
+// key hashes model + both prompts + image bytes: any prompt iteration or
+// model swap invalidates every entry by construction.
+
+export interface ExtractionCacheOptions {
+  cacheDir: string;
+  model: string;
+}
+
+export interface CachedExtractionBatch {
+  extractions: ScreenshotExtraction[];
+  hits: number;
+  misses: number;
+  /** Raw adapter calls this run, retries included (0 on a full cache serve). */
+  llmCalls: number;
+}
+
+function cacheKey(model: string, image: ScreenshotImage): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        model,
+        systemPrompt: EXTRACTION_SYSTEM_PROMPT,
+        userPrompt: EXTRACTION_USER_PROMPT,
+        mediaType: image.mediaType,
+        base64Data: image.base64Data,
+      }),
+    )
+    .digest('hex');
+}
+
+/** A readable entry must parse as JSON AND satisfy the extraction schema;
+ * anything less is treated as a miss so a corrupted file heals itself. */
+async function readCachedExtraction(filePath: string): Promise<ScreenshotExtraction | null> {
+  let text: string;
+  try {
+    text = await readFile(filePath, 'utf8');
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+  let candidate: unknown;
+  try {
+    candidate = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const parsed = ScreenshotExtractionSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
+}
+
+/** extractImages with a per-image disk cache. Same sequential order and same
+ * failure behavior as the uncached path (an unextractable image still throws). */
+export async function extractImagesWithCache(
+  adapter: VisionAdapter,
+  images: readonly ScreenshotImage[],
+  options: ExtractionCacheOptions,
+): Promise<CachedExtractionBatch> {
+  let llmCalls = 0;
+  const countingAdapter: VisionAdapter = {
+    complete: (system: string, messages: readonly AdapterMessage[]) => {
+      llmCalls += 1;
+      return adapter.complete(system, messages);
+    },
+  };
+
+  const extractions: ScreenshotExtraction[] = [];
+  let hits = 0;
+  let misses = 0;
+  for (const image of images) {
+    const filePath = path.join(options.cacheDir, `${cacheKey(options.model, image)}.json`);
+    const cached = await readCachedExtraction(filePath);
+    if (cached !== null) {
+      hits += 1;
+      extractions.push(cached);
+      continue;
+    }
+    misses += 1;
+    const [extraction] = await extractImages(countingAdapter, [image]);
+    if (extraction === undefined) {
+      throw new Error(`extraction produced no result for ${image.file}`);
+    }
+    await mkdir(options.cacheDir, { recursive: true });
+    await writeFile(filePath, JSON.stringify(extraction, null, 2) + '\n', 'utf8');
+    extractions.push(extraction);
+  }
+  return { extractions, hits, misses, llmCalls };
+}
