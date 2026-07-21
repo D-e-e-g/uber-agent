@@ -45,6 +45,22 @@ describe('extraction prompt — dayLabel omission contract', () => {
   });
 });
 
+describe('extraction prompt — verbatim transcription contract', () => {
+  it('instructs verbatim transcription of the type label as rendered on screen', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/type.*exactly as (rendered|shown)/i);
+    expect(EXTRACTION_SYSTEM_PROMPT).toContain('Shop and pay');
+  });
+
+  it('instructs verbatim transcription of the full merchant/pickup line', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/merchant.*character for character/i);
+  });
+
+  it('instructs verbatim transcription of the full dropoff line, no shortening', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/dropoffArea.*(entire|full|complete)/i);
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/never shorten|do not shorten|no shortening/i);
+  });
+});
+
 describe('buildRetryFeedback — dayLabel steering', () => {
   it('steers an empty-string dayLabel rejection toward omission, not invention', () => {
     const feedback = buildRetryFeedback(['rows.0.dayLabel: expected non-empty string']);
