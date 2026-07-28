@@ -1,7 +1,9 @@
-/** Prompt wording for screenshot extraction. Encodes the hard-won capture
- * rules from research/capture-findings.md — day-header authority, the iOS
- * sticky-pinned header, $0 cancel rows, raw durations, highlighted-bar day
- * identification. Change wording here, never inline in the loop.
+import { NOT_IN_FRAME_PATTERN } from '../schemas.js';
+
+/** Prompt wording for screenshot extraction. Encodes the capture rules
+ * recorded in workspace research/capture-findings.md — day-header authority,
+ * the iOS sticky-pinned header, $0 cancel rows, raw durations, clipped-row
+ * and sentinel contracts. Change wording here, never inline in the loop.
  * Every example value is FICTIONAL (a made-up March 2026 week, internally
  * arithmetic-consistent) — never real golden-week data, so the golden eval
  * cannot be passed by copying these instructions. */
@@ -47,15 +49,20 @@ export const EXTRACTION_USER_PROMPT =
   'Extract this screenshot into the matching JSON shape from the system prompt. Respond with ONLY the JSON object.';
 
 /** Field-level feedback for the bounded retry loop: zod issues (or a JSON
- * parse failure) go back to the model verbatim so it can self-correct. A
- * dayLabel rejection gets explicit steering toward omission — without it the
- * generic "rejected, fix it" pressure coerces the model into inventing a day
- * that was never on screen (the root cause of the 2026-07-17 smoke FAIL). */
+ * parse failure) go back to the model verbatim so it can self-correct.
+ * Rejection pressure alone coerces fabrication, so known rejection classes
+ * get explicit steering toward the honest exit: dayLabel -> omit the field
+ * (never invent a day); sentinel -> omit the clipped row (never invent a
+ * value). Finding record: workspace research/capture-findings.md. */
 export function buildRetryFeedback(problems: readonly string[]): string {
   const lines = problems.map((problem) => `- ${problem}`).join('\n');
   const mentionsDayLabel = problems.some((problem) => problem.includes('dayLabel'));
   const dayLabelSteering = mentionsDayLabel
     ? '\nIf a row has no visible day header above it in the frame, OMIT the dayLabel field for that row entirely — do not send an empty string and do not invent a day.'
     : '';
-  return `Your previous JSON was rejected by schema validation. Problems:\n${lines}${dayLabelSteering}\nRespond again with ONLY the corrected JSON object — same screenshot, same shape, no markdown fence.`;
+  const mentionsSentinel = problems.some((problem) => NOT_IN_FRAME_PATTERN.test(problem));
+  const sentinelSteering = mentionsSentinel
+    ? '\nIf a field was cut off by the image edge, OMIT that entire row from "rows" — never replace NOT_IN_FRAME with a guessed or invented value; transcribe only what the app actually renders.'
+    : '';
+  return `Your previous JSON was rejected by schema validation. Problems:\n${lines}${dayLabelSteering}${sentinelSteering}\nRespond again with ONLY the corrected JSON object — same screenshot, same shape, no markdown fence.`;
 }
