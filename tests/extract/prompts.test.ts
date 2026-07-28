@@ -100,6 +100,25 @@ describe('extraction prompt — clipped-row and map-tile contract', () => {
   });
 });
 
+describe('extraction prompt — sentinel scope: edge-cut only, never app-absent', () => {
+  // Live finding (2026-07-27 eval run): grok fired NOT_IN_FRAME on lines the
+  // app never renders — $0-tip rows have no "$X.XX Tip" line, $0 cancels
+  // render no duration/miles — emptying 5 frames and breaking day chains.
+  // The sentinel must be for pixels the image edge cuts, nothing else.
+  it('restricts NOT_IN_FRAME to values physically cut by the image edge', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/ONLY for a value the image edge/i);
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/never renders is not cut off/i);
+  });
+
+  it('maps an absent tip line to tipCents 0, not the sentinel', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/no .{0,20}Tip.{0,20} line has tipCents 0/i);
+  });
+
+  it('gives canceled rows zeroed duration and miles instead of the sentinel', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/durationSec 0, miles 0/);
+  });
+});
+
 describe('buildRetryFeedback — dayLabel steering', () => {
   it('steers an empty-string dayLabel rejection toward omission, not invention', () => {
     const feedback = buildRetryFeedback(['rows.0.dayLabel: expected non-empty string']);
