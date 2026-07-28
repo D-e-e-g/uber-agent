@@ -1,5 +1,5 @@
 import type { AdapterMessage, VisionAdapter, VisionImage } from '../llm/adapter.js';
-import { ScreenshotExtractionSchema, type ScreenshotExtraction } from '../schemas.js';
+import { NOT_IN_FRAME, ScreenshotExtractionSchema, type ScreenshotExtraction } from '../schemas.js';
 import { EXTRACTION_SYSTEM_PROMPT, EXTRACTION_USER_PROMPT, buildRetryFeedback } from './prompts.js';
 
 /** One screenshot to extract: the image payload plus its file name, which is
@@ -40,6 +40,24 @@ function stripCodeFence(text: string): string {
   return fenced?.[1] ?? trimmed;
 }
 
+function rowCarriesSentinel(row: unknown): boolean {
+  if (row === null || typeof row !== 'object') return false;
+  return Object.values(row).some(
+    (value) => typeof value === 'string' && value.includes(NOT_IN_FRAME),
+  );
+}
+
+/** A row the model marked NOT_IN_FRAME is a clipped duplicate: the overlap
+ * rule guarantees a neighboring frame shows it in full, so the marked row is
+ * dropped BEFORE validation (the sentinel may sit in a numeric field) and the
+ * rest of the frame survives. Runs on the raw candidate, trusting nothing. */
+function dropClippedRows(candidate: unknown): unknown {
+  if (candidate === null || typeof candidate !== 'object') return candidate;
+  const { screenType, rows } = candidate as { screenType?: unknown; rows?: unknown };
+  if (screenType !== 'trip_list' || !Array.isArray(rows)) return candidate;
+  return { ...candidate, rows: rows.filter((row) => !rowCarriesSentinel(row)) };
+}
+
 type ParseAttempt =
   | { ok: true; value: ScreenshotExtraction }
   | { ok: false; problems: string[] };
@@ -52,7 +70,7 @@ function parseAttempt(raw: string): ParseAttempt {
     const detail = error instanceof Error ? error.message : String(error);
     return { ok: false, problems: [`response was not valid JSON: ${detail}`] };
   }
-  const parsed = ScreenshotExtractionSchema.safeParse(candidate);
+  const parsed = ScreenshotExtractionSchema.safeParse(dropClippedRows(candidate));
   if (parsed.success) {
     return { ok: true, value: parsed.data };
   }

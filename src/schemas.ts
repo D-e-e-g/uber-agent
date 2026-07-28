@@ -9,7 +9,20 @@ const clockTime = z.string().regex(CLOCK_TIME_PATTERN, 'expected h:MM AM/PM');
 const cents = z.number().int().nonnegative();
 const wholeMinutes = z.number().int().nonnegative();
 const wholeCount = z.number().int().nonnegative();
-const nonemptyString = z.string().min(1);
+
+/** Extraction sentinel: the model writes this for a field cut off at the
+ * screenshot's frame edge. Rows carrying it are dropped before validation
+ * (extractImages); the guard below makes a leaked sentinel fail loudly if
+ * that filter ever regresses. "Unknown" is NOT the sentinel — it is the
+ * app's own rendering (e.g. a canceled run's dropoff) and stays legal. */
+export const NOT_IN_FRAME = 'NOT_IN_FRAME';
+
+const nonemptyString = z
+  .string()
+  .min(1)
+  .refine((value) => !value.includes(NOT_IN_FRAME), {
+    message: `must not contain the ${NOT_IN_FRAME} sentinel`,
+  });
 
 export const RunStatusSchema = z.enum([
   'completed',
