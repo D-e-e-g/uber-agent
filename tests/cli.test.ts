@@ -437,6 +437,64 @@ describe('showCache', () => {
     expect(result.report).toMatch(/IMG_B\.PNG.*no cache entry/);
   });
 
+  it('pins the DAILY line wording — the driver verifies days against this exact format', async () => {
+    // Arrange
+    const capturesDir = await makeCapturesDir(['IMG_A.PNG']);
+    const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-cache-'));
+    const imageA = {
+      file: 'IMG_A.PNG',
+      mediaType: 'image/png' as const,
+      base64Data: (await readFile(path.join(capturesDir, 'IMG_A.PNG'))).toString('base64'),
+    };
+    await extractImagesWithCache(cannedAdapter([dailyReply(2550, 500)]), [imageA], {
+      cacheDir,
+      model: 'grok-4.5',
+    });
+
+    // Act
+    const result = await showCache({ capturesDir, cacheDir, model: 'grok-4.5' });
+
+    // Assert — the full line, verbatim
+    expect(result.report).toContain(
+      'IMG_A.PNG: DAILY 2026-06-03 — total $30.50, net $25.50, other $0.00, tip $5.00, online 200m, active 150m, trips 2',
+    );
+  });
+
+  it('pins the bonus (other-earnings) row wording, including its day header tag', async () => {
+    // Arrange
+    const capturesDir = await makeCapturesDir(['IMG_A.PNG']);
+    const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-cache-'));
+    const imageA = {
+      file: 'IMG_A.PNG',
+      mediaType: 'image/png' as const,
+      base64Data: (await readFile(path.join(capturesDir, 'IMG_A.PNG'))).toString('base64'),
+    };
+    const guaranteeReply = JSON.stringify({
+      screenType: 'trip_list',
+      rows: [
+        {
+          rowKind: 'other_earnings',
+          dayLabel: 'Wed, Jun 3',
+          timeLabel: '5:20 PM',
+          label: 'Earnings Guarantee',
+          amountCents: 2887,
+        },
+      ],
+    });
+    await extractImagesWithCache(cannedAdapter([guaranteeReply]), [imageA], {
+      cacheDir,
+      model: 'grok-4.5',
+    });
+
+    // Act
+    const result = await showCache({ capturesDir, cacheDir, model: 'grok-4.5' });
+
+    // Assert — the full line, verbatim
+    expect(result.report).toContain(
+      '    5:20 PM  OTHER: Earnings Guarantee $28.87 {header: Wed, Jun 3}',
+    );
+  });
+
   it('reports a fully uncached folder without inventing anything', async () => {
     const capturesDir = await makeCapturesDir(['IMG_A.PNG']);
     const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-cache-'));
