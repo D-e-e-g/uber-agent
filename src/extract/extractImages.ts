@@ -1,5 +1,9 @@
 import type { AdapterMessage, VisionAdapter, VisionImage } from '../llm/adapter.js';
-import { NOT_IN_FRAME, ScreenshotExtractionSchema, type ScreenshotExtraction } from '../schemas.js';
+import {
+  NOT_IN_FRAME_PATTERN,
+  ScreenshotExtractionSchema,
+  type ScreenshotExtraction,
+} from '../schemas.js';
 import { EXTRACTION_SYSTEM_PROMPT, EXTRACTION_USER_PROMPT, buildRetryFeedback } from './prompts.js';
 
 /** One screenshot to extract: the image payload plus its file name, which is
@@ -43,14 +47,17 @@ function stripCodeFence(text: string): string {
 function rowCarriesSentinel(row: unknown): boolean {
   if (row === null || typeof row !== 'object') return false;
   return Object.values(row).some(
-    (value) => typeof value === 'string' && value.includes(NOT_IN_FRAME),
+    (value) => typeof value === 'string' && NOT_IN_FRAME_PATTERN.test(value),
   );
 }
 
 /** A row the model marked NOT_IN_FRAME is a clipped duplicate: the overlap
  * rule guarantees a neighboring frame shows it in full, so the marked row is
  * dropped BEFORE validation (the sentinel may sit in a numeric field) and the
- * rest of the frame survives. Runs on the raw candidate, trusting nothing. */
+ * rest of the frame survives. Runs on the raw candidate, trusting nothing.
+ * Safety net for a wrongly dropped row: money-bearing rows resurface as a
+ * reconcile refusal (the day stops summing); a $0 cancel row has no sum to
+ * break and relies solely on the overlap protocol showing it elsewhere. */
 function dropClippedRows(candidate: unknown): unknown {
   if (candidate === null || typeof candidate !== 'object') return candidate;
   const { screenType, rows } = candidate as { screenType?: unknown; rows?: unknown };

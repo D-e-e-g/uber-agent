@@ -17,11 +17,17 @@ const wholeCount = z.number().int().nonnegative();
  * app's own rendering (e.g. a canceled run's dropoff) and stays legal. */
 export const NOT_IN_FRAME = 'NOT_IN_FRAME';
 
+/** Catches the sentinel in ANY casing/spacing the model might write
+ * ("not in frame", "Not-In-Frame", "NotInFrame") — the model bends literals,
+ * and a mangled sentinel must never read as a real street or merchant. No
+ * genuine Uber screen text matches this sequence. */
+export const NOT_IN_FRAME_PATTERN = /not[\s_-]?in[\s_-]?frame/i;
+
 const nonemptyString = z
   .string()
   .min(1)
-  .refine((value) => !value.includes(NOT_IN_FRAME), {
-    message: `must not contain the ${NOT_IN_FRAME} sentinel`,
+  .refine((value) => !NOT_IN_FRAME_PATTERN.test(value), {
+    message: `must not contain the ${NOT_IN_FRAME} sentinel (in any casing)`,
   });
 
 export const RunStatusSchema = z.enum([
