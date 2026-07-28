@@ -137,6 +137,27 @@ describe('extraction prompt — row anatomy: header pairs with the text below it
   });
 });
 
+describe('buildRetryFeedback — sentinel steering', () => {
+  // A sentinel reaching validation means the drop-filter failed; rejection
+  // pressure must steer toward the honest exit (omit the clipped row), never
+  // toward replacing the marker with an invented value.
+  it('steers a sentinel rejection toward omitting the row, never inventing a value', () => {
+    const feedback = buildRetryFeedback([
+      'rows.0.dropoffArea: must not contain the NOT_IN_FRAME sentinel (in any casing)',
+    ]);
+
+    expect(feedback).toMatch(/omit that entire row/i);
+    expect(feedback).toMatch(/never replace/i);
+    expect(feedback).toMatch(/guessed or invented/i);
+  });
+
+  it('keeps sentinel steering out of unrelated feedback', () => {
+    const feedback = buildRetryFeedback(['rows.0.totalCents: expected number']);
+
+    expect(feedback).not.toMatch(/not[\s_-]?in[\s_-]?frame/i);
+  });
+});
+
 describe('buildRetryFeedback — dayLabel steering', () => {
   it('steers an empty-string dayLabel rejection toward omission, not invention', () => {
     const feedback = buildRetryFeedback(['rows.0.dayLabel: expected non-empty string']);
