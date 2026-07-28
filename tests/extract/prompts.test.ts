@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { EXTRACTION_SYSTEM_PROMPT, buildRetryFeedback } from '../../src/extract/prompts.js';
 
-// The dayLabel defect (smoke FAIL 2026-07-17): on headerless trip lists the
-// model's honest first reply omitted dayLabel or sent "", our required schema
-// rejected it, and the retry feedback coerced an invented day. These tests pin
-// the prompt-side contract of the fix: omission must be legal AND demanded.
+// Retry pressure can coerce an invented dayLabel when a headerless list's
+// honest omission gets rejected. These tests pin the prompt-side contract:
+// omission must be legal AND demanded. (Findings: workspace
+// research/capture-findings.md, extraction-step section.)
 
 describe('extraction prompt — dayLabel omission contract', () => {
   it('instructs the model to omit dayLabel when no header is visible, never an empty string', () => {
@@ -47,8 +47,8 @@ describe('extraction prompt — dayLabel omission contract', () => {
 
 describe('extraction prompt — verbatim transcription contract', () => {
   it('declares uber-agent-owned standard type values, independent of screen rendering', () => {
-    // The driver's call (2026-07-21): type is a category WE own, not screen
-    // text - a future Uber re-rendering ("SHOP AND PAY") must not change data.
+    // type is a category this tool owns, not screen text - a future
+    // re-rendering of the label must not change stored data.
     expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/standard type/i);
     const standards = ['EATS Delivery', 'Shop and pay', 'Order and pay', 'Courier', 'Courier Saver'];
     for (const standard of standards) {
@@ -68,16 +68,12 @@ describe('extraction prompt — verbatim transcription contract', () => {
 });
 
 describe('extraction prompt — clipped-row and map-tile contract', () => {
-  // Live finding (2026-07-21, all 20 golden disputes): every wrong reading came
-  // from a row clipped at the frame edge, where the model either fabricated
-  // "Unknown" for an off-screen line, borrowed a neighbor row's text, or read
-  // labels baked into the route-map thumbnail ("MARS BLVD", "ELMHUR", a hotel
-  // POI). These tests pin the prompt rules that shut that whole class down.
-  // Contract revised 2026-07-27 (driver decision): the model would not obey
-  // "skip the whole clipped row" (fabricated "Unknown" twice on re-extraction),
-  // so the prompt now works WITH its instinct — emit the row, but mark every
-  // frame-edge-cut field with the NOT_IN_FRAME sentinel. Skipping is demanded
-  // only when the row's identity (merchant line or time) is itself cut off.
+  // Clipped rows are where misreads concentrate: fabricated values for
+  // off-screen lines, borrowed neighbor text, map-tile labels read as data.
+  // The model reliably emits partially visible rows rather than skipping
+  // them, so the contract works WITH that instinct: emit, but mark every
+  // frame-edge-cut field with the sentinel. Skipping is demanded only when
+  // the row's identity (merchant line or time) is itself cut off.
   it('skips a row only when its identity — merchant line or time — is cut off', () => {
     expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/merchant\/pickup line or its time/i);
     expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/SKIP the whole row/);
@@ -101,10 +97,10 @@ describe('extraction prompt — clipped-row and map-tile contract', () => {
 });
 
 describe('extraction prompt — sentinel scope: edge-cut only, never app-absent', () => {
-  // Live finding (2026-07-27 eval run): grok fired NOT_IN_FRAME on lines the
-  // app never renders — $0-tip rows have no "$X.XX Tip" line, $0 cancels
-  // render no duration/miles — emptying 5 frames and breaking day chains.
-  // The sentinel must be for pixels the image edge cuts, nothing else.
+  // The sentinel is for pixels the image edge cuts, nothing else: lines the
+  // app never renders ($0-tip rows have no Tip line; cancels render no
+  // duration/miles) take their zeros, or good rows get dropped and day
+  // chains break.
   it('restricts NOT_IN_FRAME to values physically cut by the image edge', () => {
     expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/ONLY for a value the image edge/i);
     expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/never renders is not cut off/i);
@@ -120,10 +116,9 @@ describe('extraction prompt — sentinel scope: edge-cut only, never app-absent'
 });
 
 describe('extraction prompt — row anatomy: header pairs with the text below it', () => {
-  // Hard-set finding (2026-07-28, IMG_4321): with a row's money header cut
-  // off above the frame, grok married the orphaned text lines to the NEXT
-  // money header down, minting a franken-row (Chick-fil-A's money under
-  // DICK'S name). The prompt must state the pairing direction explicitly.
+  // A row whose money header is cut off above the frame leaves orphaned
+  // text lines that invite pairing with the NEXT header down - a franken-row.
+  // The prompt must state the pairing direction explicitly.
   it('pairs each money header only with the text lines below its own map', () => {
     expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/BELOW its own map/);
   });

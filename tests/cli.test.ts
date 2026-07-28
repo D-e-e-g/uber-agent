@@ -381,9 +381,9 @@ describe('parseArgs — show-cache', () => {
 });
 
 describe('showCache', () => {
-  // The extraction step is the least deterministic stage, so its output must
-  // be inspectable without trusting anyone's summary: list every capture's
-  // cached, validated extraction — zero LLM calls, cache absence stated.
+  // Extraction is the least deterministic stage, so its output must be
+  // inspectable first-hand: list every capture's cached, validated
+  // extraction — zero LLM calls, cache absence stated.
   const TRIP_LIST_REPLY = JSON.stringify({
     screenType: 'trip_list',
     rangeLabel: '6/1 - 6/8',

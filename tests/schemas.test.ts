@@ -260,8 +260,8 @@ describe('NOT_IN_FRAME sentinel guard', () => {
   });
 
   it('rejects sentinel case/format variants the model might write', () => {
-    // The model has a documented habit of bending literals; a mangled
-    // sentinel must refuse loudly, never read as a real street or merchant.
+    // A mangled sentinel (any casing/spacing) must refuse loudly, never
+    // read as a real street or merchant.
     for (const variant of ['not in frame', 'Not_In_Frame', 'NOT-IN-FRAME', 'NotInFrame']) {
       const extraction = {
         screenType: 'trip_list',
