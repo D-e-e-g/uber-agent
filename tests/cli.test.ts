@@ -409,20 +409,29 @@ describe('showCache', () => {
     ],
   });
 
-  it('lists cached rows per file and names files with no cache entry', async () => {
-    // Arrange: two capture files; only the first has a cached extraction.
+  /** One capture file (IMG_A.PNG) with its reply extracted into a fresh
+   * cache — the shared Arrange step for every cached-viewer test. */
+  async function seedCachedCapture(
+    reply: string,
+  ): Promise<{ capturesDir: string; cacheDir: string }> {
     const capturesDir = await makeCapturesDir(['IMG_A.PNG']);
-    await writeFile(path.join(capturesDir, 'IMG_B.PNG'), 'other-image-bytes');
     const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-cache-'));
     const imageA = {
       file: 'IMG_A.PNG',
       mediaType: 'image/png' as const,
       base64Data: (await readFile(path.join(capturesDir, 'IMG_A.PNG'))).toString('base64'),
     };
-    await extractImagesWithCache(cannedAdapter([TRIP_LIST_REPLY]), [imageA], {
+    await extractImagesWithCache(cannedAdapter([reply]), [imageA], {
       cacheDir,
       model: 'grok-4.5',
     });
+    return { capturesDir, cacheDir };
+  }
+
+  it('lists cached rows per file and names files with no cache entry', async () => {
+    // Arrange: two capture files; only the first has a cached extraction.
+    const { capturesDir, cacheDir } = await seedCachedCapture(TRIP_LIST_REPLY);
+    await writeFile(path.join(capturesDir, 'IMG_B.PNG'), 'other-image-bytes');
 
     // Act
     const result = await showCache({ capturesDir, cacheDir, model: 'grok-4.5' });
@@ -439,17 +448,7 @@ describe('showCache', () => {
 
   it('pins the DAILY line wording — the driver verifies days against this exact format', async () => {
     // Arrange
-    const capturesDir = await makeCapturesDir(['IMG_A.PNG']);
-    const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-cache-'));
-    const imageA = {
-      file: 'IMG_A.PNG',
-      mediaType: 'image/png' as const,
-      base64Data: (await readFile(path.join(capturesDir, 'IMG_A.PNG'))).toString('base64'),
-    };
-    await extractImagesWithCache(cannedAdapter([dailyReply(2550, 500)]), [imageA], {
-      cacheDir,
-      model: 'grok-4.5',
-    });
+    const { capturesDir, cacheDir } = await seedCachedCapture(dailyReply(2550, 500));
 
     // Act
     const result = await showCache({ capturesDir, cacheDir, model: 'grok-4.5' });
@@ -462,13 +461,6 @@ describe('showCache', () => {
 
   it('pins the bonus (other-earnings) row wording, including its day header tag', async () => {
     // Arrange
-    const capturesDir = await makeCapturesDir(['IMG_A.PNG']);
-    const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-cache-'));
-    const imageA = {
-      file: 'IMG_A.PNG',
-      mediaType: 'image/png' as const,
-      base64Data: (await readFile(path.join(capturesDir, 'IMG_A.PNG'))).toString('base64'),
-    };
     const guaranteeReply = JSON.stringify({
       screenType: 'trip_list',
       rows: [
@@ -481,10 +473,7 @@ describe('showCache', () => {
         },
       ],
     });
-    await extractImagesWithCache(cannedAdapter([guaranteeReply]), [imageA], {
-      cacheDir,
-      model: 'grok-4.5',
-    });
+    const { capturesDir, cacheDir } = await seedCachedCapture(guaranteeReply);
 
     // Act
     const result = await showCache({ capturesDir, cacheDir, model: 'grok-4.5' });
