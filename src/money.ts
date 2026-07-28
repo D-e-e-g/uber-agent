@@ -42,3 +42,15 @@ export function formatCentsToDollars(cents: number): string {
   }
   return `${dollars}.${String(remainder).padStart(2, '0')}`;
 }
+
+/** Human-facing money: always two decimals ("12.50"), matching how the Uber
+ * app renders amounts on screen — the driver eyeballs viewer output against
+ * the app. Display only; the CSV canon above stays trailing-zero-trimmed. */
+export function formatCentsToDisplayDollars(cents: number): string {
+  if (!Number.isSafeInteger(cents) || cents < 0) {
+    throw new Error(`Cents must be a non-negative safe integer, got: ${String(cents)}`);
+  }
+  const dollars = Math.floor(cents / CENTS_PER_DOLLAR);
+  const remainder = cents % CENTS_PER_DOLLAR;
+  return `${dollars}.${String(remainder).padStart(2, '0')}`;
+}

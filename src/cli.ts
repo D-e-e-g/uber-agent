@@ -11,7 +11,7 @@ import { AnthropicAdapter } from './llm/anthropic.js';
 import { GrokAdapter } from './llm/grok.js';
 import { assemble, type AssembledDataset } from './pipeline/assemble.js';
 import { reconcile, type ReconcileReport } from './pipeline/reconcile.js';
-import { formatCentsToDollars } from './money.js';
+import { formatCentsToDisplayDollars, formatCentsToDollars } from './money.js';
 import { loadDataStore, mergeDataset, saveDataStore } from './store/csv.js';
 
 // The ingest command: screenshots -> extract -> assemble -> reconcile gate ->
@@ -206,12 +206,12 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
 function formatTripListRow(row: TripListRow): string {
   const header = row.dayLabel === undefined ? '' : ` {header: ${row.dayLabel}}`;
   if (row.rowKind === 'other_earnings') {
-    return `    ${row.timeLabel}  OTHER: ${row.label} ${formatCentsToDollars(row.amountCents)}${header}`;
+    return `    ${row.timeLabel}  OTHER: ${row.label} $${formatCentsToDisplayDollars(row.amountCents)}${header}`;
   }
   const duration = `${String(Math.floor(row.durationSec / 60))}m${String(row.durationSec % 60).padStart(2, '0')}s`;
   return (
     `    ${row.timeLabel}  ${row.merchant} | ${row.type} | ${row.status} | ${duration} | ` +
-    `${String(row.miles)} mi | total $${formatCentsToDollars(row.totalCents)} tip $${formatCentsToDollars(row.tipCents)} | ` +
+    `${String(row.miles)} mi | total $${formatCentsToDisplayDollars(row.totalCents)} tip $${formatCentsToDisplayDollars(row.tipCents)} | ` +
     `-> ${row.dropoffArea}${header}`
   );
 }
@@ -219,15 +219,20 @@ function formatTripListRow(row: TripListRow): string {
 function formatExtractionEntry(file: string, extraction: ScreenshotExtraction): string[] {
   if (extraction.screenType === 'daily_summary') {
     return [
-      `${file}: DAILY ${extraction.date} — total $${formatCentsToDollars(extraction.totalCents)}, ` +
-        `tip $${formatCentsToDollars(extraction.tipCents)}, online ${String(extraction.onlineMin)}m, ` +
+      `${file}: DAILY ${extraction.date} — total $${formatCentsToDisplayDollars(extraction.totalCents)}, ` +
+        `net $${formatCentsToDisplayDollars(extraction.netFareCents)}, ` +
+        `other $${formatCentsToDisplayDollars(extraction.otherEarningsCents)}, ` +
+        `tip $${formatCentsToDisplayDollars(extraction.tipCents)}, online ${String(extraction.onlineMin)}m, ` +
         `active ${String(extraction.activeMin)}m, trips ${String(extraction.uberTripCount)}`,
     ];
   }
   if (extraction.screenType === 'weekly_summary') {
     return [
       `${file}: WEEKLY ${extraction.weekStart}..${extraction.weekEnd} — ` +
-        `total $${formatCentsToDollars(extraction.totalCents)}, tip $${formatCentsToDollars(extraction.tipCents)}, ` +
+        `total $${formatCentsToDisplayDollars(extraction.totalCents)}, ` +
+        `net $${formatCentsToDisplayDollars(extraction.netFareCents)}, ` +
+        `other $${formatCentsToDisplayDollars(extraction.otherEarningsCents)}, ` +
+        `tip $${formatCentsToDisplayDollars(extraction.tipCents)}, ` +
         `trips ${String(extraction.uberTripCount)}, points ${String(extraction.points)}`,
     ];
   }
