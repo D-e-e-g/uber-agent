@@ -2,10 +2,10 @@ earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,
 2026-06-02,4:18 PM,Chick-fil-A (106-20 71st Ave),EATS Delivery,37,4.34,18.01,0.0,0.0,completed,"110th St, South Richmond Hill, NY, US"
 2026-06-02,7:13 PM,DICK'S Sporting Goods (73-25 Woodhaven Boulevard),Shop and pay,73,11.71,28.27,6.46,0.0,completed,"9th St, Brooklyn, NY, US"
 2026-06-02,8:16 PM,AutoZone Store,EATS Delivery,0,0.0,0.0,0.0,0.0,driver_canceled,"Atlantic Ave, Brooklyn, NY, US"
-2026-06-02,8:24 PM,New Kiku Sushi,EATS Delivery,41,4.81,22.05,5.45,0.0,completed,"Fulton St, Brooklyn, NY, US"
+2026-06-02,8:24 PM,New Kiku Sushi,EATS Delivery,50,4.81,22.05,5.45,0.0,completed,"Fulton St, Brooklyn, NY, US"
 2026-06-03,8:22 PM,Ideal Food Basket (148-40 Hillside Avenue),Shop and pay,58,9.54,23.29,7.54,0.0,completed,"62nd St, Glendale, NY, US"
 2026-06-03,9:20 PM,Chili's Grill & Bar (80-16 Cooper Avenue),EATS Delivery,43,7.98,29.03,3.22,0.0,completed,"Quincy St, Brooklyn, NY, US"
-2026-06-03,10:47 PM,CVS (41-08 Queens Blvd.),Shop and pay,38,6.74,30.45,14.18,0.0,completed,"Grand St, Brooklyn, NY, US"
+2026-06-03,10:47 PM,CVS (41-08 Queens Blvd.),Shop and pay,48,6.74,30.45,14.18,0.0,completed,"Grand St, Brooklyn, NY, US"
 2026-06-03,11:22 PM,"Metropolitan Ave, Brooklyn, NY, US",EATS Delivery,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
 2026-06-03,11:23 PM,"Metropolitan Ave, Brooklyn, NY, US",EATS Delivery,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
 2026-06-03,11:29 PM,Milk Bar - Williamsburg,EATS Delivery,36,1.44,9.28,0.0,0.0,completed,"Hope St, Brooklyn, NY, US"
@@ -13,9 +13,9 @@ earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,
 2026-06-03,12:46 AM,New Texas Fried Chicken & Pizza(Halal),EATS Delivery,38,5.49,9.05,0.0,0.0,completed,"35th St, Astoria, NY, US"
 2026-06-03,12:47 AM,"Northern Blvd, Woodside, NY, US",EATS Delivery,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
 2026-06-03,1:22 AM,"31st St, Astoria, NY, US",EATS Delivery,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
-2026-06-03,1:27 AM,Papa Johns Pizza (Woodside),EATS Delivery,20,3.49,10.05,1.89,0.0,completed,"N Queens Plz, Long Island City, NY, US"
+2026-06-03,1:27 AM,Papa Johns Pizza (Woodside),EATS Delivery,20,3.49,10.05,1.89,0.0,completed,"Queens Plz N, Long Island City, NY, US"
 2026-06-04,7:38 PM,Petco (9111 Metropolitan Ave),Shop and pay,58,7.74,24.11,3.72,0.0,completed,"87th St, East Elmhurst, NY, US"
-2026-06-04,8:38 PM,"84th St, East Elmhurst, NY, US",Courier Saver,58,7.47,29.4,8.46,0.0,completed,"67th Ave, Rego Park, NY, US"
+2026-06-04,8:38 PM,"84th St, East Elmhurst, NY, US",Courier Saver,58,8.2,29.4,8.46,0.0,completed,"67th Ave, Rego Park, NY, US"
 2026-06-04,9:32 PM,"Jamaica Ave, Woodhaven, NY, US",EATS Delivery,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
 2026-06-04,9:38 PM,Chili's Grill & Bar (80-16 Cooper Avenue),EATS Delivery,71,6.97,16.36,2.0,0.0,completed,"153rd Ave, Howard Beach, NY, US"
 2026-06-04,10:45 PM,CVS (157-05 Cross Bay Blvd.),Shop and pay,38,5.22,16.71,0.0,0.0,completed,"118th St, Kew Gardens, NY, US"
