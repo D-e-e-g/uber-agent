@@ -44,7 +44,7 @@ export function createAdapter(
   return new AnthropicAdapter({ apiKey, model });
 }
 
-/** Resolve a capture target — a folder OR an individual image file.
+/** Resolve a capture target - a folder OR an individual image file.
  * Absolute paths stay; ./relative resolves against cwd; bare names live
  * under CAPTURE_ROOT (the iCloud UberCaptures folder). */
 export function resolveCaptureTarget(input: string): string {
@@ -226,7 +226,7 @@ function formatTripListRow(row: TripListRow): string {
 function formatExtractionEntry(file: string, extraction: ScreenshotExtraction): string[] {
   if (extraction.screenType === 'daily_summary') {
     return [
-      `${file}: DAILY ${extraction.date} — total $${formatCentsToDisplayDollars(extraction.totalCents)}, ` +
+      `${file}: DAILY ${extraction.date} - total $${formatCentsToDisplayDollars(extraction.totalCents)}, ` +
         `net $${formatCentsToDisplayDollars(extraction.netFareCents)}, ` +
         `other $${formatCentsToDisplayDollars(extraction.otherEarningsCents)}, ` +
         `tip $${formatCentsToDisplayDollars(extraction.tipCents)}, online ${String(extraction.onlineMin)}m, ` +
@@ -235,7 +235,7 @@ function formatExtractionEntry(file: string, extraction: ScreenshotExtraction): 
   }
   if (extraction.screenType === 'weekly_summary') {
     return [
-      `${file}: WEEKLY ${extraction.weekStart}..${extraction.weekEnd} — ` +
+      `${file}: WEEKLY ${extraction.weekStart}..${extraction.weekEnd} - ` +
         `total $${formatCentsToDisplayDollars(extraction.totalCents)}, ` +
         `net $${formatCentsToDisplayDollars(extraction.netFareCents)}, ` +
         `other $${formatCentsToDisplayDollars(extraction.otherEarningsCents)}, ` +
@@ -245,7 +245,7 @@ function formatExtractionEntry(file: string, extraction: ScreenshotExtraction): 
   }
   const range = extraction.rangeLabel === undefined ? '' : ` [range ${extraction.rangeLabel}]`;
   return [
-    `${file}: TRIP LIST${range} — ${String(extraction.rows.length)} row(s)`,
+    `${file}: TRIP LIST${range} - ${String(extraction.rows.length)} row(s)`,
     ...extraction.rows.map(formatTripListRow),
   ];
 }
@@ -262,7 +262,7 @@ export interface ShowCacheResult {
   totalCount: number;
 }
 
-/** List every capture's cached, validated extraction — the driver's window
+/** List every capture's cached, validated extraction - the driver's window
  * into the pipeline's least deterministic step. Read-only: zero LLM calls,
  * no API key; a file not extracted under the current model + prompts is
  * stated as such, never guessed at. */
@@ -340,7 +340,7 @@ export async function extractAndShow(
   images.forEach((image, index) => {
     const extraction = batch.extractions[index];
     if (extraction === undefined) {
-      throw new Error(`no extraction returned for ${image.file} — batch desync`);
+      throw new Error(`no extraction returned for ${image.file} - batch desync`);
     }
     lines.push(...formatExtractionEntry(image.file, extraction));
   });
