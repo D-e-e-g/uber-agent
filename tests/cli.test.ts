@@ -7,7 +7,8 @@ import type { VisionAdapter } from '../src/llm/adapter.js';
 import { AnthropicAdapter } from '../src/llm/anthropic.js';
 import { GrokAdapter } from '../src/llm/grok.js';
 import { ExtractionError } from '../src/extract/extractImages.js';
-import { createAdapter, ingest, parseArgs, resolveCapturesDir } from '../src/cli.js';
+import { createAdapter, ingest, parseArgs, resolveCapturesDir, showExtractions } from '../src/cli.js';
+import { extractImagesWithCache } from '../src/eval/extractionCache.js';
 
 // A stub adapter replaying canned raw model replies in image order. It throws
 // on over-consumption, so a stray non-image file reaching the model is caught.
@@ -348,5 +349,94 @@ describe('ingest', () => {
     // Act + Assert
     await expect(ingest({ capturesDir, dataDir, adapter })).rejects.toThrow(ExtractionError);
     expect(await readdir(dataDir)).toStrictEqual([]);
+  });
+});
+
+describe('parseArgs — show-extractions', () => {
+  it('parses show-extractions with golden-week and cache defaults', () => {
+    const args = parseArgs(['show-extractions']);
+
+    expect(args).toStrictEqual({
+      command: 'show-extractions',
+      capturesDir: path.join(CAPTURE_ROOT, 'golden-week'),
+      cacheDir: path.resolve('.cache/extractions'),
+    });
+  });
+
+  it('honors an explicit captures dir and --cache for show-extractions', () => {
+    const args = parseArgs(['show-extractions', 'week2', '--cache', '/tmp/c']);
+
+    expect(args).toStrictEqual({
+      command: 'show-extractions',
+      capturesDir: path.join(CAPTURE_ROOT, 'week2'),
+      cacheDir: path.resolve('/tmp/c'),
+    });
+  });
+
+  it('rejects --data for show-extractions with usage', () => {
+    expect(() => parseArgs(['show-extractions', '--data', 'somewhere'])).toThrow(/usage/);
+  });
+});
+
+describe('showExtractions', () => {
+  // The extraction step is the least deterministic stage, so its output must
+  // be inspectable without trusting anyone's summary: list every capture's
+  // cached, validated extraction — zero LLM calls, cache absence stated.
+  const TRIP_LIST_REPLY = JSON.stringify({
+    screenType: 'trip_list',
+    rangeLabel: '6/1 - 6/8',
+    rows: [
+      {
+        rowKind: 'run',
+        dayLabel: 'Wed, Jun 3',
+        timeLabel: '4:56 PM',
+        durationSec: 1104,
+        merchant: 'Chick-fil-A',
+        type: 'EATS Delivery',
+        miles: 3.2,
+        totalCents: 1250,
+        tipCents: 200,
+        status: 'completed',
+        dropoffArea: 'Ridgewood',
+      },
+    ],
+  });
+
+  it('lists cached rows per file and names files with no cache entry', async () => {
+    // Arrange: two capture files; only the first has a cached extraction.
+    const capturesDir = await makeCapturesDir(['IMG_A.PNG']);
+    await writeFile(path.join(capturesDir, 'IMG_B.PNG'), 'other-image-bytes');
+    const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-cache-'));
+    const imageA = {
+      file: 'IMG_A.PNG',
+      mediaType: 'image/png' as const,
+      base64Data: (await readFile(path.join(capturesDir, 'IMG_A.PNG'))).toString('base64'),
+    };
+    await extractImagesWithCache(cannedAdapter([TRIP_LIST_REPLY]), [imageA], {
+      cacheDir,
+      model: 'grok-4.5',
+    });
+
+    // Act
+    const result = await showExtractions({ capturesDir, cacheDir, model: 'grok-4.5' });
+
+    // Assert
+    expect(result.totalCount).toBe(2);
+    expect(result.cachedCount).toBe(1);
+    expect(result.report).toContain('IMG_A.PNG');
+    expect(result.report).toContain('4:56 PM');
+    expect(result.report).toContain('Chick-fil-A');
+    expect(result.report).toContain('$12.50');
+    expect(result.report).toMatch(/IMG_B\.PNG.*no cache entry/);
+  });
+
+  it('reports a fully uncached folder without inventing anything', async () => {
+    const capturesDir = await makeCapturesDir(['IMG_A.PNG']);
+    const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-cache-'));
+
+    const result = await showExtractions({ capturesDir, cacheDir, model: 'grok-4.5' });
+
+    expect(result.cachedCount).toBe(0);
+    expect(result.report).toMatch(/IMG_A\.PNG.*no cache entry/);
   });
 });
