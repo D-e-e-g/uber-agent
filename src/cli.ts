@@ -44,9 +44,10 @@ export function createAdapter(
   return new AnthropicAdapter({ apiKey, model });
 }
 
-/** Absolute paths stay; ./relative resolves against cwd; bare names live
+/** Resolve a capture target — a folder OR an individual image file.
+ * Absolute paths stay; ./relative resolves against cwd; bare names live
  * under CAPTURE_ROOT (the iCloud UberCaptures folder). */
-export function resolveCapturesDir(input: string): string {
+export function resolveCaptureTarget(input: string): string {
   if (path.isAbsolute(input)) return input;
   if (input.startsWith('.')) return path.resolve(input);
   return path.join(CAPTURE_ROOT, input);
@@ -190,18 +191,18 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   const [capturesArg] = positional;
   if (command === 'extract') {
     if (positional.length === 0 || sawDataFlag) throw new Error(USAGE);
-    return { command, targets: positional.map(resolveCapturesDir), cacheDir };
+    return { command, targets: positional.map(resolveCaptureTarget), cacheDir };
   }
   if (command === 'ingest') {
     if (capturesArg === undefined || positional.length !== 1 || sawCacheFlag) {
       throw new Error(USAGE);
     }
-    return { command, capturesDir: resolveCapturesDir(capturesArg), dataDir };
+    return { command, capturesDir: resolveCaptureTarget(capturesArg), dataDir };
   }
   if (positional.length > 1) {
     throw new Error(USAGE);
   }
-  const capturesDir = resolveCapturesDir(capturesArg ?? DEFAULT_EVAL_CAPTURES);
+  const capturesDir = resolveCaptureTarget(capturesArg ?? DEFAULT_EVAL_CAPTURES);
   if (command === 'show-cache') {
     if (sawDataFlag) throw new Error(USAGE);
     return { command, capturesDir, cacheDir };

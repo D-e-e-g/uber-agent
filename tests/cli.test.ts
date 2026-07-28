@@ -12,7 +12,7 @@ import {
   extractAndShow,
   ingest,
   parseArgs,
-  resolveCapturesDir,
+  resolveCaptureTarget,
   showCache,
 } from '../src/cli.js';
 import { extractImagesWithCache } from '../src/eval/extractionCache.js';
@@ -141,17 +141,17 @@ describe('createAdapter', () => {
   });
 });
 
-describe('resolveCapturesDir', () => {
+describe('resolveCaptureTarget', () => {
   it('keeps absolute paths as-is', () => {
-    expect(resolveCapturesDir('/somewhere/shots')).toBe('/somewhere/shots');
+    expect(resolveCaptureTarget('/somewhere/shots')).toBe('/somewhere/shots');
   });
 
   it('resolves dot-relative paths against the working directory', () => {
-    expect(resolveCapturesDir('./shots')).toBe(path.resolve('./shots'));
+    expect(resolveCaptureTarget('./shots')).toBe(path.resolve('./shots'));
   });
 
   it('resolves bare names under CAPTURE_ROOT', () => {
-    expect(resolveCapturesDir('golden-week')).toBe(path.join(CAPTURE_ROOT, 'golden-week'));
+    expect(resolveCaptureTarget('golden-week')).toBe(path.join(CAPTURE_ROOT, 'golden-week'));
   });
 });
 
