@@ -1,28 +1,22 @@
-import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { CAPTURE_ROOT, LLM_MODEL } from './config.js';
+import { loadScreenshots, resolveCaptureTarget } from './captures.js';
+import { LLM_MODEL } from './config.js';
 import { evalGolden } from './eval/golden.js';
-import { extractImagesWithCache, lookupCachedExtraction } from './eval/extractionCache.js';
-import { extractImages, type ScreenshotImage } from './extract/extractImages.js';
-import type { ScreenshotExtraction, TripListRow } from './schemas.js';
-import type { VisionAdapter, VisionImage } from './llm/adapter.js';
+import { extractImages } from './extract/extractImages.js';
+import type { VisionAdapter } from './llm/adapter.js';
 import { AnthropicAdapter } from './llm/anthropic.js';
 import { GrokAdapter } from './llm/grok.js';
 import { assemble, type AssembledDataset } from './pipeline/assemble.js';
 import { reconcile, type ReconcileReport } from './pipeline/reconcile.js';
-import { formatCentsToDisplayDollars, formatCentsToDollars } from './money.js';
+import { formatCentsToDollars } from './money.js';
 import { loadDataStore, mergeDataset, saveDataStore } from './store/csv.js';
+import { extractAndShow, showCache } from './viewer.js';
 
-// The ingest command: screenshots -> extract -> assemble -> reconcile gate ->
-// CSVs, with a human-readable report. A failed gate writes nothing (PRD: no
-// unverified data ever lands in the golden files).
-
-const IMAGE_MEDIA_TYPES: Readonly<Record<string, VisionImage['mediaType']>> = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-};
+// Command-line surface: argument parsing, adapter selection, and dispatch.
+// The ingest pipeline lives here too (screenshots -> extract -> assemble ->
+// reconcile gate -> CSVs); the viewer commands live in viewer.ts and the
+// capture-file concerns in captures.ts.
 
 /** Pick the provider from the model id alone (PRD b2: model is config, never
  * a code dependency): grok-* speaks the xAI API, everything else Anthropic. */
@@ -42,31 +36,6 @@ export function createAdapter(
     throw new Error(`model "${model}" requires ANTHROPIC_API_KEY to be set`);
   }
   return new AnthropicAdapter({ apiKey, model });
-}
-
-/** Resolve a capture target - a folder OR an individual image file.
- * Absolute paths stay; ./relative resolves against cwd; bare names live
- * under CAPTURE_ROOT (the iCloud UberCaptures folder). */
-export function resolveCaptureTarget(input: string): string {
-  if (path.isAbsolute(input)) return input;
-  if (input.startsWith('.')) return path.resolve(input);
-  return path.join(CAPTURE_ROOT, input);
-}
-
-async function loadScreenshots(capturesDir: string): Promise<ScreenshotImage[]> {
-  const names = (await readdir(capturesDir))
-    .filter((name) => path.extname(name).toLowerCase() in IMAGE_MEDIA_TYPES)
-    .sort();
-  if (names.length === 0) {
-    throw new Error(`no screenshots (.png/.jpg) found in ${capturesDir}`);
-  }
-  return Promise.all(
-    names.map(async (name) => ({
-      file: name,
-      mediaType: IMAGE_MEDIA_TYPES[path.extname(name).toLowerCase()] ?? 'image/png',
-      base64Data: (await readFile(path.join(capturesDir, name))).toString('base64'),
-    })),
-  );
 }
 
 interface IngestOutcome {
@@ -208,152 +177,6 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     return { command, capturesDir, cacheDir };
   }
   return { command, capturesDir, dataDir, cacheDir };
-}
-
-function formatTripListRow(row: TripListRow): string {
-  const header = row.dayLabel === undefined ? '' : ` {header: ${row.dayLabel}}`;
-  if (row.rowKind === 'other_earnings') {
-    return `    ${row.timeLabel}  OTHER: ${row.label} $${formatCentsToDisplayDollars(row.amountCents)}${header}`;
-  }
-  const duration = `${String(Math.floor(row.durationSec / 60))}m${String(row.durationSec % 60).padStart(2, '0')}s`;
-  return (
-    `    ${row.timeLabel}  ${row.merchant} | ${row.type} | ${row.status} | ${duration} | ` +
-    `${String(row.miles)} mi | total $${formatCentsToDisplayDollars(row.totalCents)} tip $${formatCentsToDisplayDollars(row.tipCents)} | ` +
-    `-> ${row.dropoffArea}${header}`
-  );
-}
-
-function formatExtractionEntry(file: string, extraction: ScreenshotExtraction): string[] {
-  if (extraction.screenType === 'daily_summary') {
-    return [
-      `${file}: DAILY ${extraction.date} - total $${formatCentsToDisplayDollars(extraction.totalCents)}, ` +
-        `net $${formatCentsToDisplayDollars(extraction.netFareCents)}, ` +
-        `other $${formatCentsToDisplayDollars(extraction.otherEarningsCents)}, ` +
-        `tip $${formatCentsToDisplayDollars(extraction.tipCents)}, online ${String(extraction.onlineMin)}m, ` +
-        `active ${String(extraction.activeMin)}m, trips ${String(extraction.uberTripCount)}`,
-    ];
-  }
-  if (extraction.screenType === 'weekly_summary') {
-    return [
-      `${file}: WEEKLY ${extraction.weekStart}..${extraction.weekEnd} - ` +
-        `total $${formatCentsToDisplayDollars(extraction.totalCents)}, ` +
-        `net $${formatCentsToDisplayDollars(extraction.netFareCents)}, ` +
-        `other $${formatCentsToDisplayDollars(extraction.otherEarningsCents)}, ` +
-        `tip $${formatCentsToDisplayDollars(extraction.tipCents)}, ` +
-        `trips ${String(extraction.uberTripCount)}, points ${String(extraction.points)}`,
-    ];
-  }
-  const range = extraction.rangeLabel === undefined ? '' : ` [range ${extraction.rangeLabel}]`;
-  return [
-    `${file}: TRIP LIST${range} - ${String(extraction.rows.length)} row(s)`,
-    ...extraction.rows.map(formatTripListRow),
-  ];
-}
-
-export interface ShowCacheOptions {
-  capturesDir: string;
-  cacheDir: string;
-  model: string;
-}
-
-export interface ShowCacheResult {
-  report: string;
-  cachedCount: number;
-  totalCount: number;
-}
-
-/** List every capture's cached, validated extraction - the driver's window
- * into the pipeline's least deterministic step. Read-only: zero LLM calls,
- * no API key; a file not extracted under the current model + prompts is
- * stated as such, never guessed at. */
-export async function showCache(options: ShowCacheOptions): Promise<ShowCacheResult> {
-  const images = await loadScreenshots(options.capturesDir);
-  const entries = await Promise.all(
-    images.map(async (image) => ({
-      image,
-      extraction: await lookupCachedExtraction(image, {
-        cacheDir: options.cacheDir,
-        model: options.model,
-      }),
-    })),
-  );
-  const lines: string[] = [];
-  let cachedCount = 0;
-  for (const { image, extraction } of entries) {
-    if (extraction === null) {
-      lines.push(`${image.file}: (no cache entry under model ${options.model} + current prompt)`);
-      continue;
-    }
-    cachedCount += 1;
-    lines.push(...formatExtractionEntry(image.file, extraction));
-  }
-  lines.push(`${String(cachedCount)}/${String(images.length)} files have cache entries.`);
-  return { report: lines.join('\n'), cachedCount, totalCount: images.length };
-}
-
-export interface ExtractAndShowOptions {
-  targets: readonly string[];
-  cacheDir: string;
-  adapter: VisionAdapter;
-  model: string;
-}
-
-export interface ExtractAndShowResult {
-  report: string;
-  hits: number;
-  misses: number;
-  llmCalls: number;
-}
-
-/** Run image extraction on explicit images/folders THROUGH the eval cache
- * (misses paid, hits free), then report the same per-file mapping show-cache
- * prints. The run-then-inspect loop for debugging the pipeline's least
- * deterministic step against chosen screenshots. */
-export async function extractAndShow(
-  options: ExtractAndShowOptions,
-): Promise<ExtractAndShowResult> {
-  const perTarget = await Promise.all(
-    options.targets.map(async (target): Promise<ScreenshotImage[]> => {
-      const stats = await stat(target);
-      if (stats.isDirectory()) {
-        return loadScreenshots(target);
-      }
-      const mediaType = IMAGE_MEDIA_TYPES[path.extname(target).toLowerCase()];
-      if (mediaType === undefined) {
-        throw new Error(`not an image (.png/.jpg) or folder: ${target}`);
-      }
-      return [
-        {
-          file: path.basename(target),
-          mediaType,
-          base64Data: (await readFile(target)).toString('base64'),
-        },
-      ];
-    }),
-  );
-  const images = perTarget.flat();
-  const batch = await extractImagesWithCache(options.adapter, images, {
-    cacheDir: options.cacheDir,
-    model: options.model,
-  });
-  const lines: string[] = [];
-  images.forEach((image, index) => {
-    const extraction = batch.extractions[index];
-    if (extraction === undefined) {
-      throw new Error(`no extraction returned for ${image.file} - batch desync`);
-    }
-    lines.push(...formatExtractionEntry(image.file, extraction));
-  });
-  lines.push(
-    `${String(images.length)} file(s): ${String(batch.misses)} freshly extracted ` +
-      `(${String(batch.llmCalls)} LLM call(s)), ${String(batch.hits)} served from cache.`,
-  );
-  return {
-    report: lines.join('\n'),
-    hits: batch.hits,
-    misses: batch.misses,
-    llmCalls: batch.llmCalls,
-  };
 }
 
 async function main(argv: readonly string[]): Promise<number> {

@@ -7,14 +7,9 @@ import type { VisionAdapter } from '../src/llm/adapter.js';
 import { AnthropicAdapter } from '../src/llm/anthropic.js';
 import { GrokAdapter } from '../src/llm/grok.js';
 import { ExtractionError } from '../src/extract/extractImages.js';
-import {
-  createAdapter,
-  extractAndShow,
-  ingest,
-  parseArgs,
-  resolveCaptureTarget,
-  showCache,
-} from '../src/cli.js';
+import { resolveCaptureTarget } from '../src/captures.js';
+import { createAdapter, ingest, parseArgs } from '../src/cli.js';
+import { extractAndShow, showCache } from '../src/viewer.js';
 import { extractImagesWithCache } from '../src/eval/extractionCache.js';
 
 // A stub adapter replaying canned raw model replies in image order. It throws
