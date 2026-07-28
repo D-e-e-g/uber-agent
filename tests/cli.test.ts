@@ -7,7 +7,7 @@ import type { VisionAdapter } from '../src/llm/adapter.js';
 import { AnthropicAdapter } from '../src/llm/anthropic.js';
 import { GrokAdapter } from '../src/llm/grok.js';
 import { ExtractionError } from '../src/extract/extractImages.js';
-import { createAdapter, ingest, parseArgs, resolveCapturesDir, showExtractions } from '../src/cli.js';
+import { createAdapter, extractAndShow, ingest, parseArgs, resolveCapturesDir, showCache } from '../src/cli.js';
 import { extractImagesWithCache } from '../src/eval/extractionCache.js';
 
 // A stub adapter replaying canned raw model replies in image order. It throws
@@ -352,33 +352,33 @@ describe('ingest', () => {
   });
 });
 
-describe('parseArgs — show-extractions', () => {
-  it('parses show-extractions with golden-week and cache defaults', () => {
-    const args = parseArgs(['show-extractions']);
+describe('parseArgs — show-cache', () => {
+  it('parses show-cache with golden-week and cache defaults', () => {
+    const args = parseArgs(['show-cache']);
 
     expect(args).toStrictEqual({
-      command: 'show-extractions',
+      command: 'show-cache',
       capturesDir: path.join(CAPTURE_ROOT, 'golden-week'),
       cacheDir: path.resolve('.cache/extractions'),
     });
   });
 
-  it('honors an explicit captures dir and --cache for show-extractions', () => {
-    const args = parseArgs(['show-extractions', 'week2', '--cache', '/tmp/c']);
+  it('honors an explicit captures dir and --cache for show-cache', () => {
+    const args = parseArgs(['show-cache', 'week2', '--cache', '/tmp/c']);
 
     expect(args).toStrictEqual({
-      command: 'show-extractions',
+      command: 'show-cache',
       capturesDir: path.join(CAPTURE_ROOT, 'week2'),
       cacheDir: path.resolve('/tmp/c'),
     });
   });
 
-  it('rejects --data for show-extractions with usage', () => {
-    expect(() => parseArgs(['show-extractions', '--data', 'somewhere'])).toThrow(/usage/);
+  it('rejects --data for show-cache with usage', () => {
+    expect(() => parseArgs(['show-cache', '--data', 'somewhere'])).toThrow(/usage/);
   });
 });
 
-describe('showExtractions', () => {
+describe('showCache', () => {
   // The extraction step is the least deterministic stage, so its output must
   // be inspectable without trusting anyone's summary: list every capture's
   // cached, validated extraction — zero LLM calls, cache absence stated.
@@ -418,7 +418,7 @@ describe('showExtractions', () => {
     });
 
     // Act
-    const result = await showExtractions({ capturesDir, cacheDir, model: 'grok-4.5' });
+    const result = await showCache({ capturesDir, cacheDir, model: 'grok-4.5' });
 
     // Assert
     expect(result.totalCount).toBe(2);
@@ -434,9 +434,112 @@ describe('showExtractions', () => {
     const capturesDir = await makeCapturesDir(['IMG_A.PNG']);
     const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-cache-'));
 
-    const result = await showExtractions({ capturesDir, cacheDir, model: 'grok-4.5' });
+    const result = await showCache({ capturesDir, cacheDir, model: 'grok-4.5' });
 
     expect(result.cachedCount).toBe(0);
     expect(result.report).toMatch(/IMG_A\.PNG.*no cache entry/);
+  });
+});
+
+describe('parseArgs — extract', () => {
+  it('parses extract with a bare folder target and cache default', () => {
+    expect(parseArgs(['extract', 'hard-cases'])).toStrictEqual({
+      command: 'extract',
+      targets: [path.join(CAPTURE_ROOT, 'hard-cases')],
+      cacheDir: path.resolve('.cache/extractions'),
+    });
+  });
+
+  it('accepts multiple explicit image-path targets', () => {
+    expect(parseArgs(['extract', './a.png', './b.png', '--cache', '/tmp/c'])).toStrictEqual({
+      command: 'extract',
+      targets: [path.resolve('./a.png'), path.resolve('./b.png')],
+      cacheDir: path.resolve('/tmp/c'),
+    });
+  });
+
+  it('rejects extract without targets and rejects --data', () => {
+    expect(() => parseArgs(['extract'])).toThrow(/usage/);
+    expect(() => parseArgs(['extract', 'x', '--data', 'd'])).toThrow(/usage/);
+  });
+});
+
+describe('extractAndShow', () => {
+  // The driver's run-then-show command: extraction is the least
+  // deterministic stage, so "extract THESE and show me what came out" must
+  // be one step — through the same cache as eval (misses paid, hits free).
+  const RUN_REPLY = JSON.stringify({
+    screenType: 'trip_list',
+    rows: [
+      {
+        rowKind: 'run',
+        dayLabel: 'Wed, Jun 3',
+        timeLabel: '4:56 PM',
+        durationSec: 1104,
+        merchant: 'Chick-fil-A',
+        type: 'EATS Delivery',
+        miles: 3.2,
+        totalCents: 1250,
+        tipCents: 200,
+        status: 'completed',
+        dropoffArea: 'Ridgewood',
+      },
+    ],
+  });
+
+  it('extracts a whole folder, writes cache entries, and reports the mapping', async () => {
+    // Arrange
+    const capturesDir = await makeCapturesDir(['IMG_A.PNG']);
+    await writeFile(path.join(capturesDir, 'IMG_B.PNG'), 'other-image-bytes');
+    const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-cache-'));
+    const adapter = cannedAdapter([RUN_REPLY, WEEKLY_REPLY]);
+
+    // Act
+    const result = await extractAndShow({
+      targets: [capturesDir],
+      cacheDir,
+      adapter,
+      model: 'grok-4.5',
+    });
+
+    // Assert
+    expect(result.misses).toBe(2);
+    expect(result.report).toContain('Chick-fil-A');
+    expect(result.report).toContain('4:56 PM');
+    expect(result.report).toMatch(/IMG_B\.PNG: WEEKLY/);
+    expect(await readdir(cacheDir)).toHaveLength(2);
+  });
+
+  it('extracts an explicit file path and serves a repeat run from cache', async () => {
+    // Arrange — one canned reply only: a second LLM call would throw.
+    const capturesDir = await makeCapturesDir(['IMG_A.PNG']);
+    const target = path.join(capturesDir, 'IMG_A.PNG');
+    const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-cache-'));
+    const adapter = cannedAdapter([RUN_REPLY]);
+
+    // Act
+    const first = await extractAndShow({ targets: [target], cacheDir, adapter, model: 'grok-4.5' });
+    const second = await extractAndShow({ targets: [target], cacheDir, adapter, model: 'grok-4.5' });
+
+    // Assert
+    expect(first.misses).toBe(1);
+    expect(second.misses).toBe(0);
+    expect(second.hits).toBe(1);
+    expect(second.report).toContain('Chick-fil-A');
+  });
+
+  it('refuses a target that is neither an image nor a folder', async () => {
+    const capturesDir = await makeCapturesDir([]);
+    await writeFile(path.join(capturesDir, 'notes.txt'), 'not an image');
+    const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-cache-'));
+
+    await expect(
+      extractAndShow({
+        targets: [path.join(capturesDir, 'notes.txt')],
+        cacheDir,
+        adapter: cannedAdapter([]),
+        model: 'grok-4.5',
+      }),
+    ).rejects.toThrow(/not an image/i);
   });
 });
