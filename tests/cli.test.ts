@@ -456,7 +456,7 @@ describe('showCache', () => {
 
     // Assert — the full line, verbatim
     expect(result.report).toContain(
-      'IMG_A.PNG: DAILY 2026-06-03 — total $30.50, net $25.50, other $0.00, tip $5.00, online 200m, active 150m, trips 2',
+      'IMG_A.PNG: DAILY 2026-06-03 - total $30.50, net $25.50, other $0.00, tip $5.00, online 200m, active 150m, trips 2',
     );
   });
 
