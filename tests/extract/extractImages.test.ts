@@ -216,6 +216,59 @@ describe('extractImages — NOT_IN_FRAME row filtering', () => {
     expect(extraction.rows[0]).toMatchObject({ merchant: 'Chick-fil-A' });
   });
 
+  it('drops a row whose sentinel is written in a nonstandard casing', async () => {
+    const variantRow = {
+      rowKind: 'run',
+      timeLabel: '8:16 PM',
+      durationSec: 0,
+      merchant: 'AutoZone Store',
+      type: 'EATS',
+      miles: 0,
+      totalCents: 0,
+      tipCents: 0,
+      status: 'driver_canceled',
+      dropoffArea: 'not in frame',
+    };
+    const adapter = new ScriptedAdapter([
+      JSON.stringify({ screenType: 'trip_list', rows: [chickFilARow, variantRow] }),
+    ]);
+
+    const results = await extractImages(adapter, [image('IMG_2004.PNG')]);
+
+    expect(adapter.calls).toHaveLength(1);
+    const extraction = results[0];
+    if (extraction?.screenType !== 'trip_list') throw new Error('expected trip_list');
+    expect(extraction.rows).toHaveLength(1);
+    expect(extraction.rows[0]).toMatchObject({ merchant: 'Chick-fil-A' });
+  });
+
+  it('drops a row carrying the sentinel in its merchant identity field', async () => {
+    const identityClipped = { ...chickFilARow, merchant: 'NOT_IN_FRAME' };
+    const adapter = new ScriptedAdapter([
+      JSON.stringify({ screenType: 'trip_list', rows: [identityClipped] }),
+    ]);
+
+    const results = await extractImages(adapter, [image('IMG_2005.PNG')]);
+
+    const extraction = results[0];
+    if (extraction?.screenType !== 'trip_list') throw new Error('expected trip_list');
+    expect(extraction.rows).toHaveLength(0);
+  });
+
+  it('yields a valid empty trip list when every row in the frame is clipped', async () => {
+    const clippedRow = { ...chickFilARow, dropoffArea: 'NOT_IN_FRAME' };
+    const adapter = new ScriptedAdapter([
+      JSON.stringify({ screenType: 'trip_list', rows: [clippedRow] }),
+    ]);
+
+    const results = await extractImages(adapter, [image('IMG_2006.PNG')]);
+
+    expect(adapter.calls).toHaveLength(1);
+    const extraction = results[0];
+    if (extraction?.screenType !== 'trip_list') throw new Error('expected trip_list');
+    expect(extraction.rows).toHaveLength(0);
+  });
+
   it('keeps a cancel row whose "Unknown" dropoff is the app\'s own rendering', async () => {
     const cancelRow = {
       rowKind: 'run',

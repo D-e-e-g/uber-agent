@@ -258,4 +258,16 @@ describe('NOT_IN_FRAME sentinel guard', () => {
     };
     expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(true);
   });
+
+  it('rejects sentinel case/format variants the model might write', () => {
+    // The model has a documented habit of bending literals; a mangled
+    // sentinel must refuse loudly, never read as a real street or merchant.
+    for (const variant of ['not in frame', 'Not_In_Frame', 'NOT-IN-FRAME', 'NotInFrame']) {
+      const extraction = {
+        screenType: 'trip_list',
+        rows: [{ ...sentinelRow, dropoffArea: variant }],
+      };
+      expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(false);
+    }
+  });
 });
