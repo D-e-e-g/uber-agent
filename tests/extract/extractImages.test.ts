@@ -143,3 +143,101 @@ describe('extractImages — bounded retry with field-level feedback', () => {
     expect(adapter.calls).toHaveLength(3);
   });
 });
+
+describe('extractImages — NOT_IN_FRAME row filtering', () => {
+  // A row the model marks with the NOT_IN_FRAME sentinel is a clipped
+  // duplicate: the overlap rule guarantees a neighboring frame shows it in
+  // full, so the marked row is dropped BEFORE validation and the rest of the
+  // frame survives. "Unknown" is NOT the sentinel — it is the app's own
+  // rendering for e.g. a canceled run's dropoff, and must pass through.
+  const chickFilARow = {
+    rowKind: 'run',
+    dayLabel: 'Wed, Jun 3',
+    timeLabel: '4:56 PM',
+    durationSec: 1104,
+    merchant: 'Chick-fil-A',
+    type: 'EATS',
+    miles: 3.2,
+    totalCents: 1250,
+    tipCents: 200,
+    status: 'completed',
+    dropoffArea: 'Ridgewood',
+  };
+
+  it('drops a row whose text field carries the sentinel and keeps the rest', async () => {
+    const clippedRow = {
+      rowKind: 'run',
+      timeLabel: '8:16 PM',
+      durationSec: 0,
+      merchant: 'AutoZone Store',
+      type: 'EATS',
+      miles: 0,
+      totalCents: 0,
+      tipCents: 0,
+      status: 'driver_canceled',
+      dropoffArea: 'NOT_IN_FRAME',
+    };
+    const adapter = new ScriptedAdapter([
+      JSON.stringify({ screenType: 'trip_list', rows: [chickFilARow, clippedRow] }),
+    ]);
+
+    const results = await extractImages(adapter, [image('IMG_2001.PNG')]);
+
+    expect(adapter.calls).toHaveLength(1);
+    const extraction = results[0];
+    if (extraction?.screenType !== 'trip_list') throw new Error('expected trip_list');
+    expect(extraction.rows).toHaveLength(1);
+    expect(extraction.rows[0]).toMatchObject({ merchant: 'Chick-fil-A' });
+  });
+
+  it('drops a row carrying the sentinel in a numeric field before validation can reject it', async () => {
+    const clippedRow = {
+      rowKind: 'run',
+      timeLabel: '9:12 PM',
+      durationSec: 'NOT_IN_FRAME',
+      merchant: 'Panera Bread',
+      type: 'Shop and pay',
+      miles: 'NOT_IN_FRAME',
+      totalCents: 1050,
+      tipCents: 150,
+      status: 'completed',
+      dropoffArea: 'Myrtle Ave, Glendale, NY, US',
+    };
+    const adapter = new ScriptedAdapter([
+      JSON.stringify({ screenType: 'trip_list', rows: [clippedRow, chickFilARow] }),
+    ]);
+
+    const results = await extractImages(adapter, [image('IMG_2002.PNG')]);
+
+    expect(adapter.calls).toHaveLength(1);
+    const extraction = results[0];
+    if (extraction?.screenType !== 'trip_list') throw new Error('expected trip_list');
+    expect(extraction.rows).toHaveLength(1);
+    expect(extraction.rows[0]).toMatchObject({ merchant: 'Chick-fil-A' });
+  });
+
+  it('keeps a cancel row whose "Unknown" dropoff is the app\'s own rendering', async () => {
+    const cancelRow = {
+      rowKind: 'run',
+      timeLabel: '8:16 PM',
+      durationSec: 0,
+      merchant: 'AutoZone Store',
+      type: 'EATS',
+      miles: 0,
+      totalCents: 0,
+      tipCents: 0,
+      status: 'driver_canceled',
+      dropoffArea: 'Unknown',
+    };
+    const adapter = new ScriptedAdapter([
+      JSON.stringify({ screenType: 'trip_list', rows: [chickFilARow, cancelRow] }),
+    ]);
+
+    const results = await extractImages(adapter, [image('IMG_2003.PNG')]);
+
+    const extraction = results[0];
+    if (extraction?.screenType !== 'trip_list') throw new Error('expected trip_list');
+    expect(extraction.rows).toHaveLength(2);
+    expect(extraction.rows[1]).toMatchObject({ dropoffArea: 'Unknown' });
+  });
+});

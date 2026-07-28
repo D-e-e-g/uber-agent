@@ -73,9 +73,20 @@ describe('extraction prompt — clipped-row and map-tile contract', () => {
   // "Unknown" for an off-screen line, borrowed a neighbor row's text, or read
   // labels baked into the route-map thumbnail ("MARS BLVD", "ELMHUR", a hotel
   // POI). These tests pin the prompt rules that shut that whole class down.
-  it('forbids emitting a row unless both text lines are fully visible', () => {
-    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/BOTH its text lines/);
+  // Contract revised 2026-07-27 (driver decision): the model would not obey
+  // "skip the whole clipped row" (fabricated "Unknown" twice on re-extraction),
+  // so the prompt now works WITH its instinct — emit the row, but mark every
+  // frame-edge-cut field with the NOT_IN_FRAME sentinel. Skipping is demanded
+  // only when the row's identity (merchant line or time) is itself cut off.
+  it('skips a row only when its identity — merchant line or time — is cut off', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/merchant\/pickup line or its time/i);
     expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/SKIP the whole row/);
+  });
+
+  it('demands the NOT_IN_FRAME sentinel for any other field cut off at the frame edge', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toContain('NOT_IN_FRAME');
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/frame edge cut/i);
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/not a substitute for "Unknown"/i);
   });
 
   it('forbids filling a clipped line with Unknown or a neighbor row text', () => {

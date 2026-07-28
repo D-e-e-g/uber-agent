@@ -219,3 +219,43 @@ describe('ScreenshotExtractionSchema', () => {
     expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(false);
   });
 });
+
+describe('NOT_IN_FRAME sentinel guard', () => {
+  // Belt to the extraction filter's suspenders: rows carrying the sentinel are
+  // dropped before validation ever runs, so a sentinel REACHING validation
+  // means the filter regressed — the schema must fail loudly rather than let
+  // it leak into golden data. "Unknown" is not the sentinel and stays legal.
+  const sentinelRow = {
+    rowKind: 'run',
+    timeLabel: '8:16 PM',
+    merchant: 'AutoZone Store',
+    type: 'EATS',
+    durationSec: 0,
+    miles: 0,
+    totalCents: 0,
+    tipCents: 0,
+    status: 'driver_canceled',
+    dropoffArea: 'NOT_IN_FRAME',
+  };
+
+  it('rejects a validated row whose text field is the bare sentinel', () => {
+    const extraction = { screenType: 'trip_list', rows: [sentinelRow] };
+    expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(false);
+  });
+
+  it('rejects a text field that merely contains the sentinel', () => {
+    const extraction = {
+      screenType: 'trip_list',
+      rows: [{ ...sentinelRow, dropoffArea: 'Atlantic NOT_IN_FRAME Ave' }],
+    };
+    expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(false);
+  });
+
+  it('still accepts "Unknown" — the app\'s own cancel-dropoff rendering', () => {
+    const extraction = {
+      screenType: 'trip_list',
+      rows: [{ ...sentinelRow, dropoffArea: 'Unknown' }],
+    };
+    expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(true);
+  });
+});
