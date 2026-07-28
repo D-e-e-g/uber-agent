@@ -30,7 +30,7 @@ earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,
 2026-06-05,8:02 PM,Pacsun (Elmhurst),Shop and pay,77,15.21,17.67,0.0,0.0,completed,"21st Rd, Whitestone, NY, US"
 2026-06-05,9:19 PM,Target (College Point),Shop and pay,49,8.75,12.18,0.0,0.0,completed,"41st St, Astoria, NY, US"
 2026-06-05,9:59 PM,Target (22-11 31st St),Shop and pay,0,0.0,0.0,0.0,0.0,driver_canceled,"31st St, Astoria, NY, US"
-2026-06-05,10:21 PM,"Astoria Blvd, New York, NY, US",Courier,43,6.15,14.51,2.58,7.46,completed,"Lexington Ave, New York, NY, US"
+2026-06-05,10:21 PM,"Astoria Blvd, New York, NY, US",Courier,43,4.78,11.93,0.0,7.46,completed,"Lexington Ave, New York, NY, US"
 2026-06-05,12:17 AM,Habiba Best of the Best Food Truck,EATS Delivery,24,3.43,12.04,0.0,0.0,completed,"61st St, Woodside, NY, US"
 2026-06-05,12:46 AM,CVS (41-08 Queens Blvd.),Shop and pay,51,5.27,19.08,0.0,0.0,completed,"Keap St, Brooklyn, NY, US"
 2026-06-05,1:20 AM,"Broadway, Brooklyn, NY, US",Courier Saver,0,0.0,5.0,0.0,0.0,customer_canceled_paid,"Broadway, Brooklyn, NY, US"
