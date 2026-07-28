@@ -3,7 +3,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CAPTURE_ROOT, LLM_MODEL } from './config.js';
 import { evalGolden } from './eval/golden.js';
+import { lookupCachedExtraction } from './eval/extractionCache.js';
 import { extractImages, type ScreenshotImage } from './extract/extractImages.js';
+import type { ScreenshotExtraction, TripListRow } from './schemas.js';
 import type { VisionAdapter, VisionImage } from './llm/adapter.js';
 import { AnthropicAdapter } from './llm/anthropic.js';
 import { GrokAdapter } from './llm/grok.js';
@@ -137,30 +139,35 @@ export async function ingest(options: IngestOptions): Promise<IngestResult> {
 const USAGE = [
   'usage: node dist/cli.js ingest <captures-dir> [--data <data-dir>]',
   '       node dist/cli.js eval-golden [captures-dir] [--data <data-dir>] [--cache <cache-dir>]',
+  '       node dist/cli.js show-extractions [captures-dir] [--cache <cache-dir>]',
 ].join('\n');
 
 const DEFAULT_EVAL_CAPTURES = 'golden-week';
 
 export type ParsedArgs =
   | { command: 'ingest'; capturesDir: string; dataDir: string }
-  | { command: 'eval-golden'; capturesDir: string; dataDir: string; cacheDir: string };
+  | { command: 'eval-golden'; capturesDir: string; dataDir: string; cacheDir: string }
+  | { command: 'show-extractions'; capturesDir: string; cacheDir: string };
 
 export function parseArgs(argv: readonly string[]): ParsedArgs {
   const [command, ...rest] = argv;
-  if (command !== 'ingest' && command !== 'eval-golden') {
+  if (command !== 'ingest' && command !== 'eval-golden' && command !== 'show-extractions') {
     throw new Error(USAGE);
   }
   const positional: string[] = [];
   let dataDir = path.resolve('data');
   let cacheDir = path.resolve('.cache/extractions');
   let sawCacheFlag = false;
+  let sawDataFlag = false;
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
     if (arg === '--data' || arg === '--cache') {
       const value = rest[index + 1];
       if (value === undefined) throw new Error(USAGE);
-      if (arg === '--data') dataDir = path.resolve(value);
-      else {
+      if (arg === '--data') {
+        dataDir = path.resolve(value);
+        sawDataFlag = true;
+      } else {
         cacheDir = path.resolve(value);
         sawCacheFlag = true;
       }
@@ -181,17 +188,99 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   if (positional.length > 1) {
     throw new Error(USAGE);
   }
-  return {
-    command,
-    capturesDir: resolveCapturesDir(capturesArg ?? DEFAULT_EVAL_CAPTURES),
-    dataDir,
-    cacheDir,
-  };
+  const capturesDir = resolveCapturesDir(capturesArg ?? DEFAULT_EVAL_CAPTURES);
+  if (command === 'show-extractions') {
+    if (sawDataFlag) throw new Error(USAGE);
+    return { command, capturesDir, cacheDir };
+  }
+  return { command, capturesDir, dataDir, cacheDir };
+}
+
+function formatTripListRow(row: TripListRow): string {
+  const header = row.dayLabel === undefined ? '' : ` {header: ${row.dayLabel}}`;
+  if (row.rowKind === 'other_earnings') {
+    return `    ${row.timeLabel}  OTHER: ${row.label} ${formatCentsToDollars(row.amountCents)}${header}`;
+  }
+  const duration = `${String(Math.floor(row.durationSec / 60))}m${String(row.durationSec % 60).padStart(2, '0')}s`;
+  return (
+    `    ${row.timeLabel}  ${row.merchant} | ${row.type} | ${row.status} | ${duration} | ` +
+    `${String(row.miles)} mi | total $${formatCentsToDollars(row.totalCents)} tip $${formatCentsToDollars(row.tipCents)} | ` +
+    `-> ${row.dropoffArea}${header}`
+  );
+}
+
+function formatExtractionEntry(file: string, extraction: ScreenshotExtraction): string[] {
+  if (extraction.screenType === 'daily_summary') {
+    return [
+      `${file}: DAILY ${extraction.date} — total $${formatCentsToDollars(extraction.totalCents)}, ` +
+        `tip $${formatCentsToDollars(extraction.tipCents)}, online ${String(extraction.onlineMin)}m, ` +
+        `active ${String(extraction.activeMin)}m, trips ${String(extraction.uberTripCount)}`,
+    ];
+  }
+  if (extraction.screenType === 'weekly_summary') {
+    return [
+      `${file}: WEEKLY ${extraction.weekStart}..${extraction.weekEnd} — ` +
+        `total $${formatCentsToDollars(extraction.totalCents)}, tip $${formatCentsToDollars(extraction.tipCents)}, ` +
+        `trips ${String(extraction.uberTripCount)}, points ${String(extraction.points)}`,
+    ];
+  }
+  const range = extraction.rangeLabel === undefined ? '' : ` [range ${extraction.rangeLabel}]`;
+  return [
+    `${file}: TRIP LIST${range} — ${String(extraction.rows.length)} row(s)`,
+    ...extraction.rows.map(formatTripListRow),
+  ];
+}
+
+export interface ShowExtractionsOptions {
+  capturesDir: string;
+  cacheDir: string;
+  model: string;
+}
+
+export interface ShowExtractionsResult {
+  report: string;
+  cachedCount: number;
+  totalCount: number;
+}
+
+/** List every capture's cached, validated extraction — the driver's window
+ * into the pipeline's least deterministic step. Read-only: zero LLM calls,
+ * no API key; a file not extracted under the current model + prompts is
+ * stated as such, never guessed at. */
+export async function showExtractions(
+  options: ShowExtractionsOptions,
+): Promise<ShowExtractionsResult> {
+  const images = await loadScreenshots(options.capturesDir);
+  const lines: string[] = [];
+  let cachedCount = 0;
+  for (const image of images) {
+    const extraction = await lookupCachedExtraction(image, {
+      cacheDir: options.cacheDir,
+      model: options.model,
+    });
+    if (extraction === null) {
+      lines.push(`${image.file}: (no cache entry under model ${options.model} + current prompt)`);
+      continue;
+    }
+    cachedCount += 1;
+    lines.push(...formatExtractionEntry(image.file, extraction));
+  }
+  lines.push(`${String(cachedCount)}/${String(images.length)} files have cache entries.`);
+  return { report: lines.join('\n'), cachedCount, totalCount: images.length };
 }
 
 async function main(argv: readonly string[]): Promise<number> {
   try {
     const args = parseArgs(argv);
+    if (args.command === 'show-extractions') {
+      const result = await showExtractions({
+        capturesDir: args.capturesDir,
+        cacheDir: args.cacheDir,
+        model: LLM_MODEL,
+      });
+      console.log(result.report);
+      return 0;
+    }
     const adapter = createAdapter(LLM_MODEL, process.env);
     if (args.command === 'ingest') {
       const result = await ingest({

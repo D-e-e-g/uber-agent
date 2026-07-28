@@ -58,6 +58,16 @@ async function readCachedExtraction(filePath: string): Promise<ScreenshotExtract
   return parsed.success ? parsed.data : null;
 }
 
+/** Read-only cache probe: the stored extraction for this image under this
+ * exact model + prompts, or null. Never calls the LLM — this is what lets
+ * the driver inspect extraction output without paying or trusting. */
+export async function lookupCachedExtraction(
+  image: ScreenshotImage,
+  options: ExtractionCacheOptions,
+): Promise<ScreenshotExtraction | null> {
+  return readCachedExtraction(path.join(options.cacheDir, `${cacheKey(options.model, image)}.json`));
+}
+
 /** extractImages with a per-image disk cache. Same sequential order and same
  * failure behavior as the uncached path (an unextractable image still throws). */
 export async function extractImagesWithCache(
