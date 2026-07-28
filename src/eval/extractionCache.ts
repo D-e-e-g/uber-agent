@@ -24,6 +24,11 @@ export interface CachedExtractionBatch {
   llmCalls: number;
 }
 
+/** Single owner of the key-to-path mapping: read and write must never diverge. */
+function cacheFilePath(options: ExtractionCacheOptions, image: ScreenshotImage): string {
+  return path.join(options.cacheDir, `${cacheKey(options.model, image)}.json`);
+}
+
 function cacheKey(model: string, image: ScreenshotImage): string {
   return createHash('sha256')
     .update(
@@ -45,7 +50,7 @@ async function readCachedExtraction(filePath: string): Promise<ScreenshotExtract
   try {
     text = await readFile(filePath, 'utf8');
   } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
     throw error;
   }
   let candidate: unknown;
@@ -65,7 +70,7 @@ export async function lookupCachedExtraction(
   image: ScreenshotImage,
   options: ExtractionCacheOptions,
 ): Promise<ScreenshotExtraction | null> {
-  return readCachedExtraction(path.join(options.cacheDir, `${cacheKey(options.model, image)}.json`));
+  return readCachedExtraction(cacheFilePath(options, image));
 }
 
 /** extractImages with a per-image disk cache. Same sequential order and same
@@ -88,7 +93,7 @@ export async function extractImagesWithCache(
   let hits = 0;
   let misses = 0;
   for (const image of images) {
-    const filePath = path.join(options.cacheDir, `${cacheKey(options.model, image)}.json`);
+    const filePath = cacheFilePath(options, image);
     const cached = await readCachedExtraction(filePath);
     if (cached !== null) {
       hits += 1;

@@ -7,7 +7,14 @@ import type { VisionAdapter } from '../src/llm/adapter.js';
 import { AnthropicAdapter } from '../src/llm/anthropic.js';
 import { GrokAdapter } from '../src/llm/grok.js';
 import { ExtractionError } from '../src/extract/extractImages.js';
-import { createAdapter, extractAndShow, ingest, parseArgs, resolveCapturesDir, showCache } from '../src/cli.js';
+import {
+  createAdapter,
+  extractAndShow,
+  ingest,
+  parseArgs,
+  resolveCapturesDir,
+  showCache,
+} from '../src/cli.js';
 import { extractImagesWithCache } from '../src/eval/extractionCache.js';
 
 // A stub adapter replaying canned raw model replies in image order. It throws
@@ -461,6 +468,10 @@ describe('parseArgs — extract', () => {
   it('rejects extract without targets and rejects --data', () => {
     expect(() => parseArgs(['extract'])).toThrow(/usage/);
     expect(() => parseArgs(['extract', 'x', '--data', 'd'])).toThrow(/usage/);
+  });
+
+  it('rejects a flag whose value is itself a flag', () => {
+    expect(() => parseArgs(['extract', 'a.png', '--cache', '--data'])).toThrow(/usage/);
   });
 });
 

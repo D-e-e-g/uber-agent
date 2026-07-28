@@ -145,16 +145,22 @@ const USAGE = [
 
 const DEFAULT_EVAL_CAPTURES = 'golden-week';
 
+const KNOWN_COMMANDS = ['ingest', 'eval-golden', 'show-cache', 'extract'] as const;
+type KnownCommand = (typeof KNOWN_COMMANDS)[number];
+
+function isKnownCommand(value: string | undefined): value is KnownCommand {
+  return KNOWN_COMMANDS.some((known) => known === value);
+}
+
 export type ParsedArgs =
   | { command: 'ingest'; capturesDir: string; dataDir: string }
   | { command: 'eval-golden'; capturesDir: string; dataDir: string; cacheDir: string }
   | { command: 'show-cache'; capturesDir: string; cacheDir: string }
-  | { command: 'extract'; targets: string[]; cacheDir: string };
+  | { command: 'extract'; targets: readonly string[]; cacheDir: string };
 
 export function parseArgs(argv: readonly string[]): ParsedArgs {
   const [command, ...rest] = argv;
-  const KNOWN_COMMANDS = ['ingest', 'eval-golden', 'show-cache', 'extract'] as const;
-  if (!(KNOWN_COMMANDS as readonly string[]).includes(command ?? '')) {
+  if (!isKnownCommand(command)) {
     throw new Error(USAGE);
   }
   const positional: string[] = [];
@@ -166,7 +172,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     const arg = rest[index];
     if (arg === '--data' || arg === '--cache') {
       const value = rest[index + 1];
-      if (value === undefined) throw new Error(USAGE);
+      if (value === undefined || value.startsWith('--')) throw new Error(USAGE);
       if (arg === '--data') {
         dataDir = path.resolve(value);
         sawDataFlag = true;
@@ -200,7 +206,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     if (sawDataFlag) throw new Error(USAGE);
     return { command, capturesDir, cacheDir };
   }
-  return { command: 'eval-golden', capturesDir, dataDir, cacheDir };
+  return { command, capturesDir, dataDir, cacheDir };
 }
 
 function formatTripListRow(row: TripListRow): string {
@@ -261,13 +267,18 @@ export interface ShowCacheResult {
  * stated as such, never guessed at. */
 export async function showCache(options: ShowCacheOptions): Promise<ShowCacheResult> {
   const images = await loadScreenshots(options.capturesDir);
+  const entries = await Promise.all(
+    images.map(async (image) => ({
+      image,
+      extraction: await lookupCachedExtraction(image, {
+        cacheDir: options.cacheDir,
+        model: options.model,
+      }),
+    })),
+  );
   const lines: string[] = [];
   let cachedCount = 0;
-  for (const image of images) {
-    const extraction = await lookupCachedExtraction(image, {
-      cacheDir: options.cacheDir,
-      model: options.model,
-    });
+  for (const { image, extraction } of entries) {
     if (extraction === null) {
       lines.push(`${image.file}: (no cache entry under model ${options.model} + current prompt)`);
       continue;
@@ -300,23 +311,26 @@ export interface ExtractAndShowResult {
 export async function extractAndShow(
   options: ExtractAndShowOptions,
 ): Promise<ExtractAndShowResult> {
-  const images: ScreenshotImage[] = [];
-  for (const target of options.targets) {
-    const stats = await stat(target);
-    if (stats.isDirectory()) {
-      images.push(...(await loadScreenshots(target)));
-      continue;
-    }
-    const mediaType = IMAGE_MEDIA_TYPES[path.extname(target).toLowerCase()];
-    if (mediaType === undefined) {
-      throw new Error(`not an image (.png/.jpg) or folder: ${target}`);
-    }
-    images.push({
-      file: path.basename(target),
-      mediaType,
-      base64Data: (await readFile(target)).toString('base64'),
-    });
-  }
+  const perTarget = await Promise.all(
+    options.targets.map(async (target): Promise<ScreenshotImage[]> => {
+      const stats = await stat(target);
+      if (stats.isDirectory()) {
+        return loadScreenshots(target);
+      }
+      const mediaType = IMAGE_MEDIA_TYPES[path.extname(target).toLowerCase()];
+      if (mediaType === undefined) {
+        throw new Error(`not an image (.png/.jpg) or folder: ${target}`);
+      }
+      return [
+        {
+          file: path.basename(target),
+          mediaType,
+          base64Data: (await readFile(target)).toString('base64'),
+        },
+      ];
+    }),
+  );
+  const images = perTarget.flat();
   const batch = await extractImagesWithCache(options.adapter, images, {
     cacheDir: options.cacheDir,
     model: options.model,
@@ -324,9 +338,10 @@ export async function extractAndShow(
   const lines: string[] = [];
   images.forEach((image, index) => {
     const extraction = batch.extractions[index];
-    if (extraction !== undefined) {
-      lines.push(...formatExtractionEntry(image.file, extraction));
+    if (extraction === undefined) {
+      throw new Error(`no extraction returned for ${image.file} — batch desync`);
     }
+    lines.push(...formatExtractionEntry(image.file, extraction));
   });
   lines.push(
     `${String(images.length)} file(s): ${String(batch.misses)} freshly extracted ` +
@@ -353,35 +368,43 @@ async function main(argv: readonly string[]): Promise<number> {
       return 0;
     }
     const adapter = createAdapter(LLM_MODEL, process.env);
-    if (args.command === 'extract') {
-      const result = await extractAndShow({
-        targets: args.targets,
-        cacheDir: args.cacheDir,
-        adapter,
-        model: LLM_MODEL,
-      });
-      console.log(result.report);
-      return 0;
+    switch (args.command) {
+      case 'extract': {
+        const result = await extractAndShow({
+          targets: args.targets,
+          cacheDir: args.cacheDir,
+          adapter,
+          model: LLM_MODEL,
+        });
+        console.log(result.report);
+        return 0;
+      }
+      case 'ingest': {
+        const result = await ingest({
+          capturesDir: args.capturesDir,
+          dataDir: args.dataDir,
+          adapter,
+        });
+        console.log(result.report);
+        return result.ok ? 0 : 1;
+      }
+      case 'eval-golden': {
+        const images = await loadScreenshots(args.capturesDir);
+        const result = await evalGolden({
+          images,
+          dataDir: args.dataDir,
+          cacheDir: args.cacheDir,
+          adapter,
+          model: LLM_MODEL,
+        });
+        console.log(result.report);
+        return result.pass ? 0 : 1;
+      }
+      default: {
+        const unreachable: never = args;
+        throw new Error(`unhandled command: ${JSON.stringify(unreachable)}`);
+      }
     }
-    if (args.command === 'ingest') {
-      const result = await ingest({
-        capturesDir: args.capturesDir,
-        dataDir: args.dataDir,
-        adapter,
-      });
-      console.log(result.report);
-      return result.ok ? 0 : 1;
-    }
-    const images = await loadScreenshots(args.capturesDir);
-    const result = await evalGolden({
-      images,
-      dataDir: args.dataDir,
-      cacheDir: args.cacheDir,
-      adapter,
-      model: LLM_MODEL,
-    });
-    console.log(result.report);
-    return result.pass ? 0 : 1;
   } catch (error: unknown) {
     console.error(error instanceof Error ? `${error.name}: ${error.message}` : String(error));
     return 1;
