@@ -119,6 +119,24 @@ describe('extraction prompt — sentinel scope: edge-cut only, never app-absent'
   });
 });
 
+describe('extraction prompt — row anatomy: header pairs with the text below it', () => {
+  // Hard-set finding (2026-07-28, IMG_4321): with a row's money header cut
+  // off above the frame, grok married the orphaned text lines to the NEXT
+  // money header down, minting a franken-row (Chick-fil-A's money under
+  // DICK'S name). The prompt must state the pairing direction explicitly.
+  it('pairs each money header only with the text lines below its own map', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/BELOW its own map/);
+  });
+
+  it('orders the row anatomy top to bottom so the pairing is unambiguous', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/header line first, then the route map/i);
+  });
+
+  it('forbids attaching orphaned top-of-frame text to the next header down', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/never attach (its|those) text/i);
+  });
+});
+
 describe('buildRetryFeedback — dayLabel steering', () => {
   it('steers an empty-string dayLabel rejection toward omission, not invention', () => {
     const feedback = buildRetryFeedback(['rows.0.dayLabel: expected non-empty string']);
