@@ -1,9 +1,9 @@
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CAPTURE_ROOT, LLM_MODEL } from './config.js';
 import { evalGolden } from './eval/golden.js';
-import { lookupCachedExtraction } from './eval/extractionCache.js';
+import { extractImagesWithCache, lookupCachedExtraction } from './eval/extractionCache.js';
 import { extractImages, type ScreenshotImage } from './extract/extractImages.js';
 import type { ScreenshotExtraction, TripListRow } from './schemas.js';
 import type { VisionAdapter, VisionImage } from './llm/adapter.js';
@@ -139,7 +139,8 @@ export async function ingest(options: IngestOptions): Promise<IngestResult> {
 const USAGE = [
   'usage: node dist/cli.js ingest <captures-dir> [--data <data-dir>]',
   '       node dist/cli.js eval-golden [captures-dir] [--data <data-dir>] [--cache <cache-dir>]',
-  '       node dist/cli.js show-extractions [captures-dir] [--cache <cache-dir>]',
+  '       node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]',
+  '       node dist/cli.js show-cache [captures-dir] [--cache <cache-dir>]',
 ].join('\n');
 
 const DEFAULT_EVAL_CAPTURES = 'golden-week';
@@ -147,11 +148,13 @@ const DEFAULT_EVAL_CAPTURES = 'golden-week';
 export type ParsedArgs =
   | { command: 'ingest'; capturesDir: string; dataDir: string }
   | { command: 'eval-golden'; capturesDir: string; dataDir: string; cacheDir: string }
-  | { command: 'show-extractions'; capturesDir: string; cacheDir: string };
+  | { command: 'show-cache'; capturesDir: string; cacheDir: string }
+  | { command: 'extract'; targets: string[]; cacheDir: string };
 
 export function parseArgs(argv: readonly string[]): ParsedArgs {
   const [command, ...rest] = argv;
-  if (command !== 'ingest' && command !== 'eval-golden' && command !== 'show-extractions') {
+  const KNOWN_COMMANDS = ['ingest', 'eval-golden', 'show-cache', 'extract'] as const;
+  if (!(KNOWN_COMMANDS as readonly string[]).includes(command ?? '')) {
     throw new Error(USAGE);
   }
   const positional: string[] = [];
@@ -179,6 +182,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     }
   }
   const [capturesArg] = positional;
+  if (command === 'extract') {
+    if (positional.length === 0 || sawDataFlag) throw new Error(USAGE);
+    return { command, targets: positional.map(resolveCapturesDir), cacheDir };
+  }
   if (command === 'ingest') {
     if (capturesArg === undefined || positional.length !== 1 || sawCacheFlag) {
       throw new Error(USAGE);
@@ -189,11 +196,11 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     throw new Error(USAGE);
   }
   const capturesDir = resolveCapturesDir(capturesArg ?? DEFAULT_EVAL_CAPTURES);
-  if (command === 'show-extractions') {
+  if (command === 'show-cache') {
     if (sawDataFlag) throw new Error(USAGE);
     return { command, capturesDir, cacheDir };
   }
-  return { command, capturesDir, dataDir, cacheDir };
+  return { command: 'eval-golden', capturesDir, dataDir, cacheDir };
 }
 
 function formatTripListRow(row: TripListRow): string {
@@ -231,13 +238,13 @@ function formatExtractionEntry(file: string, extraction: ScreenshotExtraction): 
   ];
 }
 
-export interface ShowExtractionsOptions {
+export interface ShowCacheOptions {
   capturesDir: string;
   cacheDir: string;
   model: string;
 }
 
-export interface ShowExtractionsResult {
+export interface ShowCacheResult {
   report: string;
   cachedCount: number;
   totalCount: number;
@@ -247,9 +254,7 @@ export interface ShowExtractionsResult {
  * into the pipeline's least deterministic step. Read-only: zero LLM calls,
  * no API key; a file not extracted under the current model + prompts is
  * stated as such, never guessed at. */
-export async function showExtractions(
-  options: ShowExtractionsOptions,
-): Promise<ShowExtractionsResult> {
+export async function showCache(options: ShowCacheOptions): Promise<ShowCacheResult> {
   const images = await loadScreenshots(options.capturesDir);
   const lines: string[] = [];
   let cachedCount = 0;
@@ -269,11 +274,72 @@ export async function showExtractions(
   return { report: lines.join('\n'), cachedCount, totalCount: images.length };
 }
 
+export interface ExtractAndShowOptions {
+  targets: readonly string[];
+  cacheDir: string;
+  adapter: VisionAdapter;
+  model: string;
+}
+
+export interface ExtractAndShowResult {
+  report: string;
+  hits: number;
+  misses: number;
+  llmCalls: number;
+}
+
+/** Run image extraction on explicit images/folders THROUGH the eval cache
+ * (misses paid, hits free), then report the same per-file mapping show-cache
+ * prints. The run-then-inspect loop for debugging the pipeline's least
+ * deterministic step against chosen screenshots. */
+export async function extractAndShow(
+  options: ExtractAndShowOptions,
+): Promise<ExtractAndShowResult> {
+  const images: ScreenshotImage[] = [];
+  for (const target of options.targets) {
+    const stats = await stat(target);
+    if (stats.isDirectory()) {
+      images.push(...(await loadScreenshots(target)));
+      continue;
+    }
+    const mediaType = IMAGE_MEDIA_TYPES[path.extname(target).toLowerCase()];
+    if (mediaType === undefined) {
+      throw new Error(`not an image (.png/.jpg) or folder: ${target}`);
+    }
+    images.push({
+      file: path.basename(target),
+      mediaType,
+      base64Data: (await readFile(target)).toString('base64'),
+    });
+  }
+  const batch = await extractImagesWithCache(options.adapter, images, {
+    cacheDir: options.cacheDir,
+    model: options.model,
+  });
+  const lines: string[] = [];
+  images.forEach((image, index) => {
+    const extraction = batch.extractions[index];
+    if (extraction !== undefined) {
+      lines.push(...formatExtractionEntry(image.file, extraction));
+    }
+  });
+  lines.push(
+    `${String(images.length)} file(s): ${String(batch.misses)} freshly extracted ` +
+      `(${String(batch.llmCalls)} LLM call(s)), ${String(batch.hits)} served from cache.`,
+  );
+  return {
+    report: lines.join('\n'),
+    hits: batch.hits,
+    misses: batch.misses,
+    llmCalls: batch.llmCalls,
+  };
+}
+
 async function main(argv: readonly string[]): Promise<number> {
   try {
     const args = parseArgs(argv);
-    if (args.command === 'show-extractions') {
-      const result = await showExtractions({
+    if (args.command === 'show-cache') {
+      const result = await showCache({
         capturesDir: args.capturesDir,
         cacheDir: args.cacheDir,
         model: LLM_MODEL,
@@ -282,6 +348,16 @@ async function main(argv: readonly string[]): Promise<number> {
       return 0;
     }
     const adapter = createAdapter(LLM_MODEL, process.env);
+    if (args.command === 'extract') {
+      const result = await extractAndShow({
+        targets: args.targets,
+        cacheDir: args.cacheDir,
+        adapter,
+        model: LLM_MODEL,
+      });
+      console.log(result.report);
+      return 0;
+    }
     if (args.command === 'ingest') {
       const result = await ingest({
         capturesDir: args.capturesDir,
