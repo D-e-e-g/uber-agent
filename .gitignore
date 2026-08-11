@@ -16,10 +16,8 @@
 *.swp
 *.swo
 
-# Claude Code — machine-local state only
-.claude/settings.local.json
-.claude/worktrees/
-.claude/scheduled_tasks.lock
+# Claude Code - personal harness settings, machine-local, whole folder stays out
+.claude/
 
 # Tactical agent docs (PRDs, plans, research, codemaps, diagrams, reports) live
 # in the sibling agent workspace (../uber-agent-workspace/), outside this repo.
