@@ -37,6 +37,7 @@ const VALID_TRIP_LIST = JSON.stringify({
       miles: 3.2,
       totalCents: 1250,
       tipCents: 200,
+      tollCents: 0,
       status: 'completed',
       dropoffArea: 'Ridgewood',
     },
@@ -160,6 +161,7 @@ describe('extractImages — NOT_IN_FRAME row filtering', () => {
     miles: 3.2,
     totalCents: 1250,
     tipCents: 200,
+    tollCents: 0,
     status: 'completed',
     dropoffArea: 'Ridgewood',
   };
@@ -174,6 +176,7 @@ describe('extractImages — NOT_IN_FRAME row filtering', () => {
       miles: 0,
       totalCents: 0,
       tipCents: 0,
+      tollCents: 0,
       status: 'driver_canceled',
       dropoffArea: 'NOT_IN_FRAME',
     };
@@ -200,6 +203,7 @@ describe('extractImages — NOT_IN_FRAME row filtering', () => {
       miles: 'NOT_IN_FRAME',
       totalCents: 1050,
       tipCents: 150,
+      tollCents: 0,
       status: 'completed',
       dropoffArea: 'Myrtle Ave, Glendale, NY, US',
     };
@@ -246,6 +250,7 @@ describe('extractImages — NOT_IN_FRAME row filtering', () => {
       miles: 0,
       totalCents: 0,
       tipCents: 0,
+      tollCents: 0,
       status: 'driver_canceled',
       dropoffArea: 'not in frame',
     };
@@ -299,6 +304,7 @@ describe('extractImages — NOT_IN_FRAME row filtering', () => {
       miles: 0,
       totalCents: 0,
       tipCents: 0,
+      tollCents: 0,
       status: 'driver_canceled',
       dropoffArea: 'Unknown',
     };

@@ -18,9 +18,11 @@ function formatTripListRow(row: TripListRow): string {
     return `    ${row.timeLabel}  OTHER: ${row.label} $${formatCentsToDisplayDollars(row.amountCents)}${header}`;
   }
   const duration = `${String(Math.floor(row.durationSec / 60))}m${String(row.durationSec % 60).padStart(2, '0')}s`;
+  // The toll segment mirrors the app: it appears only when a toll exists.
+  const toll = row.tollCents > 0 ? ` toll $${formatCentsToDisplayDollars(row.tollCents)}` : '';
   return (
     `    ${row.timeLabel}  ${row.merchant} | ${row.type} | ${row.status} | ${duration} | ` +
-    `${String(row.miles)} mi | total $${formatCentsToDisplayDollars(row.totalCents)} tip $${formatCentsToDisplayDollars(row.tipCents)} | ` +
+    `${String(row.miles)} mi | total $${formatCentsToDisplayDollars(row.totalCents)}${toll} tip $${formatCentsToDisplayDollars(row.tipCents)} | ` +
     `-> ${row.dropoffArea}${header}`
   );
 }

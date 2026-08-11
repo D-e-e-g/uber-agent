@@ -153,6 +153,7 @@ describe('ScreenshotExtractionSchema', () => {
     miles: 3.2,
     totalCents: 1234,
     tipCents: 200,
+    tollCents: 0,
     status: 'completed',
     dropoffArea: 'Brooklyn',
   };
@@ -274,6 +275,7 @@ describe('NOT_IN_FRAME sentinel guard', () => {
     miles: 0,
     totalCents: 0,
     tipCents: 0,
+    tollCents: 0,
     status: 'driver_canceled',
     dropoffArea: 'NOT_IN_FRAME',
   };

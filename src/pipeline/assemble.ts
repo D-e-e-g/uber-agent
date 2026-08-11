@@ -493,14 +493,15 @@ function detectScrollGaps(rows: readonly DatedRow[]): AssemblyWarning[] {
 
 function toRun(entry: DatedRow): Run | null {
   if (entry.row.rowKind !== 'run') return null;
-  const { timeLabel, durationSec, merchant, type, miles, totalCents, tipCents, status } = entry.row;
+  const { timeLabel, durationSec, merchant, type, miles, totalCents, tipCents, tollCents, status } =
+    entry.row;
   return RunSchema.parse({
     earningsDate: entry.date,
     startTime: timeLabel,
     durationMin: Math.round(durationSec / SECONDS_PER_MINUTE),
-    // The trip list shows no toll figure; toll is informational-only (never in
-    // any checksum) and stays 0 until a real source for it exists.
-    tollCents: 0,
+    // The row's own "$X.XX Toll" line, already inside totalCents (absent line
+    // = 0 at extraction); informational only - never part of any checksum.
+    tollCents,
     merchant,
     type,
     miles,

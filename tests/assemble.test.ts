@@ -662,6 +662,7 @@ function unlabeledRun(
   tip: string,
   status: RunStatus,
   dropoffArea: string,
+  toll = '0.00',
 ): TripListRow {
   return {
     rowKind: 'run',
@@ -672,6 +673,7 @@ function unlabeledRun(
     miles,
     totalCents: parseDollarsToCents(total),
     tipCents: parseDollarsToCents(tip),
+    tollCents: parseDollarsToCents(toll),
     status,
     dropoffArea,
   };

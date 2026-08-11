@@ -43,6 +43,10 @@ const DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 type PayingRow = { totalCents: number; tipCents: number; status: RunStatus };
 const tipWithinTotal = (row: PayingRow) => row.tipCents <= row.totalCents;
 const TIP_WITHIN_TOTAL_MESSAGE = 'tip cannot exceed total';
+// The toll reimbursement is part of the payout, so it can never exceed it.
+const tollWithinTotal = (row: { tollCents: number; totalCents: number }) =>
+  row.tollCents <= row.totalCents;
+const TOLL_WITHIN_TOTAL_MESSAGE = 'toll cannot exceed total';
 const driverCancelPaysZero = (row: PayingRow) =>
   row.status !== 'driver_canceled' || (row.totalCents === 0 && row.tipCents === 0);
 const DRIVER_CANCEL_MESSAGE = 'driver-canceled runs pay $0';
@@ -62,12 +66,15 @@ const activeWithinOnline = (s: MinuteFields) => s.activeMin <= s.onlineMin;
 const ACTIVE_WITHIN_ONLINE_MESSAGE = 'active minutes cannot exceed online minutes';
 
 // Fields shared by a stored run row and a trip-list extraction row.
+// tollCents: the row's own "$X.XX Toll" line, a reimbursement already inside
+// totalCents; a fully visible row without the line states 0 (like tips).
 const runCore = {
   merchant: nonemptyString,
   type: nonemptyString,
   miles: z.number().nonnegative(),
   totalCents: cents,
   tipCents: cents,
+  tollCents: cents,
   status: RunStatusSchema,
   dropoffArea: nonemptyString,
 };
@@ -79,10 +86,10 @@ export const RunSchema = z
     earningsDate: isoDate,
     startTime: clockTime,
     durationMin: wholeMinutes,
-    tollCents: cents,
     ...runCore,
   })
   .refine(tipWithinTotal, { message: TIP_WITHIN_TOTAL_MESSAGE })
+  .refine(tollWithinTotal, { message: TOLL_WITHIN_TOTAL_MESSAGE })
   .refine(driverCancelPaysZero, { message: DRIVER_CANCEL_MESSAGE });
 export type Run = z.infer<typeof RunSchema>;
 
@@ -143,6 +150,7 @@ const RunRowSchema = z
     ...runCore,
   })
   .refine(tipWithinTotal, { message: TIP_WITHIN_TOTAL_MESSAGE })
+  .refine(tollWithinTotal, { message: TOLL_WITHIN_TOTAL_MESSAGE })
   .refine(driverCancelPaysZero, { message: DRIVER_CANCEL_MESSAGE });
 export type RunRow = z.infer<typeof RunRowSchema>;
 
