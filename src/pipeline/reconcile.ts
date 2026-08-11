@@ -2,9 +2,10 @@ import { formatCentsToDollars } from '../money.js';
 import type { DaySummary, Run, WeekSummary } from '../schemas.js';
 
 // Precondition: inputs are zod-parsed (schemas.ts). The schema invariants
-// (tip ≤ total per run, non-negative cents everywhere) guarantee every figure
-// this module formats is a non-negative integer, which formatCentsToDollars
-// requires. Hand-built objects that bypass the schemas void that guarantee.
+// (tip + toll ≤ total per run, non-negative cents everywhere) guarantee every
+// figure this module formats is a non-negative integer, which
+// formatCentsToDollars requires. Hand-built objects that bypass the schemas
+// void that guarantee.
 
 /** Unit a reconciliation check is measured in. */
 export type ReconcileUnit = 'cents' | 'minutes' | 'count';

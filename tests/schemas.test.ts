@@ -92,6 +92,12 @@ describe('RunSchema', () => {
     expect(RunSchema.safeParse(bad).success).toBe(false);
   });
 
+  it('rejects tip plus toll exceeding the total, even when each fits alone', () => {
+    // Both components live inside the total; independent checks miss the sum.
+    const bad = { ...goldenRun, totalCents: 1000, tipCents: 800, tollCents: 900 };
+    expect(RunSchema.safeParse(bad).success).toBe(false);
+  });
+
   it.each([
     ['US-style date', { earningsDate: '06/02/2026' }],
     ['24h clock time', { startTime: '16:18' }],
@@ -200,6 +206,14 @@ describe('ScreenshotExtractionSchema', () => {
     const extraction = {
       screenType: 'trip_list',
       rows: [{ ...runRow, tollCents: runRow.totalCents + 1 }],
+    };
+    expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(false);
+  });
+
+  it('rejects an extraction row whose tip plus toll exceeds the total', () => {
+    const extraction = {
+      screenType: 'trip_list',
+      rows: [{ ...runRow, totalCents: 1000, tipCents: 800, tollCents: 900 }],
     };
     expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(false);
   });

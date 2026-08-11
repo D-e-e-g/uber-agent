@@ -47,6 +47,12 @@ const TIP_WITHIN_TOTAL_MESSAGE = 'tip cannot exceed total';
 const tollWithinTotal = (row: { tollCents: number; totalCents: number }) =>
   row.tollCents <= row.totalCents;
 const TOLL_WITHIN_TOTAL_MESSAGE = 'toll cannot exceed total';
+// Tip and toll are both components INSIDE the total, so their sum must fit
+// too - the per-field checks alone would miss a joint overflow. This is the
+// only structural guard toll gets: it participates in no reconcile checksum.
+const componentsWithinTotal = (row: { tipCents: number; tollCents: number; totalCents: number }) =>
+  row.tipCents + row.tollCents <= row.totalCents;
+const COMPONENTS_WITHIN_TOTAL_MESSAGE = 'tip plus toll cannot exceed total';
 const driverCancelPaysZero = (row: PayingRow) =>
   row.status !== 'driver_canceled' || (row.totalCents === 0 && row.tipCents === 0);
 const DRIVER_CANCEL_MESSAGE = 'driver-canceled runs pay $0';
@@ -90,6 +96,7 @@ export const RunSchema = z
   })
   .refine(tipWithinTotal, { message: TIP_WITHIN_TOTAL_MESSAGE })
   .refine(tollWithinTotal, { message: TOLL_WITHIN_TOTAL_MESSAGE })
+  .refine(componentsWithinTotal, { message: COMPONENTS_WITHIN_TOTAL_MESSAGE })
   .refine(driverCancelPaysZero, { message: DRIVER_CANCEL_MESSAGE });
 export type Run = z.infer<typeof RunSchema>;
 
@@ -151,6 +158,7 @@ const RunRowSchema = z
   })
   .refine(tipWithinTotal, { message: TIP_WITHIN_TOTAL_MESSAGE })
   .refine(tollWithinTotal, { message: TOLL_WITHIN_TOTAL_MESSAGE })
+  .refine(componentsWithinTotal, { message: COMPONENTS_WITHIN_TOTAL_MESSAGE })
   .refine(driverCancelPaysZero, { message: DRIVER_CANCEL_MESSAGE });
 export type RunRow = z.infer<typeof RunRowSchema>;
 
