@@ -441,6 +441,48 @@ describe('showCache', () => {
     expect(result.report).toMatch(/IMG_B\.PNG.*no cache entry/);
   });
 
+  it('prints the toll segment for a run that carries one', async () => {
+    // Arrange - the toll line renders between total and tip, app-style.
+    const tollReply = JSON.stringify({
+      screenType: 'trip_list',
+      rows: [
+        {
+          rowKind: 'run',
+          dayLabel: 'Fri, Jun 5',
+          timeLabel: '10:21 PM',
+          durationSec: 2570,
+          merchant: 'Astoria Blvd, New York, NY, US',
+          type: 'Courier',
+          miles: 4.78,
+          totalCents: 1193,
+          tipCents: 0,
+          tollCents: 746,
+          status: 'completed',
+          dropoffArea: 'Lexington Ave, New York, NY, US',
+        },
+      ],
+    });
+    const { capturesDir, cacheDir } = await seedCachedCapture(tollReply);
+
+    // Act
+    const result = await showCache({ capturesDir, cacheDir, model: 'grok-4.5' });
+
+    // Assert
+    expect(result.report).toContain('total $11.93 toll $7.46 tip $0.00');
+  });
+
+  it('prints no toll segment for a toll-free run', async () => {
+    // Arrange
+    const { capturesDir, cacheDir } = await seedCachedCapture(TRIP_LIST_REPLY);
+
+    // Act
+    const result = await showCache({ capturesDir, cacheDir, model: 'grok-4.5' });
+
+    // Assert - the zero is not decoration; the segment only appears with a toll.
+    expect(result.report).toContain('total $12.50 tip $2.00');
+    expect(result.report).not.toMatch(/toll \$/);
+  });
+
   it('pins the DAILY line wording — the driver verifies days against this exact format', async () => {
     // Arrange
     const { capturesDir, cacheDir } = await seedCachedCapture(dailyReply(2550, 500));

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { EXTRACTION_SYSTEM_PROMPT, buildRetryFeedback } from '../../src/extract/prompts.js';
+import {
+  EXTRACTION_SYSTEM_PROMPT,
+  EXTRACTION_USER_PROMPT,
+  buildRetryFeedback,
+} from '../../src/extract/prompts.js';
 
 // Retry pressure can coerce an invented dayLabel when a headerless list's
 // honest omission gets rejected. These tests pin the prompt-side contract:
@@ -165,5 +169,61 @@ describe('buildRetryFeedback — dayLabel steering', () => {
     const feedback = buildRetryFeedback(['rows.0.totalCents: expected number']);
 
     expect(feedback).not.toMatch(/omit/i);
+  });
+});
+
+describe('extraction prompt — toll line contract', () => {
+  // The trip list renders a toll as the row's own "$X.XX Toll" line under the
+  // money+time header (pixel-proven: golden-week IMG_4292). The reimbursement
+  // is already inside the row total; a row without the line has tollCents 0.
+  it('teaches the "$X.XX Toll" line and its tollCents target', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/Toll" line/);
+    expect(EXTRACTION_SYSTEM_PROMPT).toContain('tollCents');
+  });
+
+  it('maps an absent toll line to tollCents 0, not the sentinel', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/no Toll line has tollCents 0/i);
+  });
+
+  it('states the toll is already inside the row total', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/already included in the row's totalCents/i);
+  });
+
+  it('shows tollCents in the example rows - one zero, one real', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toContain('"tollCents":0');
+    expect(EXTRACTION_SYSTEM_PROMPT).toContain('"tollCents":325');
+  });
+
+  it('adds tollCents 0 to the canceled-row zero list', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/tipCents 0, tollCents 0, durationSec 0/);
+  });
+
+  it('locates the toll line inside the row anatomy', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/Toll line, when present, sits between/i);
+  });
+
+  it("keeps the toll trip's real golden values out of the prompt", () => {
+    for (const literal of ['1193', '746', '11.93', '7.46']) {
+      expect(EXTRACTION_SYSTEM_PROMPT).not.toContain(literal);
+    }
+  });
+});
+
+describe('extraction prompt — plain dashes only (driver rule: no em dashes)', () => {
+  // LLM-facing text follows the driver's global writing rule: plain "-",
+  // never the em dash. Swept here because prompt edits re-key the cache;
+  // this pin keeps the character from creeping back in.
+  it('keeps em dashes out of both prompts', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).not.toContain('—');
+    expect(EXTRACTION_USER_PROMPT).not.toContain('—');
+  });
+
+  it('keeps em dashes out of retry feedback', () => {
+    const feedback = buildRetryFeedback([
+      'rows.0.dayLabel: expected non-empty string',
+      'rows.0.dropoffArea: must not contain the NOT_IN_FRAME sentinel (in any casing)',
+    ]);
+
+    expect(feedback).not.toContain('—');
   });
 });

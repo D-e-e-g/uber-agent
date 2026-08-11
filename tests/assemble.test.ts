@@ -23,6 +23,7 @@ function runRow(
   tip: string,
   status: RunStatus,
   dropoffArea: string,
+  toll = '0.00',
 ): TripListRow {
   return {
     rowKind: 'run',
@@ -34,6 +35,7 @@ function runRow(
     miles,
     totalCents: parseDollarsToCents(total),
     tipCents: parseDollarsToCents(tip),
+    tollCents: parseDollarsToCents(toll),
     status,
     dropoffArea,
   };
@@ -157,6 +159,32 @@ const wedDriverCancel = runRow(
   'driver_canceled',
   'Unknown',
 );
+
+describe('assemble — toll pass-through', () => {
+  // The trip list renders a toll as the row's own "$X.XX Toll" line
+  // (pixel-proven: IMG_4292); the reimbursement is already inside the row
+  // total. Assembly must carry the extracted value, never re-zero it.
+  it('carries a run row toll into the assembled run instead of zeroing it', () => {
+    const tollRun = runRow(
+      'Wed, Jun 3',
+      '9:15 PM',
+      2570,
+      'Astoria Blvd, New York, NY, US',
+      'Courier',
+      4.78,
+      '11.93',
+      '0.00',
+      'completed',
+      'Lexington Ave, New York, NY, US',
+      '7.46',
+    );
+
+    const result = assemble([goldenWeekly, wedDaily, tripList([tollRun])]);
+
+    expect(result.runs).toHaveLength(1);
+    expect(result.runs[0]?.tollCents).toBe(746);
+  });
+});
 
 describe('assemble — day-binning and dating', () => {
   it('bins rows by earnings-day label and takes the year from the weekly summary', () => {

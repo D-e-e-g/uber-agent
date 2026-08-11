@@ -216,6 +216,26 @@ describe('extractImages — NOT_IN_FRAME row filtering', () => {
     expect(extraction.rows[0]).toMatchObject({ merchant: 'Chick-fil-A' });
   });
 
+  it('drops a row whose tollCents carries the sentinel and keeps the rest', async () => {
+    const tollClippedRow = {
+      ...chickFilARow,
+      timeLabel: '9:12 PM',
+      merchant: 'Panera Bread',
+      tollCents: 'NOT_IN_FRAME',
+    };
+    const adapter = new ScriptedAdapter([
+      JSON.stringify({ screenType: 'trip_list', rows: [chickFilARow, tollClippedRow] }),
+    ]);
+
+    const results = await extractImages(adapter, [image('IMG_2005.PNG')]);
+
+    expect(adapter.calls).toHaveLength(1);
+    const extraction = results[0];
+    if (extraction?.screenType !== 'trip_list') throw new Error('expected trip_list');
+    expect(extraction.rows).toHaveLength(1);
+    expect(extraction.rows[0]).toMatchObject({ merchant: 'Chick-fil-A' });
+  });
+
   it('drops a row whose sentinel is written in a nonstandard casing', async () => {
     const variantRow = {
       rowKind: 'run',

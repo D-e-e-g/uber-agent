@@ -81,6 +81,17 @@ describe('RunSchema', () => {
     expect(RunSchema.safeParse(bad).success).toBe(false);
   });
 
+  it('accepts the golden toll run - the toll rides inside the total', () => {
+    // The real Fri Jun 5 toll run: $11.93 total = $4.47 pay + $7.46 toll payback.
+    const tollRun = { ...goldenRun, totalCents: 1193, tollCents: 746 };
+    expect(RunSchema.safeParse(tollRun).success).toBe(true);
+  });
+
+  it('rejects a toll greater than the run total', () => {
+    const bad = { ...goldenRun, tollCents: goldenRun.totalCents + 1 };
+    expect(RunSchema.safeParse(bad).success).toBe(false);
+  });
+
   it.each([
     ['US-style date', { earningsDate: '06/02/2026' }],
     ['24h clock time', { startTime: '16:18' }],
@@ -161,6 +172,35 @@ describe('ScreenshotExtractionSchema', () => {
       rows: [runRow, otherEarningsRow],
     };
     expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(true);
+  });
+
+  it('carries tollCents through a run row - the toll line is data, not decoration', () => {
+    const extraction = {
+      screenType: 'trip_list',
+      rows: [{ ...runRow, tollCents: 746 }],
+    };
+    const result = ScreenshotExtractionSchema.safeParse(extraction);
+    expect(result.success).toBe(true);
+    if (!result.success || result.data.screenType !== 'trip_list') {
+      throw new Error('expected a parsed trip_list');
+    }
+    const row = result.data.rows[0];
+    if (row?.rowKind !== 'run') throw new Error('expected a run row');
+    expect(row.tollCents).toBe(746);
+  });
+
+  it('rejects a run row without tollCents - a no-toll row must state 0 explicitly', () => {
+    const { tollCents: _omitted, ...missingToll } = { ...runRow, tollCents: 0 };
+    const extraction = { screenType: 'trip_list', rows: [missingToll] };
+    expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(false);
+  });
+
+  it('rejects an extraction toll greater than the row total', () => {
+    const extraction = {
+      screenType: 'trip_list',
+      rows: [{ ...runRow, tollCents: runRow.totalCents + 1 }],
+    };
+    expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(false);
   });
 
   it('accepts a daily summary extraction (golden Friday)', () => {
@@ -257,6 +297,14 @@ describe('NOT_IN_FRAME sentinel guard', () => {
       rows: [{ ...sentinelRow, dropoffArea: 'Unknown' }],
     };
     expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(true);
+  });
+
+  it('rejects the sentinel leaking into tollCents - the guard covers the toll field', () => {
+    const extraction = {
+      screenType: 'trip_list',
+      rows: [{ ...sentinelRow, dropoffArea: 'Unknown', tollCents: 'NOT_IN_FRAME' }],
+    };
+    expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(false);
   });
 
   it('rejects sentinel case/format variants the model might write', () => {
