@@ -407,7 +407,7 @@ const fridayRuns: readonly Run[] = [
   ),
 ];
 
-// data/days.csv — all six worked days of the golden week.
+// data/days.csv - all six worked days of the golden week.
 const tuesday = day('2026-06-02', 'Tue', 190, 165, 4, 3, '56.42', '0.0', '11.91', '68.33');
 const wednesday = day('2026-06-03', 'Wed', 295, 273, 9, 7, '99.67', '28.87', '37.56', '166.1');
 const thursday = day('2026-06-04', 'Thu', 449, 409, 15, 10, '134.85', '0.0', '36.75', '171.6');
@@ -416,7 +416,7 @@ const saturday = day('2026-06-06', 'Sat', 406, 394, 12, 7, '260.13', '0.0', '23.
 const sunday = day('2026-06-07', 'Sun', 657, 625, 20, 12, '264.92', '0.0', '41.98', '306.9');
 const goldenDays: readonly DaySummary[] = [tuesday, wednesday, thursday, friday, saturday, sunday];
 
-// data/weeks.csv — the verified $1,150.88 week (online/active drift 3 and 1 min under Σ(days)).
+// data/weeks.csv - the verified $1,150.88 week (online/active drift 3 and 1 min under Σ(days)).
 const goldenWeek = week(
   '2026-06-01',
   '2026-06-08',
@@ -500,7 +500,7 @@ describe('reconcileDay', () => {
     expect(byCheck(failures, 'day_total')).toBeUndefined();
   });
 
-  it('cannot see a missing $0 driver-cancel row — the documented reconciliation blind spot', () => {
+  it('cannot see a missing $0 driver-cancel row - the documented reconciliation blind spot', () => {
     const missingCancel = wednesdayRuns.filter((row) => row.startTime !== '11:22 PM');
     expect(reconcileDay(missingCancel, wednesday)).toEqual([]);
   });

@@ -160,7 +160,7 @@ const wedDriverCancel = runRow(
   'Unknown',
 );
 
-describe('assemble — toll pass-through', () => {
+describe('assemble - toll pass-through', () => {
   // The trip list renders a toll as the row's own "$X.XX Toll" line
   // (pixel-proven: IMG_4292); the reimbursement is already inside the row
   // total. Assembly must carry the extracted value, never re-zero it.
@@ -186,7 +186,7 @@ describe('assemble — toll pass-through', () => {
   });
 });
 
-describe('assemble — day-binning and dating', () => {
+describe('assemble - day-binning and dating', () => {
   it('bins rows by earnings-day label and takes the year from the weekly summary', () => {
     const result = assemble([goldenWeekly, wedDaily, tripList([wedIdealFoodBasket, wedChickFilA])]);
 
@@ -249,7 +249,7 @@ describe('assemble — day-binning and dating', () => {
   });
 });
 
-describe('assemble — ordering', () => {
+describe('assemble - ordering', () => {
   it('sorts a day chronologically and rounds duration seconds to the nearest minute', () => {
     const result = assemble([goldenWeekly, tripList([wedIdealFoodBasket, wedChickFilA])]);
 
@@ -292,7 +292,7 @@ describe('assemble — ordering', () => {
   });
 });
 
-describe('assemble — dedupe across capture windows', () => {
+describe('assemble - dedupe across capture windows', () => {
   it('merges an identical row captured in two overlapping windows', () => {
     const windowA = tripList([wedIdealFoodBasket, wedChickFilA]);
     const windowB = tripList([wedChickFilA, wedDriverCancel]);
@@ -314,7 +314,7 @@ describe('assemble — dedupe across capture windows', () => {
       assemble([goldenWeekly, tripList([wedIdealFoodBasket]), tripList([conflicting])]),
     ).toThrow(
       'two captures disagree about the row "8:22 PM Ideal Food Basket" (day: "Wed, Jun 3"): ' +
-        'tip: $7.54 vs $8.54 — re-shoot that stretch',
+        'tip: $7.54 vs $8.54 - re-shoot that stretch',
     );
   });
 
@@ -326,7 +326,7 @@ describe('assemble — dedupe across capture windows', () => {
       assemble([goldenWeekly, tripList([headless]), tripList([conflicting])]),
     ).toThrow(
       'two captures disagree about the row "8:22 PM Ideal Food Basket": ' +
-        'tip: $7.54 vs $8.54; dropoffArea: "Glendale" vs "Ridgewood" — re-shoot that stretch',
+        'tip: $7.54 vs $8.54; dropoffArea: "Glendale" vs "Ridgewood" - re-shoot that stretch',
     );
   });
 
@@ -345,7 +345,7 @@ describe('assemble — dedupe across capture windows', () => {
   });
 });
 
-describe('assemble — scroll gaps', () => {
+describe('assemble - scroll gaps', () => {
   it('raises a suspected scroll gap when two windows of one day share no row', () => {
     const result = assemble([
       goldenWeekly,
@@ -375,7 +375,7 @@ describe('assemble — scroll gaps', () => {
         kind: 'suspected_scroll_gap',
         date: '2026-06-03',
         message:
-          '2026-06-03: 2 groups of capture windows cover this day without overlapping rows — ' +
+          '2026-06-03: 2 groups of capture windows cover this day without overlapping rows - ' +
           'no coverage between 4:56 PM (Chick-fil-A) and 8:22 PM (Ideal Food Basket); ' +
           're-shoot a bridging window',
       },
@@ -472,7 +472,7 @@ describe('assemble — scroll gaps', () => {
   });
 });
 
-describe('assemble — day summaries', () => {
+describe('assemble - day summaries', () => {
   it('builds each day with its weekday derived and completed runs counted from rows', () => {
     const result = assemble([
       goldenWeekly,
@@ -510,7 +510,7 @@ describe('assemble — day summaries', () => {
   });
 
   it('keeps a paid customer cancel in the runs but out of the completed count', () => {
-    // Golden Friday's real case: "Customer canceled" pays a fee — money that
+    // Golden Friday's real case: "Customer canceled" pays a fee - money that
     // must reach the day's run totals without counting as a delivery.
     const paidCancel = runRow(
       'Wed, Jun 3',
@@ -559,8 +559,8 @@ describe('assemble — day summaries', () => {
   });
 });
 
-describe('assemble — hard errors on undatable batches', () => {
-  it('rejects a batch with no weekly summary — rows cannot be dated', () => {
+describe('assemble - hard errors on undatable batches', () => {
+  it('rejects a batch with no weekly summary - rows cannot be dated', () => {
     expect(() => assemble([wedDaily, tripList([wedIdealFoodBasket])])).toThrow(AssemblyError);
     expect(() => assemble([wedDaily, tripList([wedIdealFoodBasket])])).toThrow(/weekly summary/i);
   });
@@ -610,7 +610,7 @@ describe('assemble — hard errors on undatable batches', () => {
   });
 
   it('rejects a day label naming an impossible calendar date', () => {
-    // Jun 31 does not exist. JS Date would roll it over to Jul 1 — a Wednesday,
+    // Jun 31 does not exist. JS Date would roll it over to Jul 1 - a Wednesday,
     // so the label's weekday "matches" and must not slip past the guard.
     const impossible = runRow(
       'Wed, Jun 31',
@@ -775,7 +775,7 @@ const narutoUnlabeled = unlabeledRun(
   'Rego Park',
 );
 
-describe('assemble — headerless windows: stitching + propagation', () => {
+describe('assemble - headerless windows: stitching + propagation', () => {
   it('dates a headerless window through the witnessed Saturday chain (Image 6→2→14 shape)', () => {
     const window6 = tripList([satMikado, satDannys]);
     const window2 = tripList([dannysUnlabeled, supThaiUnlabeled]);
@@ -865,7 +865,7 @@ describe('assemble — headerless windows: stitching + propagation', () => {
   it('refuses two different witnessed days joined into one continuous stretch', () => {
     // Defensive path: a headerless row bridged to a Sat witness in one window
     // and a Sun witness in another. One of the captures must be a misread
-    // (a header between them would have labeled the lower row) — refuse.
+    // (a header between them would have labeled the lower row) - refuse.
     const bridgeUnlabeled = unlabeledRun(
       '7:30 PM',
       1300,
@@ -908,7 +908,7 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-describe('assemble — immutability', () => {
+describe('assemble - immutability', () => {
   it('reads deeply frozen inputs without mutating them', () => {
     // Freeze every object down to the row level: any in-place mutation inside
     // assemble would throw a TypeError in strict mode.

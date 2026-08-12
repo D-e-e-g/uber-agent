@@ -20,7 +20,7 @@ export const MAX_EXTRACTION_ATTEMPTS = 3;
 
 /** Raised when one screenshot still fails validation after every attempt.
  * The whole batch stops: a screenshot the model cannot read cleanly must be
- * re-shot, not guessed around — reconciliation depends on complete data. */
+ * re-shot, not guessed around - reconciliation depends on complete data. */
 export class ExtractionError extends Error {
   readonly file: string;
   readonly attempts: number;

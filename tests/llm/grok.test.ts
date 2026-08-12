@@ -60,7 +60,7 @@ function sentRequest(fetchFn: ReturnType<typeof vi.fn>): SentRequest {
   };
 }
 
-describe('GrokAdapter — request shape', () => {
+describe('GrokAdapter - request shape', () => {
   it('sends model, system turn, and image-before-text blocks with detail high', async () => {
     const { fetchFn } = stubFetch(() => Promise.resolve(okResponse(chatCompletion('{"ok":true}'))));
 
@@ -104,7 +104,7 @@ describe('GrokAdapter — request shape', () => {
   });
 });
 
-describe('GrokAdapter — explicit error surface', () => {
+describe('GrokAdapter - explicit error surface', () => {
   it('refuses to construct with an empty API key', () => {
     expect(() => new GrokAdapter({ apiKey: '', model: 'grok-4.5' })).toThrow(LlmError);
     expect(() => new GrokAdapter({ apiKey: '', model: 'grok-4.5' })).toThrow(/XAI_API_KEY/);

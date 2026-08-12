@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-// Uber renders clock times as "4:18 PM" — no leading zero, uppercase meridiem.
+// Uber renders clock times as "4:18 PM" - no leading zero, uppercase meridiem.
 export const CLOCK_TIME_PATTERN = /^(?:1[0-2]|[1-9]):[0-5]\d [AP]M$/;
 
 const isoDate = z.string().regex(ISO_DATE_PATTERN, 'expected YYYY-MM-DD');
@@ -13,12 +13,12 @@ const wholeCount = z.number().int().nonnegative();
 /** Extraction sentinel: the model writes this for a field cut off at the
  * screenshot's frame edge. Rows carrying it are dropped before validation
  * (extractImages); the guard below makes a leaked sentinel fail loudly if
- * that filter ever regresses. "Unknown" is NOT the sentinel — it is the
+ * that filter ever regresses. "Unknown" is NOT the sentinel - it is the
  * app's own rendering (e.g. a canceled run's dropoff) and stays legal. */
 export const NOT_IN_FRAME = 'NOT_IN_FRAME';
 
 /** Catches the sentinel in ANY casing/spacing the model might write
- * ("not in frame", "Not-In-Frame", "NotInFrame") — the model bends literals,
+ * ("not in frame", "Not-In-Frame", "NotInFrame") - the model bends literals,
  * and a mangled sentinel must never read as a real street or merchant. No
  * genuine Uber screen text matches this sequence. */
 export const NOT_IN_FRAME_PATTERN = /not[\s_-]?in[\s_-]?frame/i;
@@ -143,7 +143,7 @@ export type WeekSummary = z.infer<typeof WeekSummarySchema>;
 
 // --- Per-image extraction output (what the LLM must return per screenshot) ---
 
-// dayLabel is Uber's own section header (e.g. "Fri, Jun 5") — the authority
+// dayLabel is Uber's own section header (e.g. "Fri, Jun 5") - the authority
 // for earnings-day binning. It is optional: absent means no header was visible
 // in the frame (assembly resolves the day via window stitching), while an empty
 // string stays illegal. durationSec stores the raw "MM min SS sec" value;
@@ -186,7 +186,7 @@ const TripListExtractionSchema = z.object({
   rows: z.array(TripListRowSchema),
 });
 
-// The selected day is shown only by the highlighted blue bar — `date` is a
+// The selected day is shown only by the highlighted blue bar - `date` is a
 // visual read and gets verified by reconciliation downstream.
 const DailySummaryExtractionSchema = z
   .object({

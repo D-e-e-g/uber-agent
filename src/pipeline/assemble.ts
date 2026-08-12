@@ -114,13 +114,13 @@ export function daySortMinutes(timeLabel: string): number {
 /**
  * Resolve "Wed, Jun 3" to an ISO date. The year comes from the weekly summary
  * (driver decision 2026-07-14): a label's month must be the week's start or end
- * month, and the label's weekday must match the resolved date — anything else
+ * month, and the label's weekday must match the resolved date - anything else
  * is a misread extraction, refused rather than guessed at.
  */
 function resolveDayLabel(dayLabel: string, week: WeekSummary): string {
   const match = DAY_LABEL_PATTERN.exec(dayLabel);
   if (!match) {
-    throw new AssemblyError(`unparseable day label "${dayLabel}" — expected e.g. "Wed, Jun 3"`);
+    throw new AssemblyError(`unparseable day label "${dayLabel}" - expected e.g. "Wed, Jun 3"`);
   }
   const [, labelWeekday = '', monthName = '', dayText = '0'] = match;
   const month = MONTHS.indexOf(monthName as (typeof MONTHS)[number]) + 1;
@@ -145,7 +145,7 @@ function resolveDayLabel(dayLabel: string, week: WeekSummary): string {
   const isoDate = `${String(year)}-${pad2(month)}-${pad2(dayOfMonth)}`;
 
   // JS Date rolls impossible days over (Jun 31 → Jul 1) instead of failing,
-  // which could hand the weekday check a "matching" rolled-over date — so the
+  // which could hand the weekday check a "matching" rolled-over date - so the
   // constructed date must round-trip to the same month and day.
   const parsed = new Date(`${isoDate}T00:00:00Z`);
   if (
@@ -159,7 +159,7 @@ function resolveDayLabel(dayLabel: string, week: WeekSummary): string {
   const actualWeekday = weekdayOf(isoDate);
   if (actualWeekday !== labelWeekday) {
     throw new AssemblyError(
-      `day label "${dayLabel}" resolves to ${isoDate}, which is a ${actualWeekday} — weekday mismatch, check the extraction`,
+      `day label "${dayLabel}" resolves to ${isoDate}, which is a ${actualWeekday} - weekday mismatch, check the extraction`,
     );
   }
 
@@ -178,14 +178,14 @@ function selectWeek(extractions: readonly ScreenshotExtraction[]): WeekSummary {
   const [first, ...rest] = weeklies;
   if (first === undefined) {
     throw new AssemblyError(
-      'batch has no weekly summary — day labels cannot be dated and the week cannot be built',
+      'batch has no weekly summary - day labels cannot be dated and the week cannot be built',
     );
   }
   const week = WeekSummarySchema.parse(first);
   for (const other of rest) {
     if (canonical(WeekSummarySchema.parse(other)) !== canonical(week)) {
       throw new AssemblyError(
-        `conflicting weekly summaries for ${week.weekStart} to ${week.weekEnd} — re-shoot the weekly screen`,
+        `conflicting weekly summaries for ${week.weekStart} to ${week.weekEnd} - re-shoot the weekly screen`,
       );
     }
   }
@@ -201,7 +201,7 @@ function selectDailies(extractions: readonly ScreenshotExtraction[]): DailyExtra
       byDate.set(extraction.date, extraction);
     } else if (canonical(seen) !== canonical(extraction)) {
       throw new AssemblyError(
-        `conflicting daily summaries for ${extraction.date} — re-shoot the daily screen`,
+        `conflicting daily summaries for ${extraction.date} - re-shoot the daily screen`,
       );
     }
   }
@@ -209,7 +209,7 @@ function selectDailies(extractions: readonly ScreenshotExtraction[]): DailyExtra
 }
 
 /** One merged row before its day is known: the union of every capture of the
- * same physical row. dayLabel is the union of witnessed labels — absent means
+ * same physical row. dayLabel is the union of witnessed labels - absent means
  * no window ever showed a header above this row. */
 interface CollectedRow {
   row: TripListRow;
@@ -288,8 +288,8 @@ interface CollectedBatch {
 }
 
 /** Merge every trip-list row across windows: identical duplicates collapse
- * (witnessed labels union — one window seeing the header is enough), pixel
- * disagreements and conflicting witnessed labels are refused — never guess
+ * (witnessed labels union - one window seeing the header is enough), pixel
+ * disagreements and conflicting witnessed labels are refused - never guess
  * which capture is right. */
 function collectRows(tripLists: readonly TripListExtraction[]): CollectedBatch {
   const byIdentity = new Map<string, CollectedRow>();
@@ -308,7 +308,7 @@ function collectRows(tripLists: readonly TripListExtraction[]): CollectedBatch {
       } else if (pixelKey(seen.row) !== pixelKey(row)) {
         throw new AssemblyError(
           `two captures disagree about the row ${rowDescription(row)}${dayHint(seen.row, row)}: ` +
-            `${pixelDiff(seen.row, row)} — re-shoot that stretch`,
+            `${pixelDiff(seen.row, row)} - re-shoot that stretch`,
         );
       } else if (
         row.dayLabel !== undefined &&
@@ -317,7 +317,7 @@ function collectRows(tripLists: readonly TripListExtraction[]): CollectedBatch {
       ) {
         throw new AssemblyError(
           `two captures disagree about the day of ${rowDescription(row)} ` +
-            `("${seen.dayLabel}" vs "${row.dayLabel}") — check for the pinned-header trap and re-shoot`,
+            `("${seen.dayLabel}" vs "${row.dayLabel}") - check for the pinned-header trap and re-shoot`,
         );
       } else {
         seen.windows.add(windowIndex);
@@ -359,7 +359,7 @@ function describeUnwitnessedStretch(members: readonly CollectedRow[]): string {
  * Prove each merged row's earnings day. Witnessed headers date their own rows;
  * same-day edges (see collectRows) carry a day through headerless stretches
  * that the capture windows prove are continuous. A connected stretch that no
- * witnessed header reaches is refused by name — the day is genuinely not in
+ * witnessed header reaches is refused by name - the day is genuinely not in
  * the captured pixels, and guessing is reconcile's enemy.
  */
 function propagateDays(batch: CollectedBatch, week: WeekSummary): DatedRow[] {
@@ -395,14 +395,14 @@ function propagateDays(batch: CollectedBatch, week: WeekSummary): DatedRow[] {
     const [date, ...conflicting] = witnessedDates;
     if (date === undefined) {
       throw new AssemblyError(
-        `day for ${describeUnwitnessedStretch(members)} is unwitnessed — ` +
+        `day for ${describeUnwitnessedStretch(members)} is unwitnessed - ` +
           `no visible header reaches it through overlapping windows; re-shoot that stretch`,
       );
     }
     if (conflicting.length > 0) {
       throw new AssemblyError(
         `witnessed headers disagree within one continuous stretch ` +
-          `(${describeUnwitnessedStretch(members)} resolves to ${witnessedDates.join(' and ')}) — ` +
+          `(${describeUnwitnessedStretch(members)} resolves to ${witnessedDates.join(' and ')}) - ` +
           `check the extractions and re-shoot`,
       );
     }
@@ -410,10 +410,10 @@ function propagateDays(batch: CollectedBatch, week: WeekSummary): DatedRow[] {
   });
 }
 
-/** The last row of each island and the first row of the next, in day order —
+/** The last row of each island and the first row of the next, in day order -
  * the exact stretches no capture window vouches for.
- * Precondition: islandOf must be the post-union find — every window of a day
- * already glued to its final root — or rows would be grouped mid-merge. */
+ * Precondition: islandOf must be the post-union find - every window of a day
+ * already glued to its final root - or rows would be grouped mid-merge. */
 function describeGapBoundaries(
   dayRows: readonly DatedRow[],
   islandOf: (windowIndex: number) => number,
@@ -485,7 +485,7 @@ function detectScrollGaps(rows: readonly DatedRow[]): AssemblyWarning[] {
       {
         kind: 'suspected_scroll_gap' as const,
         date,
-        message: `${date}: ${String(components.size)} groups of capture windows cover this day without overlapping rows — no coverage ${describeGapBoundaries(dayRows, find)}; re-shoot a bridging window`,
+        message: `${date}: ${String(components.size)} groups of capture windows cover this day without overlapping rows - no coverage ${describeGapBoundaries(dayRows, find)}; re-shoot a bridging window`,
       },
     ];
   });
@@ -545,9 +545,9 @@ function toDaySummary(daily: DailyExtraction, completedRuns: number): DaySummary
 /**
  * Turn one capture batch (many overlapping screenshots) into the single clean
  * dataset the reconcile gate verifies: rows deduped across windows, dated by
- * Uber's own earnings-day headers — witnessed directly or propagated through
- * proven-continuous stretches, never guessed — sorted spillover-aware, with
- * suspected scroll gaps surfaced as warnings — data, not exceptions.
+ * Uber's own earnings-day headers - witnessed directly or propagated through
+ * proven-continuous stretches, never guessed - sorted spillover-aware, with
+ * suspected scroll gaps surfaced as warnings - data, not exceptions.
  */
 export function assemble(extractions: readonly ScreenshotExtraction[]): AssembledDataset {
   const week = selectWeek(extractions);

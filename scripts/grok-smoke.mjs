@@ -1,6 +1,6 @@
 // Manual smoke test: run real screenshots through extractImages + GrokAdapter
 // against the live xAI API and print both the raw model reply and the
-// validated result. Build first (npm run build) — this imports from dist/.
+// validated result. Build first (npm run build) - this imports from dist/.
 //
 // Usage:
 //   set -a && source .env && set +a
@@ -25,7 +25,7 @@ if (files.length === 0) {
 const grok = new GrokAdapter({ apiKey, model: 'grok-4.5' });
 
 /** Same adapter, but every raw model reply is printed before the pipeline
- * parses it — so a retry (schema rejection) is visible as two raw replies. */
+ * parses it - so a retry (schema rejection) is visible as two raw replies. */
 const loggingAdapter = {
   complete: async (systemPrompt, messages) => {
     const reply = await grok.complete(systemPrompt, messages);

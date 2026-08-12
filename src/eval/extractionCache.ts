@@ -64,7 +64,7 @@ async function readCachedExtraction(filePath: string): Promise<ScreenshotExtract
 }
 
 /** Read-only cache probe: the stored extraction for this image under this
- * exact model + prompts, or null. Never calls the LLM — this is what lets
+ * exact model + prompts, or null. Never calls the LLM - this is what lets
  * the driver inspect extraction output without paying or trusting. */
 export async function lookupCachedExtraction(
   image: ScreenshotImage,

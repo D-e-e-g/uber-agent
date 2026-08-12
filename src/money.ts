@@ -28,7 +28,7 @@ export function parseDollarsToCents(input: string): number {
 /**
  * Format integer cents as the golden CSVs' Python-float-style dollar string:
  * at least one decimal digit, trailing zero trimmed ("0.0", "166.1", "18.01").
- * Pure integer arithmetic — no float ever touches the money.
+ * Pure integer arithmetic - no float ever touches the money.
  * @throws when cents is negative, fractional, or beyond safe integer range.
  */
 export function formatCentsToDollars(cents: number): string {
@@ -44,7 +44,7 @@ export function formatCentsToDollars(cents: number): string {
 }
 
 /** Human-facing money: always two decimals ("12.50"), matching how the Uber
- * app renders amounts on screen — the driver eyeballs viewer output against
+ * app renders amounts on screen - the driver eyeballs viewer output against
  * the app. Display only; the CSV canon above stays trailing-zero-trimmed. */
 export function formatCentsToDisplayDollars(cents: number): string {
   if (!Number.isSafeInteger(cents) || cents < 0) {

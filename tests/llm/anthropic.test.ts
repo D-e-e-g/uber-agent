@@ -42,7 +42,7 @@ const IMAGE_TURN: AdapterMessage[] = [
   },
 ];
 
-describe('AnthropicAdapter — request shape', () => {
+describe('AnthropicAdapter - request shape', () => {
   it('sends model, system, and the image-before-text content blocks', async () => {
     const { client, create } = stubClient(() =>
       Promise.resolve(messageResponse([{ type: 'text', text: '{"ok":true}' }])),
@@ -109,7 +109,7 @@ describe('AnthropicAdapter — request shape', () => {
   });
 });
 
-describe('AnthropicAdapter — explicit error surface', () => {
+describe('AnthropicAdapter - explicit error surface', () => {
   it('refuses to construct with an empty API key', () => {
     expect(() => new AnthropicAdapter({ apiKey: '', model: 'claude-opus-4-8' })).toThrow(
       LlmError,

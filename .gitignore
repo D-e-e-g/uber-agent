@@ -22,7 +22,7 @@
 # Tactical agent docs (PRDs, plans, research, codemaps, diagrams, reports) live
 # in the sibling agent workspace (../uber-agent-workspace/), outside this repo.
 
-# Personal screenshots (safety net — canonical home is iCloud Drive/UberCaptures, outside the repo)
+# Personal screenshots (safety net - canonical home is iCloud Drive/UberCaptures, outside the repo)
 captures/
 
 # Dependencies & build outputs (for when M2 code lands)

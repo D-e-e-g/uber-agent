@@ -247,7 +247,7 @@ describe('ScreenshotExtractionSchema', () => {
     expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(false);
   });
 
-  it('accepts a run row with dayLabel omitted — no header visible in-frame', () => {
+  it('accepts a run row with dayLabel omitted - no header visible in-frame', () => {
     const { dayLabel: _omitted, ...unlabeled } = runRow;
     const extraction = { screenType: 'trip_list', rows: [unlabeled] };
     expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(true);
@@ -278,7 +278,7 @@ describe('ScreenshotExtractionSchema', () => {
 describe('NOT_IN_FRAME sentinel guard', () => {
   // Belt to the extraction filter's suspenders: rows carrying the sentinel are
   // dropped before validation ever runs, so a sentinel REACHING validation
-  // means the filter regressed — the schema must fail loudly rather than let
+  // means the filter regressed - the schema must fail loudly rather than let
   // it leak into golden data. "Unknown" is not the sentinel and stays legal.
   const sentinelRow = {
     rowKind: 'run',
@@ -307,7 +307,7 @@ describe('NOT_IN_FRAME sentinel guard', () => {
     expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(false);
   });
 
-  it('still accepts "Unknown" — the app\'s own cancel-dropoff rendering', () => {
+  it('still accepts "Unknown" - the app\'s own cancel-dropoff rendering', () => {
     const extraction = {
       screenType: 'trip_list',
       rows: [{ ...sentinelRow, dropoffArea: 'Unknown' }],

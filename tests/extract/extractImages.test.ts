@@ -44,7 +44,7 @@ const VALID_TRIP_LIST = JSON.stringify({
   ],
 });
 
-// Same payload but totalCents extracted as a dollar string — a realistic
+// Same payload but totalCents extracted as a dollar string - a realistic
 // vision-model mistake the zod gate must catch and feed back.
 const INVALID_TRIP_LIST = VALID_TRIP_LIST.replace('"totalCents":1250', '"totalCents":"12.50"');
 
@@ -66,7 +66,7 @@ function image(file: string, base64Data = 'QUJDRA=='): ScreenshotImage {
   return { file, mediaType: 'image/png', base64Data };
 }
 
-describe('extractImages — happy path', () => {
+describe('extractImages - happy path', () => {
   it('extracts a valid screenshot on the first attempt', async () => {
     const adapter = new ScriptedAdapter([VALID_TRIP_LIST]);
 
@@ -105,7 +105,7 @@ describe('extractImages — happy path', () => {
   });
 });
 
-describe('extractImages — bounded retry with field-level feedback', () => {
+describe('extractImages - bounded retry with field-level feedback', () => {
   it('feeds zod field errors back and succeeds on the second attempt', async () => {
     const adapter = new ScriptedAdapter([INVALID_TRIP_LIST, VALID_TRIP_LIST]);
 
@@ -145,11 +145,11 @@ describe('extractImages — bounded retry with field-level feedback', () => {
   });
 });
 
-describe('extractImages — NOT_IN_FRAME row filtering', () => {
+describe('extractImages - NOT_IN_FRAME row filtering', () => {
   // A row the model marks with the NOT_IN_FRAME sentinel is a clipped
   // duplicate: the overlap rule guarantees a neighboring frame shows it in
   // full, so the marked row is dropped BEFORE validation and the rest of the
-  // frame survives. "Unknown" is NOT the sentinel — it is the app's own
+  // frame survives. "Unknown" is NOT the sentinel - it is the app's own
   // rendering for e.g. a canceled run's dropoff, and must pass through.
   const chickFilARow = {
     rowKind: 'run',

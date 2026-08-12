@@ -10,7 +10,7 @@ import {
 // omission must be legal AND demanded. (Findings: workspace
 // research/capture-findings.md, extraction-step section.)
 
-describe('extraction prompt — dayLabel omission contract', () => {
+describe('extraction prompt - dayLabel omission contract', () => {
   it('instructs the model to omit dayLabel when no header is visible, never an empty string', () => {
     expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/omit the dayLabel/i);
     expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/empty string/i);
@@ -49,7 +49,7 @@ describe('extraction prompt — dayLabel omission contract', () => {
   });
 });
 
-describe('extraction prompt — verbatim transcription contract', () => {
+describe('extraction prompt - verbatim transcription contract', () => {
   it('declares uber-agent-owned standard type values, independent of screen rendering', () => {
     // type is a category this tool owns, not screen text - a future
     // re-rendering of the label must not change stored data.
@@ -71,14 +71,14 @@ describe('extraction prompt — verbatim transcription contract', () => {
   });
 });
 
-describe('extraction prompt — clipped-row and map-tile contract', () => {
+describe('extraction prompt - clipped-row and map-tile contract', () => {
   // Clipped rows are where misreads concentrate: fabricated values for
   // off-screen lines, borrowed neighbor text, map-tile labels read as data.
   // The model reliably emits partially visible rows rather than skipping
   // them, so the contract works WITH that instinct: emit, but mark every
   // frame-edge-cut field with the sentinel. Skipping is demanded only when
   // the row's identity (merchant line or time) is itself cut off.
-  it('skips a row only when its identity — merchant line or time — is cut off', () => {
+  it('skips a row only when its identity - merchant line or time - is cut off', () => {
     expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/merchant\/pickup line or its time/i);
     expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/SKIP the whole row/);
   });
@@ -100,7 +100,7 @@ describe('extraction prompt — clipped-row and map-tile contract', () => {
   });
 });
 
-describe('extraction prompt — sentinel scope: edge-cut only, never app-absent', () => {
+describe('extraction prompt - sentinel scope: edge-cut only, never app-absent', () => {
   // The sentinel is for pixels the image edge cuts, nothing else: lines the
   // app never renders ($0-tip rows have no Tip line; cancels render no
   // duration/miles) take their zeros, or good rows get dropped and day
@@ -119,7 +119,7 @@ describe('extraction prompt — sentinel scope: edge-cut only, never app-absent'
   });
 });
 
-describe('extraction prompt — row anatomy: header pairs with the text below it', () => {
+describe('extraction prompt - row anatomy: header pairs with the text below it', () => {
   // A row whose money header is cut off above the frame leaves orphaned
   // text lines that invite pairing with the NEXT header down - a franken-row.
   // The prompt must state the pairing direction explicitly.
@@ -136,7 +136,7 @@ describe('extraction prompt — row anatomy: header pairs with the text below it
   });
 });
 
-describe('buildRetryFeedback — sentinel steering', () => {
+describe('buildRetryFeedback - sentinel steering', () => {
   // A sentinel reaching validation means the drop-filter failed; rejection
   // pressure must steer toward the honest exit (omit the clipped row), never
   // toward replacing the marker with an invented value.
@@ -157,7 +157,7 @@ describe('buildRetryFeedback — sentinel steering', () => {
   });
 });
 
-describe('buildRetryFeedback — dayLabel steering', () => {
+describe('buildRetryFeedback - dayLabel steering', () => {
   it('steers an empty-string dayLabel rejection toward omission, not invention', () => {
     const feedback = buildRetryFeedback(['rows.0.dayLabel: expected non-empty string']);
 
@@ -172,7 +172,7 @@ describe('buildRetryFeedback — dayLabel steering', () => {
   });
 });
 
-describe('extraction prompt — toll line contract', () => {
+describe('extraction prompt - toll line contract', () => {
   // The trip list renders a toll as the row's own "$X.XX Toll" line under the
   // money+time header (pixel-proven: golden-week IMG_4292). The reimbursement
   // is already inside the row total; a row without the line has tollCents 0.
@@ -209,7 +209,7 @@ describe('extraction prompt — toll line contract', () => {
   });
 });
 
-describe('extraction prompt — plain dashes only (driver rule: no em dashes)', () => {
+describe('extraction prompt - plain dashes only (driver rule: no em dashes)', () => {
   // LLM-facing text follows the driver's global writing rule: plain "-",
   // never the em dash. Swept here because prompt edits re-key the cache;
   // this pin keeps the character from creeping back in.

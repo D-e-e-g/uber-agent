@@ -1,5 +1,5 @@
 /** Provider-neutral vision-LLM boundary (PRD b2): the pipeline talks to this
- * interface only — no provider SDK types may leak past src/llm/. */
+ * interface only - no provider SDK types may leak past src/llm/. */
 
 export interface VisionImage {
   mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';

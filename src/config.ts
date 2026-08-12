@@ -8,7 +8,7 @@ export const CAPTURE_ROOT = path.join(
 
 // Extractor model (PRD b2: the model is config, never a code dependency).
 // Decision 2026-07-03: claude-opus-4-8. Override per run via env when testing
-// other models against the golden eval — must be an adaptive-thinking-capable
+// other models against the golden eval - must be an adaptive-thinking-capable
 // model (Opus/Sonnet 4.6 or newer); the adapter always requests adaptive
 // thinking, which older tiers (e.g. Haiku 4.5) reject.
 export const LLM_MODEL = process.env.UBER_AGENT_LLM_MODEL ?? 'claude-opus-4-8';

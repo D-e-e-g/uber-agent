@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 
 import { LlmError, type AdapterMessage, type VisionAdapter } from './adapter.js';
 
-/** The slice of the SDK client the adapter uses — injectable for tests. */
+/** The slice of the SDK client the adapter uses - injectable for tests. */
 export interface AnthropicClientLike {
   messages: {
     create(params: Anthropic.MessageCreateParams): Promise<Anthropic.Message>;
@@ -52,7 +52,7 @@ export class AnthropicAdapter implements VisionAdapter {
 
   constructor(options: AnthropicAdapterOptions, client?: AnthropicClientLike) {
     if (options.apiKey === '') {
-      throw new LlmError('auth', 'Anthropic API key is empty — set ANTHROPIC_API_KEY');
+      throw new LlmError('auth', 'Anthropic API key is empty - set ANTHROPIC_API_KEY');
     }
     this.client = client ?? new Anthropic({ apiKey: options.apiKey });
     this.model = options.model;
@@ -79,7 +79,7 @@ export class AnthropicAdapter implements VisionAdapter {
     if (response.stop_reason === 'max_tokens') {
       throw new LlmError(
         'malformed_response',
-        `model output truncated at ${String(this.maxOutputTokens)} tokens — raise maxOutputTokens`,
+        `model output truncated at ${String(this.maxOutputTokens)} tokens - raise maxOutputTokens`,
       );
     }
 

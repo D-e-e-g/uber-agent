@@ -30,7 +30,7 @@ export interface ReconcileFailure {
   /** Earnings day (YYYY-MM-DD) or "week <start> to <end>". */
   scope: string;
   check: ReconcileCheckId;
-  /** The authoritative figure — Uber's own summary. */
+  /** The authoritative figure - Uber's own summary. */
   expected: number;
   /** The figure recomputed from the captured rows (or day summaries, for week checks). */
   actual: number;
@@ -65,7 +65,7 @@ function moneyFailure(
     expected: expectedCents,
     actual: actualCents,
     unit: 'cents',
-    message: `${scope}: ${label} — expected ${centsLabel(expectedCents)}, got ${centsLabel(actualCents)}`,
+    message: `${scope}: ${label} - expected ${centsLabel(expectedCents)}, got ${centsLabel(actualCents)}`,
   };
 }
 
@@ -122,7 +122,7 @@ export function reconcileDay(runs: readonly Run[], day: DaySummary): ReconcileFa
       expected: completedRunCount,
       actual: day.uberTripCount,
       unit: 'count',
-      message: `${day.date}: Uber trip count (${String(day.uberTripCount)}) is below the ${String(completedRunCount)} completed runs — extraction or day-binning is wrong`,
+      message: `${day.date}: Uber trip count (${String(day.uberTripCount)}) is below the ${String(completedRunCount)} completed runs - extraction or day-binning is wrong`,
     });
   }
 
@@ -219,7 +219,7 @@ function unmatchedDayFailure(date: string, runCount: number): ReconcileFailure {
     expected: 0,
     actual: runCount,
     unit: 'count',
-    message: `${date}: ${String(runCount)} run(s) carry this earnings date but no day summary was captured — capture the daily summary or fix the binning`,
+    message: `${date}: ${String(runCount)} run(s) carry this earnings date but no day summary was captured - capture the daily summary or fix the binning`,
   };
 }
 

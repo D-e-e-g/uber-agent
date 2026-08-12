@@ -1,6 +1,6 @@
 import { LlmError, type AdapterMessage, type VisionAdapter } from './adapter.js';
 
-/** The slice of fetch's Response the adapter reads — injectable for tests. */
+/** The slice of fetch's Response the adapter reads - injectable for tests. */
 export interface GrokHttpResponseLike {
   ok: boolean;
   status: number;
@@ -22,7 +22,7 @@ export interface GrokAdapterOptions {
 const DEFAULT_MAX_OUTPUT_TOKENS = 16000;
 const DEFAULT_BASE_URL = 'https://api.x.ai/v1';
 type GrokImageDetail = 'high' | 'low' | 'auto';
-/** Full-fidelity image reads — the screenshots carry small dense text. */
+/** Full-fidelity image reads - the screenshots carry small dense text. */
 const IMAGE_DETAIL: GrokImageDetail = 'high';
 /** Vision requests with large outputs can run minutes; a hung socket must not stall the loop forever. */
 const REQUEST_TIMEOUT_MS = 300_000;
@@ -88,7 +88,7 @@ export class GrokAdapter implements VisionAdapter {
 
   constructor(options: GrokAdapterOptions, fetchFn?: GrokFetchLike) {
     if (options.apiKey === '') {
-      throw new LlmError('auth', 'xAI API key is empty — set XAI_API_KEY');
+      throw new LlmError('auth', 'xAI API key is empty - set XAI_API_KEY');
     }
     // Real fetch's broader RequestInit overloads structurally accept our
     // narrower init; the double cast only bridges the DOM signature.
@@ -150,7 +150,7 @@ export class GrokAdapter implements VisionAdapter {
     if (choice?.finish_reason === 'length') {
       throw new LlmError(
         'malformed_response',
-        `model output truncated at ${String(this.maxOutputTokens)} tokens — raise maxOutputTokens`,
+        `model output truncated at ${String(this.maxOutputTokens)} tokens - raise maxOutputTokens`,
       );
     }
     const text = choice?.message?.content;

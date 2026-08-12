@@ -357,7 +357,7 @@ describe('ingest', () => {
   });
 });
 
-describe('parseArgs — show-cache', () => {
+describe('parseArgs - show-cache', () => {
   it('parses show-cache with golden-week and cache defaults', () => {
     const args = parseArgs(['show-cache']);
 
@@ -386,7 +386,7 @@ describe('parseArgs — show-cache', () => {
 describe('showCache', () => {
   // Extraction is the least deterministic stage, so its output must be
   // inspectable first-hand: list every capture's cached, validated
-  // extraction — zero LLM calls, cache absence stated.
+  // extraction - zero LLM calls, cache absence stated.
   const TRIP_LIST_REPLY = JSON.stringify({
     screenType: 'trip_list',
     rangeLabel: '6/1 - 6/8',
@@ -409,7 +409,7 @@ describe('showCache', () => {
   });
 
   /** One capture file (IMG_A.PNG) with its reply extracted into a fresh
-   * cache — the shared Arrange step for every cached-viewer test. */
+   * cache - the shared Arrange step for every cached-viewer test. */
   async function seedCachedCapture(
     reply: string,
   ): Promise<{ capturesDir: string; cacheDir: string }> {
@@ -487,14 +487,14 @@ describe('showCache', () => {
     expect(result.report).not.toMatch(/toll \$/);
   });
 
-  it('pins the DAILY line wording — the driver verifies days against this exact format', async () => {
+  it('pins the DAILY line wording - the driver verifies days against this exact format', async () => {
     // Arrange
     const { capturesDir, cacheDir } = await seedCachedCapture(dailyReply(2550, 500));
 
     // Act
     const result = await showCache({ capturesDir, cacheDir, model: 'grok-4.5' });
 
-    // Assert — the full line, verbatim
+    // Assert - the full line, verbatim
     expect(result.report).toContain(
       'IMG_A.PNG: DAILY 2026-06-03 - total $30.50, net $25.50, other $0.00, tip $5.00, online 200m, active 150m, trips 2',
     );
@@ -519,7 +519,7 @@ describe('showCache', () => {
     // Act
     const result = await showCache({ capturesDir, cacheDir, model: 'grok-4.5' });
 
-    // Assert — the full line, verbatim
+    // Assert - the full line, verbatim
     expect(result.report).toContain(
       '    5:20 PM  OTHER: Earnings Guarantee $28.87 {header: Wed, Jun 3}',
     );
@@ -536,7 +536,7 @@ describe('showCache', () => {
   });
 });
 
-describe('parseArgs — extract', () => {
+describe('parseArgs - extract', () => {
   it('parses extract with a bare folder target and cache default', () => {
     expect(parseArgs(['extract', 'hard-cases'])).toStrictEqual({
       command: 'extract',
@@ -566,7 +566,7 @@ describe('parseArgs — extract', () => {
 describe('extractAndShow', () => {
   // The driver's run-then-show command: extraction is the least
   // deterministic stage, so "extract THESE and show me what came out" must
-  // be one step — through the same cache as eval (misses paid, hits free).
+  // be one step - through the same cache as eval (misses paid, hits free).
   const RUN_REPLY = JSON.stringify({
     screenType: 'trip_list',
     rows: [
@@ -611,7 +611,7 @@ describe('extractAndShow', () => {
   });
 
   it('extracts an explicit file path and serves a repeat run from cache', async () => {
-    // Arrange — one canned reply only: a second LLM call would throw.
+    // Arrange - one canned reply only: a second LLM call would throw.
     const capturesDir = await makeCapturesDir(['IMG_A.PNG']);
     const target = path.join(capturesDir, 'IMG_A.PNG');
     const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-cache-'));
