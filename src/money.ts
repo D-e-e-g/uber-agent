@@ -13,12 +13,8 @@ export function parseDollarsToCents(input: string): number {
   if (!DOLLAR_AMOUNT_PATTERN.test(trimmed)) {
     throw new Error(`Not a valid non-negative dollar amount: ${JSON.stringify(input)}`);
   }
-  const [dollarsPart, decimalsPart = ''] = trimmed
-    .replace('$', '')
-    .replaceAll(',', '')
-    .split('.');
-  const cents =
-    Number(dollarsPart) * CENTS_PER_DOLLAR + Number(decimalsPart.padEnd(2, '0'));
+  const [dollarsPart, decimalsPart = ''] = trimmed.replace('$', '').replaceAll(',', '').split('.');
+  const cents = Number(dollarsPart) * CENTS_PER_DOLLAR + Number(decimalsPart.padEnd(2, '0'));
   if (!Number.isSafeInteger(cents)) {
     throw new Error(`Dollar amount out of safe integer range: ${JSON.stringify(input)}`);
   }

@@ -17,10 +17,7 @@ function sdkError(
   }) as InstanceType<typeof Anthropic.APIError>;
 }
 
-function messageResponse(
-  content: readonly unknown[],
-  stopReason = 'end_turn',
-): Anthropic.Message {
+function messageResponse(content: readonly unknown[], stopReason = 'end_turn'): Anthropic.Message {
   return { content, stop_reason: stopReason } as unknown as Anthropic.Message;
 }
 
@@ -111,9 +108,7 @@ describe('AnthropicAdapter - request shape', () => {
 
 describe('AnthropicAdapter - explicit error surface', () => {
   it('refuses to construct with an empty API key', () => {
-    expect(() => new AnthropicAdapter({ apiKey: '', model: 'claude-opus-4-8' })).toThrow(
-      LlmError,
-    );
+    expect(() => new AnthropicAdapter({ apiKey: '', model: 'claude-opus-4-8' })).toThrow(LlmError);
     expect(() => new AnthropicAdapter({ apiKey: '', model: 'claude-opus-4-8' })).toThrow(
       /ANTHROPIC_API_KEY/,
     );

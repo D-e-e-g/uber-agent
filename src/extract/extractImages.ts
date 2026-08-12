@@ -65,9 +65,7 @@ function dropClippedRows(candidate: unknown): unknown {
   return { ...candidate, rows: rows.filter((row) => !rowCarriesSentinel(row)) };
 }
 
-type ParseAttempt =
-  | { ok: true; value: ScreenshotExtraction }
-  | { ok: false; problems: string[] };
+type ParseAttempt = { ok: true; value: ScreenshotExtraction } | { ok: false; problems: string[] };
 
 function parseAttempt(raw: string): ParseAttempt {
   let candidate: unknown;

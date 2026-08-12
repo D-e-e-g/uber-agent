@@ -100,7 +100,10 @@ describe('GrokAdapter - request shape', () => {
 
     const request = sentRequest(fetchFn);
     expect(request.body.messages[2]).toEqual({ role: 'assistant', content: 'not json' });
-    expect(request.body.messages[3]).toEqual({ role: 'user', content: 'Fix these issues: rows.0.totalCents' });
+    expect(request.body.messages[3]).toEqual({
+      role: 'user',
+      content: 'Fix these issues: rows.0.totalCents',
+    });
   });
 });
 

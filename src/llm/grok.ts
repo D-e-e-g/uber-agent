@@ -123,10 +123,7 @@ export class GrokAdapter implements VisionAdapter {
       });
     } catch (error: unknown) {
       if (error instanceof Error && error.name === 'TimeoutError') {
-        throw new LlmError(
-          'api',
-          `xAI request timed out after ${String(REQUEST_TIMEOUT_MS)}ms`,
-        );
+        throw new LlmError('api', `xAI request timed out after ${String(REQUEST_TIMEOUT_MS)}ms`);
       }
       const detail = error instanceof Error ? error.message : String(error);
       throw new LlmError('api', `xAI request failed: ${detail}`);

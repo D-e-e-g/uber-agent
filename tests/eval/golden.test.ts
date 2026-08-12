@@ -69,7 +69,9 @@ const secondRun = makeRun({
   dropoffArea: 'Areaville B',
 });
 
-function goldenStore(overrides: Partial<{ runs: Run[]; days: DaySummary[]; weeks: WeekSummary[] }> = {}) {
+function goldenStore(
+  overrides: Partial<{ runs: Run[]; days: DaySummary[]; weeks: WeekSummary[] }> = {},
+) {
   return {
     runs: [secondRun, makeRun()],
     days: [makeDay()],
@@ -78,7 +80,9 @@ function goldenStore(overrides: Partial<{ runs: Run[]; days: DaySummary[]; weeks
   };
 }
 
-function actualDataset(overrides: Partial<{ runs: Run[]; days: DaySummary[]; week: WeekSummary }> = {}) {
+function actualDataset(
+  overrides: Partial<{ runs: Run[]; days: DaySummary[]; week: WeekSummary }> = {},
+) {
   return {
     runs: [secondRun, makeRun()],
     days: [makeDay()],

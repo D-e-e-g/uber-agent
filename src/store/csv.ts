@@ -362,9 +362,7 @@ export async function saveDataStore(dataDir: string, store: DataStore): Promise<
     tempPath: path.join(dataDir, `${file}.tmp`),
   }));
   try {
-    await Promise.all(
-      entries.map((entry) => writeFile(entry.tempPath, entry.content, 'utf8')),
-    );
+    await Promise.all(entries.map((entry) => writeFile(entry.tempPath, entry.content, 'utf8')));
     await Promise.all(entries.map((entry) => rename(entry.tempPath, entry.finalPath)));
   } catch (error: unknown) {
     // Best-effort cleanup: a temp already renamed away is simply gone (ENOENT).

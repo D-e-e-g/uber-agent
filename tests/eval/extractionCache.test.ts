@@ -22,7 +22,10 @@ const VALID_REPLY = JSON.stringify({
 
 const IMAGE = { file: 'daily.png', mediaType: 'image/png' as const, base64Data: 'daily-bytes' };
 
-function countingAdapter(replies: readonly string[]): { adapter: VisionAdapter; calls: () => number } {
+function countingAdapter(replies: readonly string[]): {
+  adapter: VisionAdapter;
+  calls: () => number;
+} {
   let calls = 0;
   return {
     adapter: {

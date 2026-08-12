@@ -437,9 +437,7 @@ function describeGapBoundaries(
       const last = ordered[ordered.length - 1];
       return first === undefined || last === undefined ? [] : [{ first, last }];
     })
-    .sort(
-      (a, b) => daySortMinutes(a.first.row.timeLabel) - daySortMinutes(b.first.row.timeLabel),
-    );
+    .sort((a, b) => daySortMinutes(a.first.row.timeLabel) - daySortMinutes(b.first.row.timeLabel));
 
   return coverages
     .slice(0, -1)

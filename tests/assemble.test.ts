@@ -320,11 +320,13 @@ describe('assemble - dedupe across capture windows', () => {
 
   it('names every differing field and omits the day hint when no header was witnessed', () => {
     const { dayLabel: _seenDay, ...headless } = wedIdealFoodBasket;
-    const conflicting = { ...headless, dropoffArea: 'Ridgewood', tipCents: parseDollarsToCents('8.54') };
+    const conflicting = {
+      ...headless,
+      dropoffArea: 'Ridgewood',
+      tipCents: parseDollarsToCents('8.54'),
+    };
 
-    expect(() =>
-      assemble([goldenWeekly, tripList([headless]), tripList([conflicting])]),
-    ).toThrow(
+    expect(() => assemble([goldenWeekly, tripList([headless]), tripList([conflicting])])).toThrow(
       'two captures disagree about the row "8:22 PM Ideal Food Basket": ' +
         'tip: $7.54 vs $8.54; dropoffArea: "Glendale" vs "Ridgewood" - re-shoot that stretch',
     );
@@ -794,11 +796,7 @@ describe('assemble - headerless windows: stitching + propagation', () => {
   });
 
   it('merges a labeled and an unlabeled capture of the same row, keeping the witnessed day', () => {
-    const result = assemble([
-      goldenWeekly,
-      tripList([satDannys]),
-      tripList([dannysUnlabeled]),
-    ]);
+    const result = assemble([goldenWeekly, tripList([satDannys]), tripList([dannysUnlabeled])]);
 
     expect(result.runs).toHaveLength(1);
     expect(result.runs[0]?.earningsDate).toBe('2026-06-06');
@@ -819,12 +817,12 @@ describe('assemble - headerless windows: stitching + propagation', () => {
       'Glendale',
     );
 
-    expect(() =>
-      assemble([goldenWeekly, tripList([satDannys]), tripList([sunDannys])]),
-    ).toThrow(AssemblyError);
-    expect(() =>
-      assemble([goldenWeekly, tripList([satDannys]), tripList([sunDannys])]),
-    ).toThrow(/disagree/);
+    expect(() => assemble([goldenWeekly, tripList([satDannys]), tripList([sunDannys])])).toThrow(
+      AssemblyError,
+    );
+    expect(() => assemble([goldenWeekly, tripList([satDannys]), tripList([sunDannys])])).toThrow(
+      /disagree/,
+    );
   });
 
   it('refuses an unwitnessed stretch, naming its bounding rows', () => {
@@ -894,7 +892,9 @@ describe('assemble - headerless windows: stitching + propagation', () => {
 
     expect(() => assemble([goldenWeekly, windowSat, windowSun])).toThrow(AssemblyError);
     expect(() => assemble([goldenWeekly, windowSat, windowSun])).toThrow(/disagree/);
-    expect(() => assemble([goldenWeekly, windowSat, windowSun])).toThrow(/2026-06-06 and 2026-06-07/);
+    expect(() => assemble([goldenWeekly, windowSat, windowSun])).toThrow(
+      /2026-06-06 and 2026-06-07/,
+    );
   });
 });
 

@@ -267,7 +267,12 @@ describe('ingest', () => {
 
   it('surfaces assembly warnings (bridge-shot requests) in the report', async () => {
     // Arrange - two windows cover Jun 3 without any shared row: suspected gap.
-    const soloWindow = (timeLabel: string, merchant: string, totalCents: number, tipCents: number) =>
+    const soloWindow = (
+      timeLabel: string,
+      merchant: string,
+      totalCents: number,
+      tipCents: number,
+    ) =>
       JSON.stringify({
         screenType: 'trip_list',
         rows: [
@@ -338,9 +343,9 @@ describe('ingest', () => {
     const dataDir = await makeDataDir();
 
     // Act + Assert
-    await expect(
-      ingest({ capturesDir, dataDir, adapter: cannedAdapter([]) }),
-    ).rejects.toThrow(/no screenshots/i);
+    await expect(ingest({ capturesDir, dataDir, adapter: cannedAdapter([]) })).rejects.toThrow(
+      /no screenshots/i,
+    );
   });
 
   it('propagates extraction failures without touching the data dir', async () => {
@@ -619,7 +624,12 @@ describe('extractAndShow', () => {
 
     // Act
     const first = await extractAndShow({ targets: [target], cacheDir, adapter, model: 'grok-4.5' });
-    const second = await extractAndShow({ targets: [target], cacheDir, adapter, model: 'grok-4.5' });
+    const second = await extractAndShow({
+      targets: [target],
+      cacheDir,
+      adapter,
+      model: 'grok-4.5',
+    });
 
     // Assert
     expect(first.misses).toBe(1);

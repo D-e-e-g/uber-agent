@@ -131,11 +131,7 @@ describe('extractImages - bounded retry with field-level feedback', () => {
   });
 
   it('throws ExtractionError naming the file after exhausting attempts', async () => {
-    const adapter = new ScriptedAdapter([
-      INVALID_TRIP_LIST,
-      INVALID_TRIP_LIST,
-      INVALID_TRIP_LIST,
-    ]);
+    const adapter = new ScriptedAdapter([INVALID_TRIP_LIST, INVALID_TRIP_LIST, INVALID_TRIP_LIST]);
 
     const attempt = extractImages(adapter, [image('IMG_1005.PNG')]);
 

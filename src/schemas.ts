@@ -30,11 +30,7 @@ const nonemptyString = z
     message: `must not contain the ${NOT_IN_FRAME} sentinel (in any casing)`,
   });
 
-export const RunStatusSchema = z.enum([
-  'completed',
-  'customer_canceled_paid',
-  'driver_canceled',
-]);
+export const RunStatusSchema = z.enum(['completed', 'customer_canceled_paid', 'driver_canceled']);
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
 const DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;

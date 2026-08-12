@@ -29,12 +29,21 @@ describe('parseDollarsToCents', () => {
     expect(parseDollarsToCents('0.29')).toBe(29);
   });
 
-  it.each(['', '   ', 'abc', '-5.00', '$-5.00', '12.345', '.5', '12.', '1,15.88', 'NaN', 'Infinity'])(
-    'rejects invalid input %j',
-    (bad) => {
-      expect(() => parseDollarsToCents(bad)).toThrow();
-    },
-  );
+  it.each([
+    '',
+    '   ',
+    'abc',
+    '-5.00',
+    '$-5.00',
+    '12.345',
+    '.5',
+    '12.',
+    '1,15.88',
+    'NaN',
+    'Infinity',
+  ])('rejects invalid input %j', (bad) => {
+    expect(() => parseDollarsToCents(bad)).toThrow();
+  });
 
   it('rejects amounts beyond the safe integer range', () => {
     expect(() => parseDollarsToCents('99999999999999999')).toThrow();

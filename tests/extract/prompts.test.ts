@@ -54,7 +54,13 @@ describe('extraction prompt - verbatim transcription contract', () => {
     // type is a category this tool owns, not screen text - a future
     // re-rendering of the label must not change stored data.
     expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/standard type/i);
-    const standards = ['EATS Delivery', 'Shop and pay', 'Order and pay', 'Courier', 'Courier Saver'];
+    const standards = [
+      'EATS Delivery',
+      'Shop and pay',
+      'Order and pay',
+      'Courier',
+      'Courier Saver',
+    ];
     for (const standard of standards) {
       expect(EXTRACTION_SYSTEM_PROMPT).toContain(standard);
     }
