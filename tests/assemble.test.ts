@@ -945,3 +945,147 @@ describe('assemble - immutability', () => {
     expect(() => assemble(batch)).not.toThrow();
   });
 });
+
+// Explicit file names (not the sourced() counter) so each assertion reads
+// which capture is which.
+function src(file: string, extraction: ScreenshotExtraction): SourcedExtraction {
+  return { file, extraction };
+}
+
+describe('assemble - errors name the offending capture files', () => {
+  it('names both capture files when weekly summaries conflict', () => {
+    const conflicting = weeklyShot(
+      '2026-06-01',
+      '2026-06-08',
+      2420,
+      2234,
+      69,
+      214,
+      '946.60',
+      '35.23',
+      '169.05',
+      '1150.88',
+    );
+    const call = () =>
+      assemble([src('IMG_4001.PNG', goldenWeekly), src('IMG_4002.PNG', conflicting)]);
+
+    expect(call).toThrow(AssemblyError);
+    expect(call).toThrow(/IMG_4001\.PNG vs IMG_4002\.PNG/);
+  });
+
+  it('names both capture files when daily summaries conflict', () => {
+    const conflicting = dailyShot('2026-06-03', 296, 273, 9, '99.67', '28.87', '37.56', '166.10');
+    const call = () =>
+      assemble([
+        src('IMG_4001.PNG', goldenWeekly),
+        src('IMG_4002.PNG', wedDaily),
+        src('IMG_4003.PNG', conflicting),
+      ]);
+
+    expect(call).toThrow(/IMG_4002\.PNG vs IMG_4003\.PNG/);
+  });
+
+  it('names both capture files when two captures disagree about a row', () => {
+    const conflicting = { ...wedIdealFoodBasket, tipCents: parseDollarsToCents('8.54') };
+    const call = () =>
+      assemble([
+        src('IMG_4001.PNG', goldenWeekly),
+        src('IMG_4002.PNG', tripList([wedIdealFoodBasket])),
+        src('IMG_4003.PNG', tripList([conflicting])),
+      ]);
+
+    expect(call).toThrow(/IMG_4002\.PNG vs IMG_4003\.PNG/);
+  });
+
+  it('names the witnessing files when two windows disagree about a row day', () => {
+    // The pinned-header trap shape: same pixel row, two witnessed days.
+    const sunDannys = runRow(
+      'Sun, Jun 7',
+      '8:00 PM',
+      1695,
+      "Danny's",
+      'EATS',
+      3.1,
+      '30.02',
+      '8.00',
+      'completed',
+      'Glendale',
+    );
+    const call = () =>
+      assemble([
+        src('IMG_4001.PNG', goldenWeekly),
+        src('IMG_4002.PNG', tripList([satDannys])),
+        src('IMG_4003.PNG', tripList([sunDannys])),
+      ]);
+
+    expect(call).toThrow(/IMG_4002\.PNG vs IMG_4003\.PNG/);
+  });
+
+  it('names the covering capture files for an unwitnessed stretch', () => {
+    const call = () =>
+      assemble([
+        src('IMG_4001.PNG', goldenWeekly),
+        src('IMG_4002.PNG', tripList([dannysUnlabeled, supThaiUnlabeled])),
+        src('IMG_4003.PNG', tripList([supThaiUnlabeled, wingstopUnlabeled])),
+      ]);
+
+    expect(call).toThrow(/unwitnessed/);
+    expect(call).toThrow(/captured in IMG_4002\.PNG, IMG_4003\.PNG/);
+  });
+
+  it('names the witnessing file of each day when witnessed headers disagree in one stretch', () => {
+    const bridgeUnlabeled = unlabeledRun(
+      '7:30 PM',
+      1300,
+      'Shake Shack',
+      'EATS',
+      2.2,
+      '21.40',
+      '5.00',
+      'completed',
+      'Middle Village',
+    );
+    const sunRaisingCanes = runRow(
+      'Sun, Jun 7',
+      '6:19 PM',
+      1100,
+      "Raising Cane's",
+      'EATS',
+      1.8,
+      '9.52',
+      '2.00',
+      'completed',
+      'Glendale',
+    );
+    const call = () =>
+      assemble([
+        src('IMG_4001.PNG', goldenWeekly),
+        src('IMG_4002.PNG', tripList([satDannys, bridgeUnlabeled])),
+        src('IMG_4003.PNG', tripList([sunRaisingCanes, bridgeUnlabeled])),
+      ]);
+
+    expect(call).toThrow(/2026-06-06 and 2026-06-07/);
+    expect(call).toThrow(/IMG_4002\.PNG vs IMG_4003\.PNG/);
+  });
+
+  it('names the witnessing file when a day label is a misread', () => {
+    // 2026-06-03 is a Wednesday; a "Fri" label on Jun 3 is a misread.
+    const misread = runRow(
+      'Fri, Jun 3',
+      '4:56 PM',
+      1104,
+      'Chick-fil-A',
+      'EATS',
+      3.2,
+      '12.50',
+      '2.00',
+      'completed',
+      'Ridgewood',
+    );
+    const call = () =>
+      assemble([src('IMG_4001.PNG', goldenWeekly), src('IMG_4002.PNG', tripList([misread]))]);
+
+    expect(call).toThrow(/weekday mismatch/);
+    expect(call).toThrow(/witnessed in IMG_4002\.PNG/);
+  });
+});
