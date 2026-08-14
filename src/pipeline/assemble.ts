@@ -196,9 +196,21 @@ function resolveDayLabel(dayLabel: string, week: WeekSummary): string {
   return isoDate;
 }
 
-function selectWeek(extractions: readonly ScreenshotExtraction[]): WeekSummary {
-  const weeklies = extractions.filter(
-    (extraction): extraction is WeeklyExtraction => extraction.screenType === 'weekly_summary',
+/** The capture file behind a trip-list window index, for error messages. */
+function captureFile(files: readonly string[], windowIndex: number | undefined): string {
+  return windowIndex === undefined ? 'unknown capture' : (files[windowIndex] ?? 'unknown capture');
+}
+
+function captureFiles(files: readonly string[], windows: Iterable<number>): string {
+  return [...new Set([...windows].map((windowIndex) => captureFile(files, windowIndex)))]
+    .sort()
+    .join(', ');
+}
+
+function selectWeek(sources: readonly SourcedExtraction[]): WeekSummary {
+  const weeklies = sources.filter(
+    (source): source is SourcedExtraction & { extraction: WeeklyExtraction } =>
+      source.extraction.screenType === 'weekly_summary',
   );
   const [first, ...rest] = weeklies;
   if (first === undefined) {
@@ -206,31 +218,35 @@ function selectWeek(extractions: readonly ScreenshotExtraction[]): WeekSummary {
       'batch has no weekly summary - day labels cannot be dated and the week cannot be built',
     );
   }
-  const week = WeekSummarySchema.parse(first);
+  const week = WeekSummarySchema.parse(first.extraction);
   for (const other of rest) {
-    if (canonical(WeekSummarySchema.parse(other)) !== canonical(week)) {
+    if (canonical(WeekSummarySchema.parse(other.extraction)) !== canonical(week)) {
       throw new AssemblyError(
-        `conflicting weekly summaries for ${week.weekStart} to ${week.weekEnd} - re-shoot the weekly screen`,
+        `conflicting weekly summaries for ${week.weekStart} to ${week.weekEnd} ` +
+          `(${first.file} vs ${other.file}) - re-shoot the weekly screen`,
       );
     }
   }
   return week;
 }
 
-function selectDailies(extractions: readonly ScreenshotExtraction[]): DailyExtraction[] {
-  const byDate = new Map<string, DailyExtraction>();
-  for (const extraction of extractions) {
+function selectDailies(sources: readonly SourcedExtraction[]): DailyExtraction[] {
+  const byDate = new Map<string, { file: string; daily: DailyExtraction }>();
+  for (const { file, extraction } of sources) {
     if (extraction.screenType !== 'daily_summary') continue;
     const seen = byDate.get(extraction.date);
     if (seen === undefined) {
-      byDate.set(extraction.date, extraction);
-    } else if (canonical(seen) !== canonical(extraction)) {
+      byDate.set(extraction.date, { file, daily: extraction });
+    } else if (canonical(seen.daily) !== canonical(extraction)) {
       throw new AssemblyError(
-        `conflicting daily summaries for ${extraction.date} - re-shoot the daily screen`,
+        `conflicting daily summaries for ${extraction.date} ` +
+          `(${seen.file} vs ${file}) - re-shoot the daily screen`,
       );
     }
   }
-  return [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+  return [...byDate.values()]
+    .map((entry) => entry.daily)
+    .sort((a, b) => (a.date < b.date ? -1 : 1));
 }
 
 /** One merged row before its day is known: the union of every capture of the
@@ -239,6 +255,8 @@ function selectDailies(extractions: readonly ScreenshotExtraction[]): DailyExtra
 interface CollectedRow {
   row: TripListRow;
   dayLabel?: string;
+  /** The window whose frame showed the header that witnessed dayLabel. */
+  labelWindow?: number;
   /** Indices of the capture windows (trip_list extractions) that showed this row. */
   windows: Set<number>;
 }
@@ -316,7 +334,10 @@ interface CollectedBatch {
  * (witnessed labels union - one window seeing the header is enough), pixel
  * disagreements and conflicting witnessed labels are refused - never guess
  * which capture is right. */
-function collectRows(tripLists: readonly TripListExtraction[]): CollectedBatch {
+function collectRows(
+  tripLists: readonly TripListExtraction[],
+  files: readonly string[],
+): CollectedBatch {
   const byIdentity = new Map<string, CollectedRow>();
   const sameDayEdges: [string, string][] = [];
   tripLists.forEach((tripList, windowIndex) => {
@@ -328,12 +349,14 @@ function collectRows(tripLists: readonly TripListExtraction[]): CollectedBatch {
         byIdentity.set(identity, {
           row,
           dayLabel: row.dayLabel,
+          labelWindow: row.dayLabel !== undefined ? windowIndex : undefined,
           windows: new Set([windowIndex]),
         });
       } else if (pixelKey(seen.row) !== pixelKey(row)) {
         throw new AssemblyError(
           `two captures disagree about the row ${rowDescription(row)}${dayHint(seen.row, row)}: ` +
-            `${pixelDiff(seen.row, row)} - re-shoot that stretch`,
+            `${pixelDiff(seen.row, row)} - re-shoot that stretch ` +
+            `(${captureFiles(files, seen.windows)} vs ${captureFile(files, windowIndex)})`,
         );
       } else if (
         row.dayLabel !== undefined &&
@@ -342,12 +365,13 @@ function collectRows(tripLists: readonly TripListExtraction[]): CollectedBatch {
       ) {
         throw new AssemblyError(
           `two captures disagree about the day of ${rowDescription(row)} ` +
-            `("${seen.dayLabel}" vs "${row.dayLabel}") - check for the pinned-header trap and re-shoot`,
+            `("${seen.dayLabel}" vs "${row.dayLabel}") - check for the pinned-header trap and re-shoot ` +
+            `(${captureFile(files, seen.labelWindow)} vs ${captureFile(files, windowIndex)})`,
         );
       } else {
         seen.windows.add(windowIndex);
         if (seen.dayLabel === undefined && row.dayLabel !== undefined) {
-          byIdentity.set(identity, { ...seen, dayLabel: row.dayLabel });
+          byIdentity.set(identity, { ...seen, dayLabel: row.dayLabel, labelWindow: windowIndex });
         }
       }
       // Rows are trusted in the model's top-to-bottom visual order (extraction
@@ -387,7 +411,31 @@ function describeUnwitnessedStretch(members: readonly CollectedRow[]): string {
  * witnessed header reaches is refused by name - the day is genuinely not in
  * the captured pixels, and guessing is reconcile's enemy.
  */
-function propagateDays(batch: CollectedBatch, week: WeekSummary): DatedRow[] {
+/** resolveDayLabel, with refusals naming the capture whose frame showed the
+ * header - the label text alone does not say which screenshot to open. */
+function resolveWitnessedLabel(
+  label: string,
+  member: CollectedRow,
+  week: WeekSummary,
+  files: readonly string[],
+): string {
+  try {
+    return resolveDayLabel(label, week);
+  } catch (error) {
+    if (error instanceof AssemblyError) {
+      throw new AssemblyError(
+        `${error.message} (witnessed in ${captureFile(files, member.labelWindow)})`,
+      );
+    }
+    throw error;
+  }
+}
+
+function propagateDays(
+  batch: CollectedBatch,
+  week: WeekSummary,
+  files: readonly string[],
+): DatedRow[] {
   const parent = new Map<string, string>();
   const find = (node: string): string => {
     const above = parent.get(node) ?? node;
@@ -409,26 +457,36 @@ function propagateDays(batch: CollectedBatch, week: WeekSummary): DatedRow[] {
   }
 
   return [...components.values()].flatMap((members) => {
-    const witnessedDates = [
-      ...new Set(
-        members
-          .map((member) => member.dayLabel)
-          .filter((label): label is string => label !== undefined)
-          .map((label) => resolveDayLabel(label, week)),
-      ),
-    ].sort();
+    // Witness map: each resolved date -> the window(s) whose frame showed the
+    // header, so refusals can name the exact screenshot(s) to open.
+    const witnessWindows = new Map<string, Set<number>>();
+    for (const member of members) {
+      if (member.dayLabel === undefined) continue;
+      const isoDate = resolveWitnessedLabel(member.dayLabel, member, week, files);
+      const windows = witnessWindows.get(isoDate) ?? new Set<number>();
+      if (member.labelWindow !== undefined) windows.add(member.labelWindow);
+      witnessWindows.set(isoDate, windows);
+    }
+    const witnessedDates = [...witnessWindows.keys()].sort();
     const [date, ...conflicting] = witnessedDates;
     if (date === undefined) {
       throw new AssemblyError(
         `day for ${describeUnwitnessedStretch(members)} is unwitnessed - ` +
-          `no visible header reaches it through overlapping windows; re-shoot that stretch`,
+          `no visible header reaches it through overlapping windows; re-shoot that stretch ` +
+          `(captured in ${captureFiles(
+            files,
+            members.flatMap((member) => [...member.windows]),
+          )})`,
       );
     }
     if (conflicting.length > 0) {
       throw new AssemblyError(
         `witnessed headers disagree within one continuous stretch ` +
           `(${describeUnwitnessedStretch(members)} resolves to ${witnessedDates.join(' and ')}) - ` +
-          `check the extractions and re-shoot`,
+          `check the extractions and re-shoot ` +
+          `(${witnessedDates
+            .map((day) => captureFiles(files, witnessWindows.get(day) ?? []))
+            .join(' vs ')})`,
       );
     }
     return members.map((member) => ({ row: member.row, date, windows: member.windows }));
@@ -573,13 +631,15 @@ function toDaySummary(daily: DailyExtraction, completedRuns: number): DaySummary
  * suspected scroll gaps surfaced as warnings - data, not exceptions.
  */
 export function assemble(sources: readonly SourcedExtraction[]): AssembledDataset {
-  const extractions = sources.map((source) => source.extraction);
-  const week = selectWeek(extractions);
-  const tripLists = extractions.filter(
-    (extraction): extraction is TripListExtraction => extraction.screenType === 'trip_list',
+  const week = selectWeek(sources);
+  const tripListSources = sources.filter(
+    (source): source is SourcedExtraction & { extraction: TripListExtraction } =>
+      source.extraction.screenType === 'trip_list',
   );
+  const tripLists = tripListSources.map((source) => source.extraction);
+  const tripListFiles = tripListSources.map((source) => source.file);
 
-  const collected = propagateDays(collectRows(tripLists), week);
+  const collected = propagateDays(collectRows(tripLists, tripListFiles), week, tripListFiles);
   const warnings = detectScrollGaps(collected);
 
   const runs = collected
@@ -599,7 +659,7 @@ export function assemble(sources: readonly SourcedExtraction[]): AssembledDatase
       byDateThenTime({ date: a.date, time: a.timeLabel }, { date: b.date, time: b.timeLabel }),
     );
 
-  const days = selectDailies(extractions).map((daily) =>
+  const days = selectDailies(sources).map((daily) =>
     toDaySummary(
       daily,
       runs.filter((run) => run.earningsDate === daily.date && run.status === 'completed').length,
