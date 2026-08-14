@@ -27,6 +27,14 @@ describe('config LLM_MODEL', () => {
     expect(LLM_MODEL).toBe('grok-4.6');
   });
 
+  it('falls back to the default when UBER_AGENT_LLM_MODEL is set but empty', async () => {
+    process.env[MODEL_ENV_KEY] = '';
+
+    const { LLM_MODEL } = await import('../src/config.js');
+
+    expect(LLM_MODEL).toBe('grok-4.6');
+  });
+
   it('uses UBER_AGENT_LLM_MODEL as an override when set', async () => {
     process.env[MODEL_ENV_KEY] = 'grok-4.5';
 

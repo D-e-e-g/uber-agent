@@ -13,4 +13,6 @@ export const CAPTURE_ROOT = path.join(
 // Claude overrides must be adaptive-thinking-capable (Opus/Sonnet 4.6 or
 // newer); the Anthropic adapter always requests adaptive thinking, which
 // older tiers (e.g. Haiku 4.5) reject.
-export const LLM_MODEL = process.env.UBER_AGENT_LLM_MODEL ?? 'grok-4.6';
+// || (not ??): an empty UBER_AGENT_LLM_MODEL means "unset", never an empty
+// model id (which would mis-dispatch with a confusing key error).
+export const LLM_MODEL = process.env.UBER_AGENT_LLM_MODEL || 'grok-4.6';

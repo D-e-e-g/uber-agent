@@ -7,6 +7,7 @@
 //   node scripts/grok-smoke.mjs "<path to screenshot.png>" [more...]
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
+import { LLM_MODEL } from '../dist/config.js';
 import { GrokAdapter } from '../dist/llm/grok.js';
 import { extractImages } from '../dist/extract/extractImages.js';
 
@@ -22,7 +23,10 @@ if (files.length === 0) {
   process.exit(1);
 }
 
-const grok = new GrokAdapter({ apiKey, model: 'grok-4.5' });
+// Track the pipeline's configured model (env override included) so a smoke
+// PASS stays evidence about the model ingest actually uses.
+const grok = new GrokAdapter({ apiKey, model: LLM_MODEL });
+console.log(`model: ${LLM_MODEL}`);
 
 /** Same adapter, but every raw model reply is printed before the pipeline
  * parses it - so a retry (schema rejection) is visible as two raw replies. */
