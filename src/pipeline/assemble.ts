@@ -41,9 +41,12 @@ export function sourceExtractions(
         `${String(extractions.length)} extractions`,
     );
   }
-  return images.flatMap(({ file }, index) => {
+  return images.map(({ file }, index) => {
     const extraction = extractions[index];
-    return extraction === undefined ? [] : [{ file, extraction }];
+    if (extraction === undefined) {
+      throw new AssemblyError(`no extraction for ${file} - the batch is not index-aligned`);
+    }
+    return { file, extraction };
   });
 }
 
@@ -404,13 +407,6 @@ function describeUnwitnessedStretch(members: readonly CollectedRow[]): string {
   );
 }
 
-/**
- * Prove each merged row's earnings day. Witnessed headers date their own rows;
- * same-day edges (see collectRows) carry a day through headerless stretches
- * that the capture windows prove are continuous. A connected stretch that no
- * witnessed header reaches is refused by name - the day is genuinely not in
- * the captured pixels, and guessing is reconcile's enemy.
- */
 /** resolveDayLabel, with refusals naming the capture whose frame showed the
  * header - the label text alone does not say which screenshot to open. */
 function resolveWitnessedLabel(
@@ -431,6 +427,13 @@ function resolveWitnessedLabel(
   }
 }
 
+/**
+ * Prove each merged row's earnings day. Witnessed headers date their own rows;
+ * same-day edges (see collectRows) carry a day through headerless stretches
+ * that the capture windows prove are continuous. A connected stretch that no
+ * witnessed header reaches is refused by name - the day is genuinely not in
+ * the captured pixels, and guessing is reconcile's enemy.
+ */
 function propagateDays(
   batch: CollectedBatch,
   week: WeekSummary,

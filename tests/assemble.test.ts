@@ -6,7 +6,12 @@ import {
   type ScreenshotExtraction,
   type TripListRow,
 } from '../src/schemas.js';
-import { assemble, AssemblyError, type SourcedExtraction } from '../src/pipeline/assemble.js';
+import {
+  assemble,
+  AssemblyError,
+  sourceExtractions,
+  type SourcedExtraction,
+} from '../src/pipeline/assemble.js';
 
 // Builders mirror the per-image extraction shapes (schemas.ts). Parsing through
 // ScreenshotExtractionSchema catches fixture transcription mistakes at Arrange
@@ -654,7 +659,7 @@ describe('assemble - hard errors on undatable batches', () => {
   });
 
   it('rejects a day label resolving outside the week window', () => {
-    // 2026-06-10 IS a Wednesday, but the batch's week only covers Jun 1–8.
+    // 2026-06-10 IS a Wednesday, but the batch's week only covers Jun 1-8.
     const outOfWeek = runRow(
       'Wed, Jun 10',
       '4:56 PM',
@@ -1087,5 +1092,68 @@ describe('assemble - errors name the offending capture files', () => {
 
     expect(call).toThrow(/weekday mismatch/);
     expect(call).toThrow(/witnessed in IMG_4002\.PNG/);
+  });
+
+  it('attributes an adopted day label to the adopting window, never the headerless one', () => {
+    // Normal capture order: the headerless frame arrives first, the labeled
+    // twin later - the label is ADOPTED onto the merged row. A disagreement
+    // must blame the two witnessing windows, not the headerless frame.
+    const sunDannys = runRow(
+      'Sun, Jun 7',
+      '8:00 PM',
+      1695,
+      "Danny's",
+      'EATS',
+      3.1,
+      '30.02',
+      '8.00',
+      'completed',
+      'Glendale',
+    );
+    const call = () =>
+      assemble([
+        src('IMG_4001.PNG', goldenWeekly),
+        src('IMG_4002.PNG', tripList([dannysUnlabeled])),
+        src('IMG_4003.PNG', tripList([satDannys])),
+        src('IMG_4004.PNG', tripList([sunDannys])),
+      ]);
+
+    expect(call).toThrow(AssemblyError);
+    expect(call).toThrow(/IMG_4003\.PNG vs IMG_4004\.PNG/);
+    expect(call).not.toThrow(/IMG_4002\.PNG/);
+  });
+
+  it('attributes a misread day label to its witnessing window after adoption', () => {
+    const misread = runRow(
+      'Fri, Jun 3',
+      '4:56 PM',
+      1104,
+      'Chick-fil-A',
+      'EATS',
+      3.2,
+      '12.50',
+      '2.00',
+      'completed',
+      'Ridgewood',
+    );
+    const { dayLabel: _label, ...headless } = misread;
+    const call = () =>
+      assemble([
+        src('IMG_4001.PNG', goldenWeekly),
+        src('IMG_4002.PNG', tripList([headless])),
+        src('IMG_4003.PNG', tripList([misread])),
+      ]);
+
+    expect(call).toThrow(/weekday mismatch/);
+    expect(call).toThrow(/witnessed in IMG_4003\.PNG/);
+  });
+});
+
+describe('sourceExtractions', () => {
+  it('refuses a capture/extraction count mismatch, naming both counts', () => {
+    expect(() => sourceExtractions([{ file: 'IMG_4001.PNG' }], [])).toThrow(AssemblyError);
+    expect(() => sourceExtractions([{ file: 'IMG_4001.PNG' }], [])).toThrow(
+      /1 images but 0 extractions/,
+    );
   });
 });
