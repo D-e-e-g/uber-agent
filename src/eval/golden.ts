@@ -2,7 +2,7 @@ import path from 'node:path';
 import { type ScreenshotImage } from '../extract/extractImages.js';
 import type { VisionAdapter } from '../llm/adapter.js';
 import { formatCentsToDollars } from '../money.js';
-import { assemble } from '../pipeline/assemble.js';
+import { assemble, sourceExtractions } from '../pipeline/assemble.js';
 import { reconcile } from '../pipeline/reconcile.js';
 import type { DaySummary, Run, WeekSummary } from '../schemas.js';
 import { loadDataStore } from '../store/csv.js';
@@ -288,7 +288,7 @@ export async function evalGolden(options: EvalGoldenOptions): Promise<EvalGolden
     cacheDir: options.cacheDir,
     model: options.model,
   });
-  const dataset = assemble(batch.extractions);
+  const dataset = assemble(sourceExtractions(options.images, batch.extractions));
   const gate = reconcile(dataset.runs, dataset.days, dataset.week);
   const comparison = compareDataset(golden, dataset);
 

@@ -6,11 +6,19 @@ import {
   type ScreenshotExtraction,
   type TripListRow,
 } from '../src/schemas.js';
-import { assemble, AssemblyError } from '../src/pipeline/assemble.js';
+import { assemble, AssemblyError, type SourcedExtraction } from '../src/pipeline/assemble.js';
 
 // Builders mirror the per-image extraction shapes (schemas.ts). Parsing through
 // ScreenshotExtractionSchema catches fixture transcription mistakes at Arrange
 // time, the same way the reconcile suite parses its CSV-shaped builders.
+
+/** Pair fixtures with synthetic capture files, index-aligned like the CLI. */
+function sourced(extractions: readonly ScreenshotExtraction[]): SourcedExtraction[] {
+  return extractions.map((extraction, index) => ({
+    file: `IMG_${String(9001 + index)}.PNG`,
+    extraction,
+  }));
+}
 
 function runRow(
   dayLabel: string,
@@ -179,7 +187,7 @@ describe('assemble - toll pass-through', () => {
       '7.46',
     );
 
-    const result = assemble([goldenWeekly, wedDaily, tripList([tollRun])]);
+    const result = assemble(sourced([goldenWeekly, wedDaily, tripList([tollRun])]));
 
     expect(result.runs).toHaveLength(1);
     expect(result.runs[0]?.tollCents).toBe(746);
@@ -188,7 +196,9 @@ describe('assemble - toll pass-through', () => {
 
 describe('assemble - day-binning and dating', () => {
   it('bins rows by earnings-day label and takes the year from the weekly summary', () => {
-    const result = assemble([goldenWeekly, wedDaily, tripList([wedIdealFoodBasket, wedChickFilA])]);
+    const result = assemble(
+      sourced([goldenWeekly, wedDaily, tripList([wedIdealFoodBasket, wedChickFilA])]),
+    );
 
     expect(result.runs.map((run) => run.earningsDate)).toEqual(['2026-06-03', '2026-06-03']);
     expect(result.week).toEqual({
@@ -243,7 +253,7 @@ describe('assemble - day-binning and dating', () => {
       'Astoria',
     );
 
-    const result = assemble([newYearWeekly, tripList([decRow, janRow])]);
+    const result = assemble(sourced([newYearWeekly, tripList([decRow, janRow])]));
 
     expect(result.runs.map((run) => run.earningsDate)).toEqual(['2026-12-31', '2027-01-01']);
   });
@@ -251,7 +261,7 @@ describe('assemble - day-binning and dating', () => {
 
 describe('assemble - ordering', () => {
   it('sorts a day chronologically and rounds duration seconds to the nearest minute', () => {
-    const result = assemble([goldenWeekly, tripList([wedIdealFoodBasket, wedChickFilA])]);
+    const result = assemble(sourced([goldenWeekly, tripList([wedIdealFoodBasket, wedChickFilA])]));
 
     expect(result.runs.map((run) => run.startTime)).toEqual(['4:56 PM', '8:22 PM']);
     expect(result.runs.map((run) => run.durationMin)).toEqual([18, 58]);
@@ -285,7 +295,7 @@ describe('assemble - ordering', () => {
       'Rego Park',
     );
 
-    const result = assemble([goldenWeekly, tripList([thuSpillover, thuEvening])]);
+    const result = assemble(sourced([goldenWeekly, tripList([thuSpillover, thuEvening])]));
 
     expect(result.runs.map((run) => run.startTime)).toEqual(['7:38 PM', '1:16 AM']);
     expect(result.runs.map((run) => run.earningsDate)).toEqual(['2026-06-04', '2026-06-04']);
@@ -297,7 +307,7 @@ describe('assemble - dedupe across capture windows', () => {
     const windowA = tripList([wedIdealFoodBasket, wedChickFilA]);
     const windowB = tripList([wedChickFilA, wedDriverCancel]);
 
-    const result = assemble([goldenWeekly, windowA, windowB]);
+    const result = assemble(sourced([goldenWeekly, windowA, windowB]));
 
     expect(result.runs).toHaveLength(3);
     expect(result.runs.filter((run) => run.merchant === 'Chick-fil-A')).toHaveLength(1);
@@ -308,10 +318,10 @@ describe('assemble - dedupe across capture windows', () => {
     const conflicting = { ...wedIdealFoodBasket, tipCents: parseDollarsToCents('8.54') };
 
     expect(() =>
-      assemble([goldenWeekly, tripList([wedIdealFoodBasket]), tripList([conflicting])]),
+      assemble(sourced([goldenWeekly, tripList([wedIdealFoodBasket]), tripList([conflicting])])),
     ).toThrow(AssemblyError);
     expect(() =>
-      assemble([goldenWeekly, tripList([wedIdealFoodBasket]), tripList([conflicting])]),
+      assemble(sourced([goldenWeekly, tripList([wedIdealFoodBasket]), tripList([conflicting])])),
     ).toThrow(
       'two captures disagree about the row "8:22 PM Ideal Food Basket" (day: "Wed, Jun 3"): ' +
         'tip: $7.54 vs $8.54 - re-shoot that stretch',
@@ -326,7 +336,9 @@ describe('assemble - dedupe across capture windows', () => {
       tipCents: parseDollarsToCents('8.54'),
     };
 
-    expect(() => assemble([goldenWeekly, tripList([headless]), tripList([conflicting])])).toThrow(
+    expect(() =>
+      assemble(sourced([goldenWeekly, tripList([headless]), tripList([conflicting])])),
+    ).toThrow(
       'two captures disagree about the row "8:22 PM Ideal Food Basket": ' +
         'tip: $7.54 vs $8.54; dropoffArea: "Glendale" vs "Ridgewood" - re-shoot that stretch',
     );
@@ -337,7 +349,7 @@ describe('assemble - dedupe across capture windows', () => {
     const windowA = tripList([wedChickFilA, guarantee]);
     const windowB = tripList([guarantee, wedIdealFoodBasket]);
 
-    const result = assemble([goldenWeekly, windowA, windowB]);
+    const result = assemble(sourced([goldenWeekly, windowA, windowB]));
 
     expect(result.otherEarnings).toEqual([
       { date: '2026-06-03', timeLabel: '5:20 PM', label: 'Earnings Guarantee', amountCents: 2887 },
@@ -349,11 +361,9 @@ describe('assemble - dedupe across capture windows', () => {
 
 describe('assemble - scroll gaps', () => {
   it('raises a suspected scroll gap when two windows of one day share no row', () => {
-    const result = assemble([
-      goldenWeekly,
-      tripList([wedChickFilA]),
-      tripList([wedIdealFoodBasket]),
-    ]);
+    const result = assemble(
+      sourced([goldenWeekly, tripList([wedChickFilA]), tripList([wedIdealFoodBasket])]),
+    );
 
     expect(result.runs).toHaveLength(2);
     expect(result.warnings).toEqual([
@@ -366,11 +376,9 @@ describe('assemble - scroll gaps', () => {
   });
 
   it('names the gap boundary rows so the driver knows where to re-shoot', () => {
-    const result = assemble([
-      goldenWeekly,
-      tripList([wedChickFilA]),
-      tripList([wedIdealFoodBasket]),
-    ]);
+    const result = assemble(
+      sourced([goldenWeekly, tripList([wedChickFilA]), tripList([wedIdealFoodBasket])]),
+    );
 
     expect(result.warnings).toEqual([
       {
@@ -387,12 +395,14 @@ describe('assemble - scroll gaps', () => {
   it('names every boundary when three islands leave two gaps, using labels for other earnings', () => {
     const guarantee = otherRow('Wed, Jun 3', '5:20 PM', 'Earnings Guarantee', '28.87');
 
-    const result = assemble([
-      goldenWeekly,
-      tripList([wedChickFilA]),
-      tripList([guarantee]),
-      tripList([wedIdealFoodBasket]),
-    ]);
+    const result = assemble(
+      sourced([
+        goldenWeekly,
+        tripList([wedChickFilA]),
+        tripList([guarantee]),
+        tripList([wedIdealFoodBasket]),
+      ]),
+    );
 
     expect(result.warnings).toHaveLength(1);
     const message = result.warnings[0]?.message ?? '';
@@ -405,11 +415,13 @@ describe('assemble - scroll gaps', () => {
   });
 
   it('uses the last row of a multi-row island as the gap boundary, not its first', () => {
-    const result = assemble([
-      goldenWeekly,
-      tripList([wedChickFilA, wedDriverCancel]),
-      tripList([wedIdealFoodBasket]),
-    ]);
+    const result = assemble(
+      sourced([
+        goldenWeekly,
+        tripList([wedChickFilA, wedDriverCancel]),
+        tripList([wedIdealFoodBasket]),
+      ]),
+    );
 
     expect(result.warnings).toHaveLength(1);
     expect(result.warnings[0]?.message).toContain(
@@ -443,7 +455,9 @@ describe('assemble - scroll gaps', () => {
       'Ridgewood',
     );
 
-    const result = assemble([goldenWeekly, tripList([thuEvening]), tripList([thuSpillover])]);
+    const result = assemble(
+      sourced([goldenWeekly, tripList([thuEvening]), tripList([thuSpillover])]),
+    );
 
     expect(result.warnings).toHaveLength(1);
     expect(result.warnings[0]?.message).toContain(
@@ -468,7 +482,7 @@ describe('assemble - scroll gaps', () => {
     );
     const windowC = tripList([wedIdealFoodBasket, thuEvening]);
 
-    const result = assemble([goldenWeekly, windowA, windowB, windowC]);
+    const result = assemble(sourced([goldenWeekly, windowA, windowB, windowC]));
 
     expect(result.warnings).toEqual([]);
   });
@@ -476,11 +490,13 @@ describe('assemble - scroll gaps', () => {
 
 describe('assemble - day summaries', () => {
   it('builds each day with its weekday derived and completed runs counted from rows', () => {
-    const result = assemble([
-      goldenWeekly,
-      wedDaily,
-      tripList([wedIdealFoodBasket, wedChickFilA, wedDriverCancel]),
-    ]);
+    const result = assemble(
+      sourced([
+        goldenWeekly,
+        wedDaily,
+        tripList([wedIdealFoodBasket, wedChickFilA, wedDriverCancel]),
+      ]),
+    );
 
     expect(result.days).toEqual([
       {
@@ -499,7 +515,7 @@ describe('assemble - day summaries', () => {
   });
 
   it('merges duplicate identical daily summaries', () => {
-    const result = assemble([goldenWeekly, wedDaily, wedDaily]);
+    const result = assemble(sourced([goldenWeekly, wedDaily, wedDaily]));
 
     expect(result.days).toHaveLength(1);
   });
@@ -507,8 +523,8 @@ describe('assemble - day summaries', () => {
   it('fails loudly on conflicting daily summaries for the same date', () => {
     const conflicting = dailyShot('2026-06-03', 296, 273, 9, '99.67', '28.87', '37.56', '166.10');
 
-    expect(() => assemble([goldenWeekly, wedDaily, conflicting])).toThrow(AssemblyError);
-    expect(() => assemble([goldenWeekly, wedDaily, conflicting])).toThrow(/2026-06-03/);
+    expect(() => assemble(sourced([goldenWeekly, wedDaily, conflicting]))).toThrow(AssemblyError);
+    expect(() => assemble(sourced([goldenWeekly, wedDaily, conflicting]))).toThrow(/2026-06-03/);
   });
 
   it('keeps a paid customer cancel in the runs but out of the completed count', () => {
@@ -527,7 +543,9 @@ describe('assemble - day summaries', () => {
       'Middle Village',
     );
 
-    const result = assemble([goldenWeekly, wedDaily, tripList([wedChickFilA, paidCancel])]);
+    const result = assemble(
+      sourced([goldenWeekly, wedDaily, tripList([wedChickFilA, paidCancel])]),
+    );
 
     expect(result.runs.find((run) => run.merchant === 'Chipotle')).toMatchObject({
       status: 'customer_canceled_paid',
@@ -537,7 +555,7 @@ describe('assemble - day summaries', () => {
   });
 
   it('merges duplicate identical weekly summaries', () => {
-    const result = assemble([goldenWeekly, goldenWeekly, wedDaily]);
+    const result = assemble(sourced([goldenWeekly, goldenWeekly, wedDaily]));
 
     expect(result.week.weekStart).toBe('2026-06-01');
   });
@@ -556,15 +574,19 @@ describe('assemble - day summaries', () => {
       '1150.88',
     );
 
-    expect(() => assemble([goldenWeekly, conflicting])).toThrow(AssemblyError);
-    expect(() => assemble([goldenWeekly, conflicting])).toThrow(/weekly/i);
+    expect(() => assemble(sourced([goldenWeekly, conflicting]))).toThrow(AssemblyError);
+    expect(() => assemble(sourced([goldenWeekly, conflicting]))).toThrow(/weekly/i);
   });
 });
 
 describe('assemble - hard errors on undatable batches', () => {
   it('rejects a batch with no weekly summary - rows cannot be dated', () => {
-    expect(() => assemble([wedDaily, tripList([wedIdealFoodBasket])])).toThrow(AssemblyError);
-    expect(() => assemble([wedDaily, tripList([wedIdealFoodBasket])])).toThrow(/weekly summary/i);
+    expect(() => assemble(sourced([wedDaily, tripList([wedIdealFoodBasket])]))).toThrow(
+      AssemblyError,
+    );
+    expect(() => assemble(sourced([wedDaily, tripList([wedIdealFoodBasket])]))).toThrow(
+      /weekly summary/i,
+    );
   });
 
   it('rejects a day label whose weekday contradicts the resolved date', () => {
@@ -582,8 +604,8 @@ describe('assemble - hard errors on undatable batches', () => {
       'Ridgewood',
     );
 
-    expect(() => assemble([goldenWeekly, tripList([misread])])).toThrow(AssemblyError);
-    expect(() => assemble([goldenWeekly, tripList([misread])])).toThrow(/Fri, Jun 3/);
+    expect(() => assemble(sourced([goldenWeekly, tripList([misread])]))).toThrow(AssemblyError);
+    expect(() => assemble(sourced([goldenWeekly, tripList([misread])]))).toThrow(/Fri, Jun 3/);
   });
 
   it('rejects a day label naming a month outside the week window', () => {
@@ -600,15 +622,15 @@ describe('assemble - hard errors on undatable batches', () => {
       'Ridgewood',
     );
 
-    expect(() => assemble([goldenWeekly, tripList([stray])])).toThrow(AssemblyError);
-    expect(() => assemble([goldenWeekly, tripList([stray])])).toThrow(/May 30/);
+    expect(() => assemble(sourced([goldenWeekly, tripList([stray])]))).toThrow(AssemblyError);
+    expect(() => assemble(sourced([goldenWeekly, tripList([stray])]))).toThrow(/May 30/);
   });
 
   it('rejects a malformed day label', () => {
     const malformed = { ...wedChickFilA, dayLabel: 'June 3' };
 
-    expect(() => assemble([goldenWeekly, tripList([malformed])])).toThrow(AssemblyError);
-    expect(() => assemble([goldenWeekly, tripList([malformed])])).toThrow(/day label/i);
+    expect(() => assemble(sourced([goldenWeekly, tripList([malformed])]))).toThrow(AssemblyError);
+    expect(() => assemble(sourced([goldenWeekly, tripList([malformed])]))).toThrow(/day label/i);
   });
 
   it('rejects a day label naming an impossible calendar date', () => {
@@ -627,8 +649,8 @@ describe('assemble - hard errors on undatable batches', () => {
       'Ridgewood',
     );
 
-    expect(() => assemble([goldenWeekly, tripList([impossible])])).toThrow(AssemblyError);
-    expect(() => assemble([goldenWeekly, tripList([impossible])])).toThrow(/Jun 31/);
+    expect(() => assemble(sourced([goldenWeekly, tripList([impossible])]))).toThrow(AssemblyError);
+    expect(() => assemble(sourced([goldenWeekly, tripList([impossible])]))).toThrow(/Jun 31/);
   });
 
   it('rejects a day label resolving outside the week window', () => {
@@ -646,8 +668,8 @@ describe('assemble - hard errors on undatable batches', () => {
       'Ridgewood',
     );
 
-    expect(() => assemble([goldenWeekly, tripList([outOfWeek])])).toThrow(AssemblyError);
-    expect(() => assemble([goldenWeekly, tripList([outOfWeek])])).toThrow(/Jun 10/);
+    expect(() => assemble(sourced([goldenWeekly, tripList([outOfWeek])]))).toThrow(AssemblyError);
+    expect(() => assemble(sourced([goldenWeekly, tripList([outOfWeek])]))).toThrow(/Jun 10/);
   });
 });
 
@@ -783,7 +805,7 @@ describe('assemble - headerless windows: stitching + propagation', () => {
     const window2 = tripList([dannysUnlabeled, supThaiUnlabeled]);
     const window14 = tripList([supThaiUnlabeled, wingstopUnlabeled]);
 
-    const result = assemble([goldenWeekly, window6, window2, window14]);
+    const result = assemble(sourced([goldenWeekly, window6, window2, window14]));
 
     expect(result.runs).toHaveLength(4);
     expect(result.runs.map((run) => run.earningsDate)).toEqual([
@@ -796,7 +818,9 @@ describe('assemble - headerless windows: stitching + propagation', () => {
   });
 
   it('merges a labeled and an unlabeled capture of the same row, keeping the witnessed day', () => {
-    const result = assemble([goldenWeekly, tripList([satDannys]), tripList([dannysUnlabeled])]);
+    const result = assemble(
+      sourced([goldenWeekly, tripList([satDannys]), tripList([dannysUnlabeled])]),
+    );
 
     expect(result.runs).toHaveLength(1);
     expect(result.runs[0]?.earningsDate).toBe('2026-06-06');
@@ -817,12 +841,12 @@ describe('assemble - headerless windows: stitching + propagation', () => {
       'Glendale',
     );
 
-    expect(() => assemble([goldenWeekly, tripList([satDannys]), tripList([sunDannys])])).toThrow(
-      AssemblyError,
-    );
-    expect(() => assemble([goldenWeekly, tripList([satDannys]), tripList([sunDannys])])).toThrow(
-      /disagree/,
-    );
+    expect(() =>
+      assemble(sourced([goldenWeekly, tripList([satDannys]), tripList([sunDannys])])),
+    ).toThrow(AssemblyError);
+    expect(() =>
+      assemble(sourced([goldenWeekly, tripList([satDannys]), tripList([sunDannys])])),
+    ).toThrow(/disagree/);
   });
 
   it('refuses an unwitnessed stretch, naming its bounding rows', () => {
@@ -830,9 +854,11 @@ describe('assemble - headerless windows: stitching + propagation', () => {
     const window2 = tripList([dannysUnlabeled, supThaiUnlabeled]);
     const window14 = tripList([supThaiUnlabeled, wingstopUnlabeled]);
 
-    expect(() => assemble([goldenWeekly, window2, window14])).toThrow(AssemblyError);
-    expect(() => assemble([goldenWeekly, window2, window14])).toThrow(/unwitnessed/);
-    expect(() => assemble([goldenWeekly, window2, window14])).toThrow(/5:52 PM \(Wingstop\)/);
+    expect(() => assemble(sourced([goldenWeekly, window2, window14]))).toThrow(AssemblyError);
+    expect(() => assemble(sourced([goldenWeekly, window2, window14]))).toThrow(/unwitnessed/);
+    expect(() => assemble(sourced([goldenWeekly, window2, window14]))).toThrow(
+      /5:52 PM \(Wingstop\)/,
+    );
   });
 
   it('dates rows above an in-frame header to their own day, never inheriting the header below', () => {
@@ -841,7 +867,7 @@ describe('assemble - headerless windows: stitching + propagation', () => {
     const windowSun = tripList([sunHomeFrite, sunNaruto]);
     const windowBoundary = tripList([narutoUnlabeled, satMikado, satDannys]);
 
-    const result = assemble([goldenWeekly, windowSun, windowBoundary]);
+    const result = assemble(sourced([goldenWeekly, windowSun, windowBoundary]));
 
     expect(result.runs.map((run) => run.earningsDate)).toEqual([
       '2026-06-06',
@@ -855,9 +881,9 @@ describe('assemble - headerless windows: stitching + propagation', () => {
   it('refuses a row above an in-frame header when no window witnesses its day', () => {
     const windowBoundary = tripList([narutoUnlabeled, satMikado, satDannys]);
 
-    expect(() => assemble([goldenWeekly, windowBoundary])).toThrow(AssemblyError);
-    expect(() => assemble([goldenWeekly, windowBoundary])).toThrow(/unwitnessed/);
-    expect(() => assemble([goldenWeekly, windowBoundary])).toThrow(/7:02 PM/);
+    expect(() => assemble(sourced([goldenWeekly, windowBoundary]))).toThrow(AssemblyError);
+    expect(() => assemble(sourced([goldenWeekly, windowBoundary]))).toThrow(/unwitnessed/);
+    expect(() => assemble(sourced([goldenWeekly, windowBoundary]))).toThrow(/7:02 PM/);
   });
 
   it('refuses two different witnessed days joined into one continuous stretch', () => {
@@ -890,9 +916,9 @@ describe('assemble - headerless windows: stitching + propagation', () => {
     const windowSat = tripList([satDannys, bridgeUnlabeled]);
     const windowSun = tripList([sunRaisingCanes, bridgeUnlabeled]);
 
-    expect(() => assemble([goldenWeekly, windowSat, windowSun])).toThrow(AssemblyError);
-    expect(() => assemble([goldenWeekly, windowSat, windowSun])).toThrow(/disagree/);
-    expect(() => assemble([goldenWeekly, windowSat, windowSun])).toThrow(
+    expect(() => assemble(sourced([goldenWeekly, windowSat, windowSun]))).toThrow(AssemblyError);
+    expect(() => assemble(sourced([goldenWeekly, windowSat, windowSun]))).toThrow(/disagree/);
+    expect(() => assemble(sourced([goldenWeekly, windowSat, windowSun]))).toThrow(
       /2026-06-06 and 2026-06-07/,
     );
   });
@@ -912,11 +938,9 @@ describe('assemble - immutability', () => {
   it('reads deeply frozen inputs without mutating them', () => {
     // Freeze every object down to the row level: any in-place mutation inside
     // assemble would throw a TypeError in strict mode.
-    const batch = deepFreeze([
-      goldenWeekly,
-      wedDaily,
-      tripList([wedIdealFoodBasket, wedChickFilA]),
-    ]);
+    const batch = deepFreeze(
+      sourced([goldenWeekly, wedDaily, tripList([wedIdealFoodBasket, wedChickFilA])]),
+    );
 
     expect(() => assemble(batch)).not.toThrow();
   });

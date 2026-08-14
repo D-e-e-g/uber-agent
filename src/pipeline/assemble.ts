@@ -22,6 +22,31 @@ export class AssemblyError extends Error {
   }
 }
 
+/** One extraction plus the capture file it came from, so assembly refusals
+ * can name the exact screenshot to open. */
+export interface SourcedExtraction {
+  file: string;
+  extraction: ScreenshotExtraction;
+}
+
+/** Pair extractions with their capture files (index-aligned, the extract
+ * contract: one result per image, in input order). */
+export function sourceExtractions(
+  images: readonly { file: string }[],
+  extractions: readonly ScreenshotExtraction[],
+): SourcedExtraction[] {
+  if (images.length !== extractions.length) {
+    throw new AssemblyError(
+      `capture/extraction mismatch: ${String(images.length)} images but ` +
+        `${String(extractions.length)} extractions`,
+    );
+  }
+  return images.flatMap(({ file }, index) => {
+    const extraction = extractions[index];
+    return extraction === undefined ? [] : [{ file, extraction }];
+  });
+}
+
 export interface AssemblyWarning {
   kind: 'suspected_scroll_gap';
   date: string;
@@ -547,7 +572,8 @@ function toDaySummary(daily: DailyExtraction, completedRuns: number): DaySummary
  * proven-continuous stretches, never guessed - sorted spillover-aware, with
  * suspected scroll gaps surfaced as warnings - data, not exceptions.
  */
-export function assemble(extractions: readonly ScreenshotExtraction[]): AssembledDataset {
+export function assemble(sources: readonly SourcedExtraction[]): AssembledDataset {
+  const extractions = sources.map((source) => source.extraction);
   const week = selectWeek(extractions);
   const tripLists = extractions.filter(
     (extraction): extraction is TripListExtraction => extraction.screenType === 'trip_list',

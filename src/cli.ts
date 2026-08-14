@@ -7,7 +7,7 @@ import { extractImages } from './extract/extractImages.js';
 import type { VisionAdapter } from './llm/adapter.js';
 import { AnthropicAdapter } from './llm/anthropic.js';
 import { GrokAdapter } from './llm/grok.js';
-import { assemble, type AssembledDataset } from './pipeline/assemble.js';
+import { assemble, sourceExtractions, type AssembledDataset } from './pipeline/assemble.js';
 import { reconcile, type ReconcileReport } from './pipeline/reconcile.js';
 import { formatCentsToDollars } from './money.js';
 import { loadDataStore, mergeDataset, saveDataStore } from './store/csv.js';
@@ -89,7 +89,7 @@ export interface IngestResult {
 export async function ingest(options: IngestOptions): Promise<IngestResult> {
   const images = await loadScreenshots(options.capturesDir);
   const extractions = await extractImages(options.adapter, images);
-  const dataset = assemble(extractions);
+  const dataset = assemble(sourceExtractions(images, extractions));
   const gate = reconcile(dataset.runs, dataset.days, dataset.week);
   if (gate.ok) {
     const existing = await loadDataStore(options.dataDir);
