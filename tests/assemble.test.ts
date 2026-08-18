@@ -596,6 +596,15 @@ describe('assemble - day summaries', () => {
     expect(call).toThrow(/outside the week 2026-06-01 to 2026-06-08/);
   });
 
+  it('accepts daily summaries dated exactly on weekStart and weekEnd (inclusive bounds)', () => {
+    const startDaily = dailyShot('2026-06-01', 0, 0, 0, '0.00', '0.00', '0.00', '0.00');
+    const endDaily = dailyShot('2026-06-08', 0, 0, 0, '0.00', '0.00', '0.00', '0.00');
+
+    const result = assemble(sourced([goldenWeekly, startDaily, endDaily]));
+
+    expect(result.days.map((day) => day.date)).toEqual(['2026-06-01', '2026-06-08']);
+  });
+
   it('keeps a paid customer cancel in the runs but out of the completed count', () => {
     // Golden Friday's real case: "Customer canceled" pays a fee - money that
     // must reach the day's run totals without counting as a delivery.

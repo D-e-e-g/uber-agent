@@ -1,5 +1,6 @@
 import {
   DaySummarySchema,
+  isOutsideWeek,
   RunSchema,
   WeekSummarySchema,
   type DaySummary,
@@ -191,7 +192,7 @@ function resolveDayLabel(dayLabel: string, week: WeekSummary): string {
     );
   }
 
-  if (isoDate < week.weekStart || isoDate > week.weekEnd) {
+  if (isOutsideWeek(isoDate, week)) {
     throw new AssemblyError(
       `day label "${dayLabel}" resolves to ${isoDate}, outside the week ${week.weekStart} to ${week.weekEnd}`,
     );
@@ -243,7 +244,7 @@ function selectDailies(
     // Day labels are range-checked in resolveDayLabel; daily summaries carry
     // their own date and need the same fence, or a stray capture from another
     // week flows on toward the store (review I2).
-    if (extraction.date < week.weekStart || extraction.date > week.weekEnd) {
+    if (isOutsideWeek(extraction.date, week)) {
       throw new AssemblyError(
         `daily summary in ${file} is dated ${extraction.date}, outside the week ` +
           `${week.weekStart} to ${week.weekEnd} - a stray capture from another week, ` +

@@ -137,6 +137,18 @@ export const WeekSummarySchema = z
   .refine(breakdownSumsToTotal, { message: BREAKDOWN_MESSAGE });
 export type WeekSummary = z.infer<typeof WeekSummarySchema>;
 
+/** Inclusive week membership: weekStart and weekEnd both belong to the week.
+ * Every fence (day labels, daily summaries, the reconcile gate) shares this
+ * predicate so a single boundary test guards all of them. Safe as a string
+ * comparison: isoDate zod-enforces zero-padded YYYY-MM-DD, where lexicographic
+ * order equals chronological order. */
+export function isOutsideWeek(
+  date: string,
+  week: Pick<WeekSummary, 'weekStart' | 'weekEnd'>,
+): boolean {
+  return date < week.weekStart || date > week.weekEnd;
+}
+
 // --- Per-image extraction output (what the LLM must return per screenshot) ---
 
 // dayLabel is Uber's own section header (e.g. "Fri, Jun 5") - the authority

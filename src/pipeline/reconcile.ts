@@ -1,5 +1,5 @@
 import { formatCentsToDollars } from '../money.js';
-import type { DaySummary, Run, WeekSummary } from '../schemas.js';
+import { isOutsideWeek, type DaySummary, type Run, type WeekSummary } from '../schemas.js';
 
 // Precondition: inputs are zod-parsed (schemas.ts). The schema invariants
 // (tip + toll ≤ total per run, non-negative cents everywhere) guarantee every
@@ -252,10 +252,13 @@ export function reconcile(
     .filter((date) => !knownDates.has(date))
     .sort();
 
-  const outOfWeekDays = days.filter((day) => day.date < week.weekStart || day.date > week.weekEnd);
+  const outOfWeekDates = days
+    .filter((day) => isOutsideWeek(day.date, week))
+    .map((day) => day.date)
+    .sort();
 
   const failures = [
-    ...outOfWeekDays.map((day) => dayOutsideWeekFailure(day.date, week)),
+    ...outOfWeekDates.map((date) => dayOutsideWeekFailure(date, week)),
     ...unmatchedDates.map((date) =>
       unmatchedDayFailure(date, runs.filter((run) => run.earningsDate === date).length),
     ),
