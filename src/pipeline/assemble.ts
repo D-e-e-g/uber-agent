@@ -347,12 +347,13 @@ function collectRows(
     let identityAbove: string | undefined;
     // A frame can never render one physical row twice, so an identity repeat
     // WITHIN a window is two real rows (the same-minute, same-merchant $0
-    // double-cancel) - which this identity scheme cannot represent. Refuse by
-    // name rather than silently collapse; the occurrence-indexing fix that
-    // would keep both copies is shelved on branch shelf/twin-cancel-full-fix.
-    // Pixel-identical pairs are called identical; a same-identity pair with
-    // differing pixels gets the field diff, since "identical" would be false
-    // on sight and the diff is what the driver needs to judge the capture.
+    // double-cancel) - which this identity scheme cannot represent. Twins are
+    // deliberately unsupported (driver decision 2026-08-18, rare enough to
+    // refuse): refuse by name rather than silently collapse. Pixel-identical
+    // pairs are called identical; a same-identity pair with differing pixels
+    // gets the field diff, since "identical" would be false on sight. The
+    // witnessed day header(s) ride along so a cross-day pair is recognizable
+    // from the message alone.
     const seenInWindow = new Map<string, TripListRow>();
     for (const row of tripList.rows) {
       const identity = rowIdentity(row);
@@ -360,11 +361,11 @@ function collectRows(
       if (first !== undefined) {
         const description =
           pixelKey(first) === pixelKey(row)
-            ? `two identical rows ${rowDescription(row)}`
-            : `two rows with the same identity ${rowDescription(row)} (${pixelDiff(first, row)})`;
+            ? `two identical rows ${rowDescription(row)}${dayHint(first, row)}`
+            : `two rows with the same identity ${rowDescription(row)}${dayHint(first, row)}: ` +
+              pixelDiff(first, row);
         throw new AssemblyError(
-          `one capture shows ${description} - twin same-minute rows ` +
-            `are unsupported (full fix shelved on branch shelf/twin-cancel-full-fix); ` +
+          `one capture shows ${description} - twin same-minute rows are unsupported; ` +
             `verify the capture (${captureFile(files, windowIndex)})`,
         );
       }
