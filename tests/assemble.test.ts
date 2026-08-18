@@ -367,22 +367,22 @@ describe('assemble - dedupe across capture windows', () => {
 describe('assemble - within-frame identical rows refuse', () => {
   // A frame can never render one physical row twice, so two identical rows in
   // ONE capture are two real trips (the same-minute, same-merchant $0
-  // double-cancel). Assembly cannot represent twins - the full occurrence-
-  // indexing fix is shelved on branch shelf/twin-cancel-full-fix - so it must
-  // refuse by name instead of silently collapsing them into one run.
+  // double-cancel). Twins are deliberately unsupported (driver decision
+  // 2026-08-18): refuse by name instead of silently collapsing them into one
+  // run, and show the witnessed day header(s) so a cross-day pair is
+  // recognizable from the message alone.
 
   it('refuses by name when one frame shows two pixel-identical rows', () => {
     const frame = tripList([wedIdealFoodBasket, wedDriverCancel, wedDriverCancel]);
 
     expect(() => assemble(sourced([goldenWeekly, frame]))).toThrow(AssemblyError);
     expect(() => assemble(sourced([goldenWeekly, frame]))).toThrow(
-      'one capture shows two identical rows "6:10 PM CVS" - twin same-minute rows are ' +
-        'unsupported (full fix shelved on branch shelf/twin-cancel-full-fix); ' +
-        'verify the capture (IMG_9002.PNG)',
+      'one capture shows two identical rows "6:10 PM CVS" (day: "Wed, Jun 3") - ' +
+        'twin same-minute rows are unsupported; verify the capture (IMG_9002.PNG)',
     );
   });
 
-  it('gives the cross-day twin pair the same refusal, not a capture-conflict misdiagnosis', () => {
+  it('shows both day headers when the twin pair spans a day boundary', () => {
     const thuTwin = runRow(
       'Thu, Jun 4',
       '6:10 PM',
@@ -398,9 +398,8 @@ describe('assemble - within-frame identical rows refuse', () => {
     const frame = tripList([thuTwin, wedDriverCancel]);
 
     expect(() => assemble(sourced([goldenWeekly, frame]))).toThrow(
-      'one capture shows two identical rows "6:10 PM CVS" - twin same-minute rows are ' +
-        'unsupported (full fix shelved on branch shelf/twin-cancel-full-fix); ' +
-        'verify the capture (IMG_9002.PNG)',
+      'one capture shows two identical rows "6:10 PM CVS" (day: "Thu, Jun 4" vs "Wed, Jun 3") - ' +
+        'twin same-minute rows are unsupported; verify the capture (IMG_9002.PNG)',
     );
   });
 
@@ -409,9 +408,9 @@ describe('assemble - within-frame identical rows refuse', () => {
     const frame = tripList([wedDriverCancel, nearTwin]);
 
     expect(() => assemble(sourced([goldenWeekly, frame]))).toThrow(
-      'one capture shows two rows with the same identity "6:10 PM CVS" ' +
-        '(durationSec: 312 vs 350) - twin same-minute rows are unsupported ' +
-        '(full fix shelved on branch shelf/twin-cancel-full-fix); verify the capture (IMG_9002.PNG)',
+      'one capture shows two rows with the same identity "6:10 PM CVS" (day: "Wed, Jun 3"): ' +
+        'durationSec: 312 vs 350 - twin same-minute rows are unsupported; ' +
+        'verify the capture (IMG_9002.PNG)',
     );
   });
 });
