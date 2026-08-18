@@ -17,6 +17,7 @@ export type ReconcileCheckId =
   | 'day_net_fare'
   | 'trip_count_delta'
   | 'unmatched_day'
+  | 'day_outside_week'
   | 'week_net_fare'
   | 'week_other_earnings'
   | 'week_tips'
@@ -212,6 +213,19 @@ export function reconcileWeek(days: readonly DaySummary[], week: WeekSummary): R
   return failures;
 }
 
+// An all-zero stray day moves no money checksum and widens the minute-drift
+// allowance (±days/2), so without this check it sails through the gate.
+function dayOutsideWeekFailure(date: string, week: WeekSummary): ReconcileFailure {
+  return {
+    scope: date,
+    check: 'day_outside_week',
+    expected: 0,
+    actual: 1,
+    unit: 'count',
+    message: `${date}: day summary is dated outside the week ${week.weekStart} to ${week.weekEnd} - a stray capture from another week, remove it or re-shoot the batch`,
+  };
+}
+
 function unmatchedDayFailure(date: string, runCount: number): ReconcileFailure {
   return {
     scope: date,
@@ -238,7 +252,10 @@ export function reconcile(
     .filter((date) => !knownDates.has(date))
     .sort();
 
+  const outOfWeekDays = days.filter((day) => day.date < week.weekStart || day.date > week.weekEnd);
+
   const failures = [
+    ...outOfWeekDays.map((day) => dayOutsideWeekFailure(day.date, week)),
     ...unmatchedDates.map((date) =>
       unmatchedDayFailure(date, runs.filter((run) => run.earningsDate === date).length),
     ),

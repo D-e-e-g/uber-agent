@@ -233,10 +233,23 @@ function selectWeek(sources: readonly SourcedExtraction[]): WeekSummary {
   return week;
 }
 
-function selectDailies(sources: readonly SourcedExtraction[]): DailyExtraction[] {
+function selectDailies(
+  sources: readonly SourcedExtraction[],
+  week: WeekSummary,
+): DailyExtraction[] {
   const byDate = new Map<string, { file: string; daily: DailyExtraction }>();
   for (const { file, extraction } of sources) {
     if (extraction.screenType !== 'daily_summary') continue;
+    // Day labels are range-checked in resolveDayLabel; daily summaries carry
+    // their own date and need the same fence, or a stray capture from another
+    // week flows on toward the store (review I2).
+    if (extraction.date < week.weekStart || extraction.date > week.weekEnd) {
+      throw new AssemblyError(
+        `daily summary in ${file} is dated ${extraction.date}, outside the week ` +
+          `${week.weekStart} to ${week.weekEnd} - a stray capture from another week, ` +
+          `remove it or re-shoot the batch`,
+      );
+    }
     const seen = byDate.get(extraction.date);
     if (seen === undefined) {
       byDate.set(extraction.date, { file, daily: extraction });
@@ -685,7 +698,7 @@ export function assemble(sources: readonly SourcedExtraction[]): AssembledDatase
       byDateThenTime({ date: a.date, time: a.timeLabel }, { date: b.date, time: b.timeLabel }),
     );
 
-  const days = selectDailies(sources).map((daily) =>
+  const days = selectDailies(sources, week).map((daily) =>
     toDaySummary(
       daily,
       runs.filter((run) => run.earningsDate === daily.date && run.status === 'completed').length,
