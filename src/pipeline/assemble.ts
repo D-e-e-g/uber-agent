@@ -345,8 +345,22 @@ function collectRows(
   const sameDayEdges: [string, string][] = [];
   tripLists.forEach((tripList, windowIndex) => {
     let identityAbove: string | undefined;
+    // A frame can never render one physical row twice, so an identity repeat
+    // WITHIN a window is two real trips (the same-minute, same-merchant $0
+    // double-cancel) - which this identity scheme cannot represent. Refuse by
+    // name rather than silently collapse; the occurrence-indexing fix that
+    // would keep both copies is shelved on branch shelf/twin-cancel-full-fix.
+    const seenInWindow = new Set<string>();
     for (const row of tripList.rows) {
       const identity = rowIdentity(row);
+      if (seenInWindow.has(identity)) {
+        throw new AssemblyError(
+          `one capture shows two identical rows ${rowDescription(row)} - twin same-minute trips ` +
+            `are unsupported (full fix shelved on branch shelf/twin-cancel-full-fix); ` +
+            `verify the capture (${captureFile(files, windowIndex)})`,
+        );
+      }
+      seenInWindow.add(identity);
       const seen = byIdentity.get(identity);
       if (seen === undefined) {
         byIdentity.set(identity, {
