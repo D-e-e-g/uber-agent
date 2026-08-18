@@ -657,4 +657,46 @@ describe('reconcile', () => {
     expect(scopes).toContain('2026-06-03');
     expect(scopes).toContain('2026-06-05');
   });
+
+  it('reports day_outside_week for an all-zero day dated outside the week', () => {
+    // Review I2 probe: an all-zero stray day moves no money checksum and
+    // WIDENS the minute-drift allowance (±days/2), so the gate said ok:true.
+    const strayZeroDay = day('2026-07-30', 'Thu', 0, 0, 0, 0, '0.0', '0.0', '0.0', '0.0');
+
+    const report = reconcile(
+      [...wednesdayRuns, ...fridayRuns],
+      [wednesday, friday, strayZeroDay],
+      wedFriWeek,
+    );
+
+    expect(report.ok).toBe(false);
+    expect(byCheck(report.failures, 'day_outside_week')).toMatchObject({
+      scope: '2026-07-30',
+      unit: 'count',
+      expected: 0,
+      actual: 1,
+    });
+    expect(byCheck(report.failures, 'day_outside_week')?.message).toMatch(
+      /outside the week 2026-06-03 to 2026-06-06/,
+    );
+  });
+
+  it('does not flag day summaries on the inclusive week boundaries as outside', () => {
+    const boundaryWeek = week(
+      '2026-06-02',
+      '2026-06-05',
+      714,
+      640,
+      18,
+      '230.28',
+      '35.23',
+      '54.46',
+      '319.97',
+      0,
+    );
+
+    const report = reconcile([], [tuesday, wednesday, friday], boundaryWeek);
+
+    expect(byCheck(report.failures, 'day_outside_week')).toBeUndefined();
+  });
 });

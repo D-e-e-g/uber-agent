@@ -583,6 +583,19 @@ describe('assemble - day summaries', () => {
     expect(() => assemble(sourced([goldenWeekly, wedDaily, conflicting]))).toThrow(/2026-06-03/);
   });
 
+  it('refuses a daily summary dated outside the week, naming the capture file', () => {
+    // Review I2: a stray daily from another week (all-zero, so no checksum
+    // moves) must refuse at assembly instead of flowing on toward the store.
+    const strayDaily = dailyShot('2026-07-30', 0, 0, 0, '0.00', '0.00', '0.00', '0.00');
+
+    const call = () => assemble(sourced([goldenWeekly, wedDaily, strayDaily]));
+
+    expect(call).toThrow(AssemblyError);
+    expect(call).toThrow(/IMG_9003\.PNG/);
+    expect(call).toThrow(/2026-07-30/);
+    expect(call).toThrow(/outside the week 2026-06-01 to 2026-06-08/);
+  });
+
   it('keeps a paid customer cancel in the runs but out of the completed count', () => {
     // Golden Friday's real case: "Customer canceled" pays a fee - money that
     // must reach the day's run totals without counting as a delivery.
