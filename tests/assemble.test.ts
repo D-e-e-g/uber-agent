@@ -376,7 +376,7 @@ describe('assemble - within-frame identical rows refuse', () => {
 
     expect(() => assemble(sourced([goldenWeekly, frame]))).toThrow(AssemblyError);
     expect(() => assemble(sourced([goldenWeekly, frame]))).toThrow(
-      'one capture shows two identical rows "6:10 PM CVS" - twin same-minute trips are ' +
+      'one capture shows two identical rows "6:10 PM CVS" - twin same-minute rows are ' +
         'unsupported (full fix shelved on branch shelf/twin-cancel-full-fix); ' +
         'verify the capture (IMG_9002.PNG)',
     );
@@ -398,9 +398,20 @@ describe('assemble - within-frame identical rows refuse', () => {
     const frame = tripList([thuTwin, wedDriverCancel]);
 
     expect(() => assemble(sourced([goldenWeekly, frame]))).toThrow(
-      'one capture shows two identical rows "6:10 PM CVS" - twin same-minute trips are ' +
+      'one capture shows two identical rows "6:10 PM CVS" - twin same-minute rows are ' +
         'unsupported (full fix shelved on branch shelf/twin-cancel-full-fix); ' +
         'verify the capture (IMG_9002.PNG)',
+    );
+  });
+
+  it('names the differing fields when the same-identity pair is not pixel-identical', () => {
+    const nearTwin = { ...wedDriverCancel, durationSec: 350 };
+    const frame = tripList([wedDriverCancel, nearTwin]);
+
+    expect(() => assemble(sourced([goldenWeekly, frame]))).toThrow(
+      'one capture shows two rows with the same identity "6:10 PM CVS" ' +
+        '(durationSec: 312 vs 350) - twin same-minute rows are unsupported ' +
+        '(full fix shelved on branch shelf/twin-cancel-full-fix); verify the capture (IMG_9002.PNG)',
     );
   });
 });
