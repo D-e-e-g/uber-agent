@@ -346,21 +346,29 @@ function collectRows(
   tripLists.forEach((tripList, windowIndex) => {
     let identityAbove: string | undefined;
     // A frame can never render one physical row twice, so an identity repeat
-    // WITHIN a window is two real trips (the same-minute, same-merchant $0
+    // WITHIN a window is two real rows (the same-minute, same-merchant $0
     // double-cancel) - which this identity scheme cannot represent. Refuse by
     // name rather than silently collapse; the occurrence-indexing fix that
     // would keep both copies is shelved on branch shelf/twin-cancel-full-fix.
-    const seenInWindow = new Set<string>();
+    // Pixel-identical pairs are called identical; a same-identity pair with
+    // differing pixels gets the field diff, since "identical" would be false
+    // on sight and the diff is what the driver needs to judge the capture.
+    const seenInWindow = new Map<string, TripListRow>();
     for (const row of tripList.rows) {
       const identity = rowIdentity(row);
-      if (seenInWindow.has(identity)) {
+      const first = seenInWindow.get(identity);
+      if (first !== undefined) {
+        const description =
+          pixelKey(first) === pixelKey(row)
+            ? `two identical rows ${rowDescription(row)}`
+            : `two rows with the same identity ${rowDescription(row)} (${pixelDiff(first, row)})`;
         throw new AssemblyError(
-          `one capture shows two identical rows ${rowDescription(row)} - twin same-minute trips ` +
+          `one capture shows ${description} - twin same-minute rows ` +
             `are unsupported (full fix shelved on branch shelf/twin-cancel-full-fix); ` +
             `verify the capture (${captureFile(files, windowIndex)})`,
         );
       }
-      seenInWindow.add(identity);
+      seenInWindow.set(identity, row);
       const seen = byIdentity.get(identity);
       if (seen === undefined) {
         byIdentity.set(identity, {
