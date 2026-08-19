@@ -681,6 +681,115 @@ describe('reconcile', () => {
     );
   });
 
+  it('reports day_outside_week for a day dated before the week, not just after', () => {
+    // Mutation audit: every prior stray-day fixture was dated AFTER the week,
+    // leaving the date < weekStart half of the fence unexercised.
+    const strayEarly = day('2026-05-15', 'Fri', 0, 0, 0, 0, '0.0', '0.0', '0.0', '0.0');
+
+    const report = reconcile([], [wednesday, friday, strayEarly], wedFriWeek);
+
+    expect(byCheck(report.failures, 'day_outside_week')).toMatchObject({ scope: '2026-05-15' });
+  });
+
+  it('lists day_outside_week and unmatched_day failures in date order', () => {
+    const strayLate = day('2026-07-30', 'Thu', 0, 0, 0, 0, '0.0', '0.0', '0.0', '0.0');
+    const strayEarly = day('2026-05-15', 'Fri', 0, 0, 0, 0, '0.0', '0.0', '0.0', '0.0');
+    const orphan = (date: string) =>
+      run(
+        date,
+        '1:00 PM',
+        'Gopuff (Astoria)',
+        'EATS',
+        20,
+        2,
+        '10.0',
+        '0.0',
+        '0.0',
+        'completed',
+        'Astoria',
+      );
+
+    const report = reconcile(
+      [...wednesdayRuns, ...fridayRuns, orphan('2026-06-07'), orphan('2026-06-04')],
+      [wednesday, friday, strayLate, strayEarly],
+      wedFriWeek,
+    );
+
+    const scopesOf = (check: ReconcileCheckId) =>
+      report.failures.filter((failure) => failure.check === check).map((failure) => failure.scope);
+    expect(scopesOf('day_outside_week')).toEqual(['2026-05-15', '2026-07-30']);
+    expect(scopesOf('unmatched_day')).toEqual(['2026-06-04', '2026-06-07']);
+  });
+
+  it('names all four week money check ids and the week scope when every field mismatches', () => {
+    const inflated = week(
+      '2026-06-03',
+      '2026-06-06',
+      800,
+      700,
+      25,
+      '231.28',
+      '36.23',
+      '55.46',
+      '322.97',
+      0,
+    );
+
+    const report = reconcile([...wednesdayRuns, ...fridayRuns], [wednesday, friday], inflated);
+
+    const weekChecks = ['week_net_fare', 'week_other_earnings', 'week_tips', 'week_total'] as const;
+    for (const check of weekChecks) {
+      expect(byCheck(report.failures, check)).toBeDefined();
+    }
+    expect(byCheck(report.failures, 'week_total')?.scope).toBe('week 2026-06-03 to 2026-06-06');
+  });
+
+  it('gives every failure a message that names its scope', () => {
+    // The driver reads refusal messages directly - a blank or scope-less
+    // message would make a failing gate undebuggable.
+    const strayZero = day('2026-07-30', 'Thu', 0, 0, 0, 0, '0.0', '0.0', '0.0', '0.0');
+    const orphan = run(
+      '2026-06-09',
+      '1:00 PM',
+      'Gopuff (Astoria)',
+      'EATS',
+      20,
+      2,
+      '10.0',
+      '0.0',
+      '0.0',
+      'completed',
+      'Astoria',
+    );
+    const inflate = (row: Run): Run =>
+      RunSchema.parse({ ...row, totalCents: row.totalCents + 100 });
+    const badWednesday = wednesdayRuns.map((row, index) => (index === 0 ? inflate(row) : row));
+    const offWeek = week(
+      '2026-06-03',
+      '2026-06-06',
+      800,
+      700,
+      25,
+      '231.28',
+      '36.23',
+      '55.46',
+      '322.97',
+      0,
+    );
+
+    const report = reconcile(
+      [...badWednesday, ...fridayRuns, orphan],
+      [wednesday, friday, strayZero],
+      offWeek,
+    );
+
+    expect(report.failures.length).toBeGreaterThan(6);
+    for (const failure of report.failures) {
+      expect(failure.message).toContain(failure.scope);
+      expect(failure.message.length).toBeGreaterThan(failure.scope.length);
+    }
+  });
+
   it('does not flag day summaries on the inclusive week boundaries as outside', () => {
     const boundaryWeek = week(
       '2026-06-02',

@@ -102,6 +102,8 @@ describe('RunSchema', () => {
     ['US-style date', { earningsDate: '06/02/2026' }],
     ['24h clock time', { startTime: '16:18' }],
     ['lowercase meridiem', { startTime: '4:18 pm' }],
+    ['trailing junk after clock time', { startTime: '4:18 PM EST' }],
+    ['leading junk before clock time', { startTime: 'ETA 4:18 PM' }],
     ['unknown status', { status: 'canceled' }],
     ['fractional cents', { totalCents: 18.01 }],
     ['negative cents', { tipCents: -1 }],

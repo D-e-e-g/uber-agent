@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { formatCentsToDollars, parseDollarsToCents } from '../src/money.js';
+import {
+  formatCentsToDisplayDollars,
+  formatCentsToDollars,
+  parseDollarsToCents,
+} from '../src/money.js';
 
 describe('parseDollarsToCents', () => {
   it('parses plain dollar-decimal strings as stored in the golden CSVs', () => {
@@ -13,6 +17,13 @@ describe('parseDollarsToCents', () => {
     expect(parseDollarsToCents('$28.87')).toBe(2887);
     expect(parseDollarsToCents('1,150.88')).toBe(115088);
     expect(parseDollarsToCents('$1,150.88')).toBe(115088);
+  });
+
+  it('parses multi-group and two-digit-lead thousands commas', () => {
+    // Mutation audit: both regex quantifiers on the comma grouping were
+    // unpinned - no test used more than one comma group.
+    expect(parseDollarsToCents('1,234,567.89')).toBe(123456789);
+    expect(parseDollarsToCents('12,345')).toBe(1234500);
   });
 
   it('parses whole-dollar amounts', () => {
@@ -76,4 +87,21 @@ describe('formatCentsToDollars', () => {
       expect(formatCentsToDollars(parseDollarsToCents(original))).toBe(original);
     }
   });
+});
+
+describe('formatCentsToDisplayDollars', () => {
+  it('always renders two decimals, matching the app screen', () => {
+    expect(formatCentsToDisplayDollars(1250)).toBe('12.50');
+    expect(formatCentsToDisplayDollars(0)).toBe('0.00');
+    expect(formatCentsToDisplayDollars(1801)).toBe('18.01');
+  });
+
+  it.each([12.5, -1, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1])(
+    'rejects non-integer, negative, or unsafe cents: %d',
+    (bad) => {
+      // Mutation audit: this guard could be deleted outright and no test
+      // noticed - only the CSV formatter's twin guard was pinned.
+      expect(() => formatCentsToDisplayDollars(bad)).toThrow();
+    },
+  );
 });
