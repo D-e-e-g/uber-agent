@@ -1,3 +1,4 @@
+import { ZodError } from 'zod';
 import {
   DaySummarySchema,
   isOutsideWeek,
@@ -211,6 +212,25 @@ function captureFiles(files: readonly string[], windows: Iterable<number>): stri
     .join(', ');
 }
 
+/** Parse a weekly extraction into the storage shape, refusing with capture
+ * context instead of leaking a raw ZodError. Only reachable by data that
+ * bypassed extraction validation (e.g. a cache entry written under an older,
+ * looser schema) - fresh misreads are already refused and retried upstream. */
+function parseWeekSummary(source: SourcedExtraction): WeekSummary {
+  try {
+    return WeekSummarySchema.parse(source.extraction);
+  } catch (error) {
+    const reason =
+      error instanceof ZodError
+        ? error.issues.map((issue) => issue.message).join('; ')
+        : String(error);
+    throw new AssemblyError(
+      `weekly summary in ${source.file} fails validation (${reason}) - ` +
+        `stale cache entry or misread, re-shoot the weekly screen`,
+    );
+  }
+}
+
 function selectWeek(sources: readonly SourcedExtraction[]): WeekSummary {
   const weeklies = sources.filter(
     (source): source is SourcedExtraction & { extraction: WeeklyExtraction } =>
@@ -222,9 +242,9 @@ function selectWeek(sources: readonly SourcedExtraction[]): WeekSummary {
       'batch has no weekly summary - day labels cannot be dated and the week cannot be built',
     );
   }
-  const week = WeekSummarySchema.parse(first.extraction);
+  const week = parseWeekSummary(first);
   for (const other of rest) {
-    if (canonical(WeekSummarySchema.parse(other.extraction)) !== canonical(week)) {
+    if (canonical(parseWeekSummary(other)) !== canonical(week)) {
       throw new AssemblyError(
         `conflicting weekly summaries for ${week.weekStart} to ${week.weekEnd} ` +
           `(${first.file} vs ${other.file}) - re-shoot the weekly screen`,

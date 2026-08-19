@@ -252,7 +252,11 @@ describe('ScreenshotExtractionSchema', () => {
   });
 
   it('rejects a weekly extraction whose weekStart equals weekEnd', () => {
-    const collapsed = { ...goldenWeek, screenType: 'weekly_summary', weekEnd: goldenWeek.weekStart };
+    const collapsed = {
+      ...goldenWeek,
+      screenType: 'weekly_summary',
+      weekEnd: goldenWeek.weekStart,
+    };
     expect(ScreenshotExtractionSchema.safeParse(collapsed).success).toBe(false);
   });
 

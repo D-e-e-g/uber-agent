@@ -4,7 +4,24 @@ export const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 // Uber renders clock times as "4:18 PM" - no leading zero, uppercase meridiem.
 export const CLOCK_TIME_PATTERN = /^(?:1[0-2]|[1-9]):[0-5]\d [AP]M$/;
 
-const isoDate = z.string().regex(ISO_DATE_PATTERN, 'expected YYYY-MM-DD');
+/** JS Date silently rolls impossible dates over (2026-02-31 -> Mar 3) instead
+ * of failing, which would hand downstream weekday checks a plausible-looking
+ * date - so every date field must round-trip to the same month and day. */
+function isRealCalendarDate(value: string): boolean {
+  const month = Number(value.slice(5, 7));
+  const dayOfMonth = Number(value.slice(8, 10));
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return (
+    !Number.isNaN(parsed.getTime()) &&
+    parsed.getUTCMonth() + 1 === month &&
+    parsed.getUTCDate() === dayOfMonth
+  );
+}
+
+const isoDate = z
+  .string()
+  .regex(ISO_DATE_PATTERN, 'expected YYYY-MM-DD')
+  .refine(isRealCalendarDate, { message: 'not a real calendar date' });
 const clockTime = z.string().regex(CLOCK_TIME_PATTERN, 'expected h:MM AM/PM');
 const cents = z.number().int().nonnegative();
 const wholeMinutes = z.number().int().nonnegative();
@@ -66,6 +83,13 @@ const BREAKDOWN_MESSAGE = 'net fare + other earnings + tip must equal total';
 type MinuteFields = { onlineMin: number; activeMin: number };
 const activeWithinOnline = (s: MinuteFields) => s.activeMin <= s.onlineMin;
 const ACTIVE_WITHIN_ONLINE_MESSAGE = 'active minutes cannot exceed online minutes';
+
+// Shared by the storage AND extraction weekly schemas: a swapped-dates misread
+// must be refused at extraction time (so it is retried, not cached as good),
+// not first at assembly.
+type WeekBounds = { weekStart: string; weekEnd: string };
+const weekEndsAfterStart = (week: WeekBounds) => week.weekStart < week.weekEnd;
+const WEEK_ORDER_MESSAGE = 'week must end after it starts';
 
 // Fields shared by a stored run row and a trip-list extraction row.
 // tollCents: the row's own "$X.XX Toll" line, a reimbursement already inside
@@ -130,9 +154,7 @@ export const WeekSummarySchema = z
     points: wholeCount,
     ...summaryMoneyFields,
   })
-  .refine((week) => week.weekStart < week.weekEnd, {
-    message: 'week must end after it starts',
-  })
+  .refine(weekEndsAfterStart, { message: WEEK_ORDER_MESSAGE })
   .refine(activeWithinOnline, { message: ACTIVE_WITHIN_ONLINE_MESSAGE })
   .refine(breakdownSumsToTotal, { message: BREAKDOWN_MESSAGE });
 export type WeekSummary = z.infer<typeof WeekSummarySchema>;
@@ -220,6 +242,7 @@ const WeeklySummaryExtractionSchema = z
     points: wholeCount,
     ...summaryMoneyFields,
   })
+  .refine(weekEndsAfterStart, { message: WEEK_ORDER_MESSAGE })
   .refine(activeWithinOnline, { message: ACTIVE_WITHIN_ONLINE_MESSAGE })
   .refine(breakdownSumsToTotal, { message: BREAKDOWN_MESSAGE });
 
