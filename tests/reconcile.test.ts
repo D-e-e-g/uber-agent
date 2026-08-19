@@ -783,7 +783,22 @@ describe('reconcile', () => {
       offWeek,
     );
 
-    expect(report.failures.length).toBeGreaterThan(6);
+    const checksSeen = new Set(report.failures.map((failure) => failure.check));
+    expect(checksSeen).toEqual(
+      new Set([
+        'day_outside_week',
+        'unmatched_day',
+        'day_total',
+        'day_net_fare',
+        'week_net_fare',
+        'week_other_earnings',
+        'week_tips',
+        'week_total',
+        'week_trip_count',
+        'week_online_min',
+        'week_active_min',
+      ]),
+    );
     for (const failure of report.failures) {
       expect(failure.message).toContain(failure.scope);
       expect(failure.message.length).toBeGreaterThan(failure.scope.length);

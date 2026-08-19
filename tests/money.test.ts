@@ -61,6 +61,17 @@ describe('parseDollarsToCents', () => {
   });
 });
 
+// Shared guard table: both formatters carry the identical guard, and a case
+// added here covers both twins - the display formatter's guard once went
+// untested precisely because the tables were separate.
+const INVALID_CENTS_CASES = [
+  12.5,
+  -1,
+  Number.NaN,
+  Number.POSITIVE_INFINITY,
+  Number.MAX_SAFE_INTEGER + 1,
+];
+
 describe('formatCentsToDollars', () => {
   it('formats two-decimal amounts', () => {
     expect(formatCentsToDollars(1801)).toBe('18.01');
@@ -75,12 +86,9 @@ describe('formatCentsToDollars', () => {
     expect(formatCentsToDollars(0)).toBe('0.0');
   });
 
-  it.each([12.5, -1, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1])(
-    'rejects non-integer, negative, or unsafe cents: %d',
-    (bad) => {
-      expect(() => formatCentsToDollars(bad)).toThrow();
-    },
-  );
+  it.each(INVALID_CENTS_CASES)('rejects non-integer, negative, or unsafe cents: %d', (bad) => {
+    expect(() => formatCentsToDollars(bad)).toThrow();
+  });
 
   it('round-trips every golden CSV formatting shape', () => {
     for (const original of ['18.01', '166.1', '0.0', '5.0', '1150.88']) {
@@ -96,12 +104,9 @@ describe('formatCentsToDisplayDollars', () => {
     expect(formatCentsToDisplayDollars(1801)).toBe('18.01');
   });
 
-  it.each([12.5, -1, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1])(
-    'rejects non-integer, negative, or unsafe cents: %d',
-    (bad) => {
-      // Mutation audit: this guard could be deleted outright and no test
-      // noticed - only the CSV formatter's twin guard was pinned.
-      expect(() => formatCentsToDisplayDollars(bad)).toThrow();
-    },
-  );
+  it.each(INVALID_CENTS_CASES)('rejects non-integer, negative, or unsafe cents: %d', (bad) => {
+    // Mutation audit: this guard could be deleted outright and no test
+    // noticed - only the CSV formatter's twin guard was pinned.
+    expect(() => formatCentsToDisplayDollars(bad)).toThrow();
+  });
 });
