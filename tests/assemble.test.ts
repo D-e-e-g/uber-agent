@@ -1051,6 +1051,30 @@ describe('assemble - errors name the offending capture files', () => {
     expect(call).toThrow(/IMG_4001\.PNG vs IMG_4002\.PNG/);
   });
 
+  it('wraps an invalid weekly extraction in AssemblyError naming the capture file, not a bare ZodError', () => {
+    // Review I3: a poisoned cache entry written before the extraction schema
+    // gained the week-order refinement bypasses weeklyShot's parse. Assembly
+    // must refuse with capture context, not leak a raw ZodError.
+    const reversedWeekly: ScreenshotExtraction = {
+      screenType: 'weekly_summary',
+      weekStart: '2026-06-08',
+      weekEnd: '2026-06-01',
+      onlineMin: 2419,
+      activeMin: 2234,
+      uberTripCount: 69,
+      points: 214,
+      netFareCents: 94660,
+      otherEarningsCents: 3523,
+      tipCents: 16905,
+      totalCents: 115088,
+    };
+
+    const call = () => assemble([src('IMG_4001.PNG', reversedWeekly)]);
+
+    expect(call).toThrow(AssemblyError);
+    expect(call).toThrow(/IMG_4001\.PNG/);
+  });
+
   it('names both capture files when daily summaries conflict', () => {
     const conflicting = dailyShot('2026-06-03', 296, 273, 9, '99.67', '28.87', '37.56', '166.10');
     const call = () =>

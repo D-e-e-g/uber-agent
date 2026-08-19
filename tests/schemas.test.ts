@@ -238,6 +238,24 @@ describe('ScreenshotExtractionSchema', () => {
     expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(true);
   });
 
+  it('rejects a weekly extraction whose week ends before it starts - parity with the storage schema', () => {
+    // Review I3: this refinement existed only on the storage WeekSummarySchema,
+    // so a swapped-dates misread passed extraction validation, skipped the
+    // retry loop, and was written to the paid cache as good.
+    const reversed = {
+      ...goldenWeek,
+      screenType: 'weekly_summary',
+      weekStart: '2026-06-08',
+      weekEnd: '2026-06-01',
+    };
+    expect(ScreenshotExtractionSchema.safeParse(reversed).success).toBe(false);
+  });
+
+  it('rejects a weekly extraction whose weekStart equals weekEnd', () => {
+    const collapsed = { ...goldenWeek, screenType: 'weekly_summary', weekEnd: goldenWeek.weekStart };
+    expect(ScreenshotExtractionSchema.safeParse(collapsed).success).toBe(false);
+  });
+
   it('rejects an unknown screen type', () => {
     expect(ScreenshotExtractionSchema.safeParse({ screenType: 'map_view' }).success).toBe(false);
   });
@@ -272,6 +290,50 @@ describe('ScreenshotExtractionSchema', () => {
       totalCents: 15388,
     };
     expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(false);
+  });
+});
+
+describe('isoDate real-calendar guard', () => {
+  it('rejects impossible calendar dates that JS Date would roll over', () => {
+    // Review I4 probe: '2026-02-31' was ACCEPTED; Date rolls it to Mar 3,
+    // handing downstream weekday checks a plausible-looking date.
+    const impossible = [
+      '2026-02-31',
+      '2026-06-31',
+      '2026-02-29',
+      '2026-13-05',
+      '2026-00-15',
+      '2026-01-00',
+    ];
+    for (const date of impossible) {
+      expect(DaySummarySchema.safeParse({ ...goldenDay, date }).success).toBe(false);
+    }
+  });
+
+  it('guards every date field built on the shared primitive, not just day summaries', () => {
+    expect(RunSchema.safeParse({ ...goldenRun, earningsDate: '2026-02-31' }).success).toBe(false);
+    expect(WeekSummarySchema.safeParse({ ...goldenWeek, weekEnd: '2026-06-31' }).success).toBe(
+      false,
+    );
+    expect(
+      ScreenshotExtractionSchema.safeParse({
+        ...goldenDay,
+        screenType: 'daily_summary',
+        date: '2026-02-30',
+      }).success,
+    ).toBe(false);
+    expect(
+      ScreenshotExtractionSchema.safeParse({
+        ...goldenWeek,
+        screenType: 'weekly_summary',
+        weekStart: '2026-02-30',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('still accepts the real leap day', () => {
+    const leapDay = { ...goldenDay, date: '2024-02-29', dayOfWeek: 'Thu' };
+    expect(DaySummarySchema.safeParse(leapDay).success).toBe(true);
   });
 });
 
