@@ -34,6 +34,10 @@ __pycache__/
 .cache/
 coverage/
 
+# Stryker mutation testing - sandbox and reports (incremental cache included)
+.stryker-tmp/
+reports/
+
 # Lavish review artifacts (session-local HTML explainers)
 .lavish/
 

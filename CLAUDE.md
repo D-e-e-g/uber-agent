@@ -11,3 +11,11 @@ Tactical agent docs (PRD, plans, research, codemaps, diagrams) live in the **age
 - `../uber-agent-workspace/research/capture-findings.md` - capture/ingestion implementation notes (the "how").
 
 Scope, constraints, and current status live in the PRD - not here.
+
+## Testing conventions
+
+- Mutation verification = targeted Stryker runs (`npx stryker run --mutate <file>`
+  or `npm run test:mutation` for the full audit) - never hand-edit source to
+  plant mutants. TDD (`npm test`) is the fast inner loop; Stryker is the
+  periodic audit. Survived mutants are triaged into either a new test or a
+  documented acceptance (equivalent mutants exist; 100% score is not the goal).
