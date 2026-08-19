@@ -34,9 +34,10 @@ __pycache__/
 .cache/
 coverage/
 
-# Stryker mutation testing - sandbox and reports (incremental cache included)
-.stryker-tmp/
-reports/
+# Stryker mutation testing - sandbox and reports (incremental cache included);
+# anchored to the repo root so a future src/reports/ would still be tracked
+/.stryker-tmp/
+/reports/
 
 # Lavish review artifacts (session-local HTML explainers)
 .lavish/

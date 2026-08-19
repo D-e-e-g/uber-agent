@@ -31,5 +31,8 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.110.0",
     "zod": "^4.4.3"
+  },
+  "overrides": {
+    "qs": "^6.15.2"
   }
 }
