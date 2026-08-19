@@ -2,6 +2,7 @@ import { ZodError } from 'zod';
 import {
   DaySummarySchema,
   isOutsideWeek,
+  isRealCalendarDate,
   RunSchema,
   WeekSummarySchema,
   type DaySummary,
@@ -175,14 +176,10 @@ function resolveDayLabel(dayLabel: string, week: WeekSummary): string {
   const isoDate = `${String(year)}-${pad2(month)}-${pad2(dayOfMonth)}`;
 
   // JS Date rolls impossible days over (Jun 31 → Jul 1) instead of failing,
-  // which could hand the weekday check a "matching" rolled-over date - so the
-  // constructed date must round-trip to the same month and day.
-  const parsed = new Date(`${isoDate}T00:00:00Z`);
-  if (
-    Number.isNaN(parsed.getTime()) ||
-    parsed.getUTCMonth() + 1 !== month ||
-    parsed.getUTCDate() !== dayOfMonth
-  ) {
+  // and rollover preserves weekday continuity - so the weekday check alone
+  // cannot catch it. This date is constructed here, never zod-parsed, so it
+  // needs its own round-trip check (shared with the isoDate primitive).
+  if (!isRealCalendarDate(isoDate)) {
     throw new AssemblyError(`day label "${dayLabel}" is not a real calendar date`);
   }
 
@@ -222,7 +219,11 @@ function parseWeekSummary(source: SourcedExtraction): WeekSummary {
   } catch (error) {
     const reason =
       error instanceof ZodError
-        ? error.issues.map((issue) => issue.message).join('; ')
+        ? error.issues
+            .map((issue) =>
+              issue.path.length ? `${issue.path.join('.')}: ${issue.message}` : issue.message,
+            )
+            .join('; ')
         : String(error);
     throw new AssemblyError(
       `weekly summary in ${source.file} fails validation (${reason}) - ` +

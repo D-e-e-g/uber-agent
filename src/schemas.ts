@@ -6,8 +6,11 @@ export const CLOCK_TIME_PATTERN = /^(?:1[0-2]|[1-9]):[0-5]\d [AP]M$/;
 
 /** JS Date silently rolls impossible dates over (2026-02-31 -> Mar 3) instead
  * of failing, which would hand downstream weekday checks a plausible-looking
- * date - so every date field must round-trip to the same month and day. */
-function isRealCalendarDate(value: string): boolean {
+ * date - so every date field must round-trip to the same month and day.
+ * Exported for assembly's day-label guard, which constructs date strings that
+ * never pass through this module's schemas. Total on strings: any garbage
+ * input yields NaN comparisons and returns false. */
+export function isRealCalendarDate(value: string): boolean {
   const month = Number(value.slice(5, 7));
   const dayOfMonth = Number(value.slice(8, 10));
   const parsed = new Date(`${value}T00:00:00Z`);
