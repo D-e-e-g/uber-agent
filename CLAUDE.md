@@ -19,6 +19,3 @@ Scope, constraints, and current status live in the PRD - not here.
   existing green tests were guarding (typically at code review's prompting).
   Plant one deliberate bug on a FULLY COMMITTED tree, run the suite bare,
   confirm the expected tests fail, restore with `git checkout <file>`.
-- StrykerJS is installed but DORMANT - a one-time baseline exists (see the
-  workspace reports/mutation-baseline.md). `npm run test:mutation` is NOT part
-  of the development cadence; do not run it unprompted.

@@ -10,14 +10,11 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "coverage": "vitest run --coverage",
-    "test:mutation": "stryker run",
     "lint": "eslint .",
     "format": "prettier --write ."
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@stryker-mutator/core": "^10.0.0",
-    "@stryker-mutator/vitest-runner": "^10.0.0",
     "@types/node": "^26.1.0",
     "@vitest/coverage-v8": "^4.1.9",
     "eslint": "^10.6.0",
@@ -31,8 +28,5 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.110.0",
     "zod": "^4.4.3"
-  },
-  "overrides": {
-    "qs": "^6.15.2"
   }
 }
