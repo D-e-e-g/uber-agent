@@ -1075,6 +1075,29 @@ describe('assemble - errors name the offending capture files', () => {
     expect(call).toThrow(/IMG_4001\.PNG/);
   });
 
+  it('names the offending field in the wrapped validation reason', () => {
+    // Two fields can fail with identically-worded issues; the reason must say
+    // WHICH field (review LOW: path-prefixed issue messages).
+    const impossibleWeekly: ScreenshotExtraction = {
+      screenType: 'weekly_summary',
+      weekStart: '2026-02-31',
+      weekEnd: '2026-06-08',
+      onlineMin: 2419,
+      activeMin: 2234,
+      uberTripCount: 69,
+      points: 214,
+      netFareCents: 94660,
+      otherEarningsCents: 3523,
+      tipCents: 16905,
+      totalCents: 115088,
+    };
+
+    const call = () => assemble([src('IMG_4001.PNG', impossibleWeekly)]);
+
+    expect(call).toThrow(AssemblyError);
+    expect(call).toThrow(/weekStart: not a real calendar date/);
+  });
+
   it('names both capture files when daily summaries conflict', () => {
     const conflicting = dailyShot('2026-06-03', 296, 273, 9, '99.67', '28.87', '37.56', '166.10');
     const call = () =>
