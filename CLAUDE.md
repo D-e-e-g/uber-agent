@@ -14,8 +14,11 @@ Scope, constraints, and current status live in the PRD - not here.
 
 ## Testing conventions
 
-- Mutation verification = targeted Stryker runs (`npx stryker run --mutate <file>`
-  or `npm run test:mutation` for the full audit) - never hand-edit source to
-  plant mutants. TDD (`npm test`) is the fast inner loop; Stryker is the
-  periodic audit. Survived mutants are triaged into either a new test or a
-  documented acceptance (equivalent mutants exist; 100% score is not the goal).
+- TDD (`npm test`, bare, exit code read directly) is the whole cadence.
+- Mutation checks are MANUAL and rare: only when a refactor moves logic that
+  existing green tests were guarding (typically at code review's prompting).
+  Plant one deliberate bug on a FULLY COMMITTED tree, run the suite bare,
+  confirm the expected tests fail, restore with `git checkout <file>`.
+- StrykerJS is installed but DORMANT - a one-time baseline exists (see the
+  workspace reports/mutation-baseline.md). `npm run test:mutation` is NOT part
+  of the development cadence; do not run it unprompted.
