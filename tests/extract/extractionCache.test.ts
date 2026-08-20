@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { VisionAdapter } from '../../src/llm/adapter.js';
-import { extractImagesWithCache } from '../../src/eval/extractionCache.js';
+import { extractImagesWithCache } from '../../src/extract/extractionCache.js';
 
 // The cache exists so repeated golden-eval runs only pay the LLM for images
 // whose extraction is not already on disk for this exact model + prompts.

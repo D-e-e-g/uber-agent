@@ -2,7 +2,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadScreenshots, resolveCaptureTarget } from './captures.js';
 import { LLM_MODEL } from './config.js';
-import { extractImagesWithCache } from './eval/extractionCache.js';
+import { extractImagesWithCache } from './extract/extractionCache.js';
 import { evalGolden } from './eval/golden.js';
 import type { VisionAdapter } from './llm/adapter.js';
 import { AnthropicAdapter } from './llm/anthropic.js';

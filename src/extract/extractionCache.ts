@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { extractImages, type ScreenshotImage } from '../extract/extractImages.js';
-import { EXTRACTION_SYSTEM_PROMPT, EXTRACTION_USER_PROMPT } from '../extract/prompts.js';
+import { extractImages, type ScreenshotImage } from './extractImages.js';
+import { EXTRACTION_SYSTEM_PROMPT, EXTRACTION_USER_PROMPT } from './prompts.js';
 import type { AdapterMessage, VisionAdapter } from '../llm/adapter.js';
 import { ScreenshotExtractionSchema, type ScreenshotExtraction } from '../schemas.js';
 
-// Disk cache of validated extractions so repeated golden-eval runs only pay
-// the LLM for images not yet extracted under this exact model + prompts. The
-// key hashes model + both prompts + image bytes: any prompt iteration or
-// model swap invalidates every entry by construction.
+// Disk cache of validated extractions shared by ingest, extract, show-cache,
+// and eval-golden: a repeated run only pays the LLM for images not yet
+// extracted under this exact model + prompts. The key hashes model + both
+// prompts + image bytes: any prompt iteration or model swap invalidates
+// every entry by construction.
 
 export interface ExtractionCacheOptions {
   cacheDir: string;

@@ -6,7 +6,7 @@ import { assemble, sourceExtractions } from '../pipeline/assemble.js';
 import { reconcile } from '../pipeline/reconcile.js';
 import type { DaySummary, Run, WeekSummary } from '../schemas.js';
 import { loadDataStore } from '../store/csv.js';
-import { extractImagesWithCache } from './extractionCache.js';
+import { extractImagesWithCache } from '../extract/extractionCache.js';
 
 // The M2 exit gate: run the full pipeline on the golden-week screenshots and
 // grade every produced field against the hand-verified CSVs. duration_min is

@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { IMAGE_MEDIA_TYPES, loadScreenshots } from './captures.js';
-import { extractImagesWithCache, lookupCachedExtraction } from './eval/extractionCache.js';
+import { extractImagesWithCache, lookupCachedExtraction } from './extract/extractionCache.js';
 import type { ScreenshotImage } from './extract/extractImages.js';
 import type { VisionAdapter } from './llm/adapter.js';
 import { formatCentsToDisplayDollars } from './money.js';
@@ -10,7 +10,7 @@ import type { ScreenshotExtraction, TripListRow } from './schemas.js';
 // The viewer commands: the driver's window into extraction output - the
 // pipeline's least deterministic step. show-cache displays what is already
 // saved (read-only, no API key); extract runs chosen images/folders through
-// the eval cache and shows the same per-file mapping.
+// the extraction cache and shows the same per-file mapping.
 
 function formatTripListRow(row: TripListRow): string {
   const header = row.dayLabel === undefined ? '' : ` {header: ${row.dayLabel}}`;

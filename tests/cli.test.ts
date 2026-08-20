@@ -10,7 +10,7 @@ import { ExtractionError } from '../src/extract/extractImages.js';
 import { resolveCaptureTarget } from '../src/captures.js';
 import { createAdapter, ingest, parseArgs } from '../src/cli.js';
 import { extractAndShow, showCache } from '../src/viewer.js';
-import { extractImagesWithCache } from '../src/eval/extractionCache.js';
+import { extractImagesWithCache } from '../src/extract/extractionCache.js';
 
 // A stub adapter replaying canned raw model replies in image order. It throws
 // on over-consumption, so a stray non-image file reaching the model is caught.
