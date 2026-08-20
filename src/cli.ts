@@ -2,7 +2,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadScreenshots, resolveCaptureTarget } from './captures.js';
 import { LLM_MODEL } from './config.js';
-import { extractImagesWithCache } from './extract/extractionCache.js';
+import { extractImagesWithCache, formatCacheStats } from './extract/extractionCache.js';
 import { evalGolden } from './eval/golden.js';
 import type { VisionAdapter } from './llm/adapter.js';
 import { AnthropicAdapter } from './llm/anthropic.js';
@@ -50,11 +50,13 @@ interface IngestOutcome {
 
 function formatIngestReport(outcome: IngestOutcome): string {
   const { dataset, gate } = outcome;
-  const retries = Math.max(0, outcome.llmCalls - outcome.cacheMisses);
+  const cacheStats = formatCacheStats({
+    hits: outcome.cacheHits,
+    misses: outcome.cacheMisses,
+    llmCalls: outcome.llmCalls,
+  });
   const lines = [
-    `Extracted ${String(outcome.screenshotCount)} screenshot(s) from ${outcome.capturesDir} ` +
-      `(cache hits ${String(outcome.cacheHits)}, misses ${String(outcome.cacheMisses)}) - ` +
-      `LLM calls ${String(outcome.llmCalls)} (${String(retries)} retries).`,
+    `Extracted ${String(outcome.screenshotCount)} screenshot(s) from ${outcome.capturesDir} ${cacheStats}.`,
     'Days landed:',
     ...dataset.days.map((day) => {
       const runCount = dataset.runs.filter((run) => run.earningsDate === day.date).length;

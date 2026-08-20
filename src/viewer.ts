@@ -109,10 +109,10 @@ export interface ExtractAndShowResult {
   llmCalls: number;
 }
 
-/** Run image extraction on explicit images/folders THROUGH the eval cache
- * (misses paid, hits free), then report the same per-file mapping show-cache
- * prints. The run-then-inspect loop for debugging the pipeline's least
- * deterministic step against chosen screenshots. */
+/** Run image extraction on explicit images/folders THROUGH the extraction
+ * cache (misses paid, hits free), then report the same per-file mapping
+ * show-cache prints. The run-then-inspect loop for debugging the pipeline's
+ * least deterministic step against chosen screenshots. */
 export async function extractAndShow(
   options: ExtractAndShowOptions,
 ): Promise<ExtractAndShowResult> {

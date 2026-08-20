@@ -25,6 +25,22 @@ export interface CachedExtractionBatch {
   llmCalls: number;
 }
 
+/** One vocabulary for every report that shows batch cache economics (ingest
+ * and eval-golden both interpolate this): hand-mirrored copies drifted once
+ * already, so the fragment and its retries arithmetic live here, beside the
+ * batch type they describe. llmCalls >= misses on every reachable report
+ * path (a miss makes at least one call; an unextractable image throws before
+ * any report is built) - the clamp is purely defensive. */
+export function formatCacheStats(
+  batch: Pick<CachedExtractionBatch, 'hits' | 'misses' | 'llmCalls'>,
+): string {
+  const retries = Math.max(0, batch.llmCalls - batch.misses);
+  return (
+    `(cache hits ${String(batch.hits)}, misses ${String(batch.misses)}) - ` +
+    `LLM calls ${String(batch.llmCalls)} (${String(retries)} retries)`
+  );
+}
+
 /** Single owner of the key-to-path mapping: read and write must never diverge. */
 function cacheFilePath(options: ExtractionCacheOptions, image: ScreenshotImage): string {
   return path.join(options.cacheDir, `${cacheKey(options.model, image)}.json`);

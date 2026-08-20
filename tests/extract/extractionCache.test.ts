@@ -5,8 +5,9 @@ import { describe, expect, it } from 'vitest';
 import type { VisionAdapter } from '../../src/llm/adapter.js';
 import { extractImagesWithCache } from '../../src/extract/extractionCache.js';
 
-// The cache exists so repeated golden-eval runs only pay the LLM for images
-// whose extraction is not already on disk for this exact model + prompts.
+// The cache exists so repeated runs (ingest, extract, eval-golden) only pay
+// the LLM for images whose extraction is not already on disk for this exact
+// model + prompts.
 
 const VALID_REPLY = JSON.stringify({
   screenType: 'daily_summary',

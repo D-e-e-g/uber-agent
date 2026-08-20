@@ -6,7 +6,7 @@ import { assemble, sourceExtractions } from '../pipeline/assemble.js';
 import { reconcile } from '../pipeline/reconcile.js';
 import type { DaySummary, Run, WeekSummary } from '../schemas.js';
 import { loadDataStore } from '../store/csv.js';
-import { extractImagesWithCache } from '../extract/extractionCache.js';
+import { extractImagesWithCache, formatCacheStats } from '../extract/extractionCache.js';
 
 // The M2 exit gate: run the full pipeline on the golden-week screenshots and
 // grade every produced field against the hand-verified CSVs. duration_min is
@@ -213,7 +213,11 @@ export interface GoldenReportInputs {
  * and every graded difference by name. */
 export function formatGoldenReport(inputs: GoldenReportInputs): string {
   const { comparison } = inputs;
-  const retries = Math.max(0, inputs.llmCalls - inputs.cacheMisses);
+  const cacheStats = formatCacheStats({
+    hits: inputs.cacheHits,
+    misses: inputs.cacheMisses,
+    llmCalls: inputs.llmCalls,
+  });
   const accuracy =
     comparison.fieldsCompared === 0
       ? '100.0'
@@ -222,7 +226,7 @@ export function formatGoldenReport(inputs: GoldenReportInputs): string {
 
   const lines = [
     `Golden eval - model ${inputs.model}`,
-    `Screenshots: ${String(inputs.screenshotCount)} (cache hits ${String(inputs.cacheHits)}, misses ${String(inputs.cacheMisses)}) - LLM calls ${String(inputs.llmCalls)} (${String(retries)} retries)`,
+    `Screenshots: ${String(inputs.screenshotCount)} ${cacheStats}`,
     `Reconcile gate: ${inputs.gateOk ? 'PASS' : 'FAIL'}`,
     `Field accuracy: ${accuracy}% (${String(comparison.fieldsMatched)}/${String(comparison.fieldsCompared)} fields)`,
   ];

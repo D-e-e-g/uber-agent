@@ -179,7 +179,7 @@ describe('parseArgs', () => {
     });
   });
 
-  it('honors --cache for ingest so ingest shares the eval cache surface', () => {
+  it('honors --cache for ingest so ingest shares the extraction cache surface', () => {
     expect(parseArgs(['ingest', 'golden-week', '--cache', '/tmp/cache'])).toStrictEqual({
       command: 'ingest',
       capturesDir: path.join(CAPTURE_ROOT, 'golden-week'),
@@ -438,8 +438,7 @@ describe('ingest', () => {
       adapter: cannedAdapter([TRIP_LIST_REPLY, dailyReply(2550, 500), WEEKLY_REPLY]),
     });
     expect(paidRun.ok).toBe(true);
-    expect(paidRun.report).toContain('cache hits 0, misses 3');
-    expect(paidRun.report).toContain('LLM calls 3');
+    expect(paidRun.report).toContain('(cache hits 0, misses 3) - LLM calls 3 (0 retries)');
 
     // Act - run two gets an adapter with no replies: any call would throw.
     const cachedRun = await ingest({
@@ -452,8 +451,7 @@ describe('ingest', () => {
 
     // Assert - same CSVs to the byte, and the report says nothing was paid.
     expect(cachedRun.ok).toBe(true);
-    expect(cachedRun.report).toContain('cache hits 3, misses 0');
-    expect(cachedRun.report).toContain('LLM calls 0');
+    expect(cachedRun.report).toContain('(cache hits 3, misses 0) - LLM calls 0 (0 retries)');
     expect(await readFile(path.join(dataDir, 'runs.csv'), 'utf8')).toBe(EXPECTED_RUNS_CSV);
     expect(await readFile(path.join(dataDir, 'days.csv'), 'utf8')).toBe(EXPECTED_DAYS_CSV);
     expect(await readFile(path.join(dataDir, 'weeks.csv'), 'utf8')).toBe(EXPECTED_WEEKS_CSV);
@@ -516,7 +514,7 @@ describe('ingest', () => {
 
     // Assert - the retry succeeds and paid for exactly the tail.
     expect(retried.ok).toBe(true);
-    expect(retried.report).toContain('cache hits 1, misses 2');
+    expect(retried.report).toContain('(cache hits 1, misses 2) - LLM calls 2 (0 retries)');
     expect(await readFile(path.join(dataDir, 'runs.csv'), 'utf8')).toBe(EXPECTED_RUNS_CSV);
   });
 });
