@@ -118,6 +118,12 @@ async function makeDataDir(): Promise<string> {
   return mkdtemp(path.join(tmpdir(), 'uber-agent-data-'));
 }
 
+async function makeCacheDir(): Promise<string> {
+  return mkdtemp(path.join(tmpdir(), 'uber-agent-cache-'));
+}
+
+const INGEST_TEST_MODEL = 'test-model';
+
 describe('createAdapter', () => {
   it('builds a GrokAdapter for grok-prefixed models from XAI_API_KEY', () => {
     expect(createAdapter('grok-4.5', { XAI_API_KEY: 'key' })).toBeInstanceOf(GrokAdapter);
@@ -153,11 +159,12 @@ describe('resolveCaptureTarget', () => {
 });
 
 describe('parseArgs', () => {
-  it('parses the captures dir and defaults the data dir to ./data', () => {
+  it('parses the captures dir and defaults the data dir to ./data and the cache dir', () => {
     expect(parseArgs(['ingest', 'golden-week'])).toStrictEqual({
       command: 'ingest',
       capturesDir: path.join(CAPTURE_ROOT, 'golden-week'),
       dataDir: path.resolve('data'),
+      cacheDir: path.resolve('.cache/extractions'),
     });
   });
 
@@ -166,6 +173,16 @@ describe('parseArgs', () => {
       command: 'ingest',
       capturesDir: path.join(CAPTURE_ROOT, 'golden-week'),
       dataDir: path.resolve('/tmp/copy'),
+      cacheDir: path.resolve('.cache/extractions'),
+    });
+  });
+
+  it('honors --cache for ingest so ingest shares the eval cache surface', () => {
+    expect(parseArgs(['ingest', 'golden-week', '--cache', '/tmp/cache'])).toStrictEqual({
+      command: 'ingest',
+      capturesDir: path.join(CAPTURE_ROOT, 'golden-week'),
+      dataDir: path.resolve('data'),
+      cacheDir: path.resolve('/tmp/cache'),
     });
   });
 
@@ -199,10 +216,9 @@ describe('parseArgs', () => {
     expect(() => parseArgs(['eval-golden', '--cache'])).toThrow(/usage/);
   });
 
-  it('rejects unknown flags and --cache on ingest instead of swallowing them', () => {
+  it('rejects unknown flags instead of swallowing them', () => {
     expect(() => parseArgs(['eval-golden', '--foo'])).toThrow(/usage/);
     expect(() => parseArgs(['ingest', 'golden-week', '--verbose'])).toThrow(/usage/);
-    expect(() => parseArgs(['ingest', 'golden-week', '--cache', '/tmp/c'])).toThrow(/usage/);
   });
 });
 
@@ -216,10 +232,11 @@ describe('ingest', () => {
       'notes.txt',
     ]);
     const dataDir = await makeDataDir();
+    const cacheDir = await makeCacheDir();
     const adapter = cannedAdapter([TRIP_LIST_REPLY, dailyReply(2550, 500), WEEKLY_REPLY]);
 
     // Act
-    const result = await ingest({ capturesDir, dataDir, adapter });
+    const result = await ingest({ capturesDir, dataDir, cacheDir, model: INGEST_TEST_MODEL, adapter });
 
     // Assert
     expect(result.ok).toBe(true);
@@ -232,14 +249,17 @@ describe('ingest', () => {
   });
 
   it('re-ingesting the same day is idempotent (day-level replace, no duplicates)', async () => {
-    // Arrange
+    // Arrange - separate cache dirs so both runs pay: this pins store-level
+    // idempotence on its own, independent of the cache serving run two.
     const capturesDir = await makeCapturesDir(['a-trips.png', 'b-daily.png', 'c-weekly.png']);
     const dataDir = await makeDataDir();
     const replies = () => cannedAdapter([TRIP_LIST_REPLY, dailyReply(2550, 500), WEEKLY_REPLY]);
 
     // Act
-    await ingest({ capturesDir, dataDir, adapter: replies() });
-    await ingest({ capturesDir, dataDir, adapter: replies() });
+    const first = await makeCacheDir();
+    const second = await makeCacheDir();
+    await ingest({ capturesDir, dataDir, cacheDir: first, model: INGEST_TEST_MODEL, adapter: replies() });
+    await ingest({ capturesDir, dataDir, cacheDir: second, model: INGEST_TEST_MODEL, adapter: replies() });
 
     // Assert
     expect(await readFile(path.join(dataDir, 'runs.csv'), 'utf8')).toBe(EXPECTED_RUNS_CSV);
@@ -252,10 +272,11 @@ describe('ingest', () => {
     const capturesDir = await makeCapturesDir(['a-trips.png', 'b-daily.png', 'c-weekly.png']);
     const dataDir = await makeDataDir();
     await writeFile(path.join(dataDir, 'runs.csv'), 'SENTINEL');
+    const cacheDir = await makeCacheDir();
     const adapter = cannedAdapter([TRIP_LIST_REPLY, dailyReply(2450, 600), WEEKLY_REPLY]);
 
     // Act
-    const result = await ingest({ capturesDir, dataDir, adapter });
+    const result = await ingest({ capturesDir, dataDir, cacheDir, model: INGEST_TEST_MODEL, adapter });
 
     // Assert - untouched sentinel, no new files, failure named in the report.
     expect(result.ok).toBe(false);
@@ -327,9 +348,10 @@ describe('ingest', () => {
         totalCents: 3000,
       }),
     ]);
+    const cacheDir = await makeCacheDir();
 
     // Act
-    const result = await ingest({ capturesDir, dataDir, adapter });
+    const result = await ingest({ capturesDir, dataDir, cacheDir, model: INGEST_TEST_MODEL, adapter });
 
     // Assert - a warning is not a failure: data lands, but the gap is named.
     expect(result.ok).toBe(true);
@@ -341,24 +363,123 @@ describe('ingest', () => {
     // Arrange
     const capturesDir = await makeCapturesDir(['notes.txt']);
     const dataDir = await makeDataDir();
+    const cacheDir = await makeCacheDir();
 
     // Act + Assert
-    await expect(ingest({ capturesDir, dataDir, adapter: cannedAdapter([]) })).rejects.toThrow(
-      /no screenshots/i,
-    );
+    await expect(
+      ingest({ capturesDir, dataDir, cacheDir, model: INGEST_TEST_MODEL, adapter: cannedAdapter([]) }),
+    ).rejects.toThrow(/no screenshots/i);
   });
 
   it('propagates extraction failures without touching the data dir', async () => {
     // Arrange - the model never produces valid JSON for the first image.
     const capturesDir = await makeCapturesDir(['a-trips.png']);
     const dataDir = await makeDataDir();
+    const cacheDir = await makeCacheDir();
     const adapter: VisionAdapter = {
       complete: () => Promise.resolve('not json at all'),
     };
 
     // Act + Assert
-    await expect(ingest({ capturesDir, dataDir, adapter })).rejects.toThrow(ExtractionError);
+    await expect(
+      ingest({ capturesDir, dataDir, cacheDir, model: INGEST_TEST_MODEL, adapter }),
+    ).rejects.toThrow(ExtractionError);
     expect(await readdir(dataDir)).toStrictEqual([]);
+  });
+
+  it('serves a repeat ingest entirely from cache - zero LLM calls, identical CSVs', async () => {
+    // Arrange - run one pays for all three images and reports the misses.
+    const capturesDir = await makeCapturesDir(['a-trips.png', 'b-daily.png', 'c-weekly.png']);
+    const dataDir = await makeDataDir();
+    const cacheDir = await makeCacheDir();
+    const paidRun = await ingest({
+      capturesDir,
+      dataDir,
+      cacheDir,
+      model: INGEST_TEST_MODEL,
+      adapter: cannedAdapter([TRIP_LIST_REPLY, dailyReply(2550, 500), WEEKLY_REPLY]),
+    });
+    expect(paidRun.ok).toBe(true);
+    expect(paidRun.report).toContain('cache hits 0, misses 3');
+    expect(paidRun.report).toContain('LLM calls 3');
+
+    // Act - run two gets an adapter with no replies: any call would throw.
+    const cachedRun = await ingest({
+      capturesDir,
+      dataDir,
+      cacheDir,
+      model: INGEST_TEST_MODEL,
+      adapter: cannedAdapter([]),
+    });
+
+    // Assert - same CSVs to the byte, and the report says nothing was paid.
+    expect(cachedRun.ok).toBe(true);
+    expect(cachedRun.report).toContain('cache hits 3, misses 0');
+    expect(cachedRun.report).toContain('LLM calls 0');
+    expect(await readFile(path.join(dataDir, 'runs.csv'), 'utf8')).toBe(EXPECTED_RUNS_CSV);
+    expect(await readFile(path.join(dataDir, 'days.csv'), 'utf8')).toBe(EXPECTED_DAYS_CSV);
+    expect(await readFile(path.join(dataDir, 'weeks.csv'), 'utf8')).toBe(EXPECTED_WEEKS_CSV);
+  });
+
+  it('caches paid extractions even when the gate refuses - a re-shoot retry re-pays nothing', async () => {
+    // Arrange - daily claims $6.00 tips over $5.00 of run tips: gate refuses.
+    const capturesDir = await makeCapturesDir(['a-trips.png', 'b-daily.png', 'c-weekly.png']);
+    const dataDir = await makeDataDir();
+    const cacheDir = await makeCacheDir();
+    const refused = await ingest({
+      capturesDir,
+      dataDir,
+      cacheDir,
+      model: INGEST_TEST_MODEL,
+      adapter: cannedAdapter([TRIP_LIST_REPLY, dailyReply(2450, 600), WEEKLY_REPLY]),
+    });
+    expect(refused.ok).toBe(false);
+
+    // Act - the retry of the identical batch must be served from cache.
+    const retried = await ingest({
+      capturesDir,
+      dataDir,
+      cacheDir,
+      model: INGEST_TEST_MODEL,
+      adapter: cannedAdapter([]),
+    });
+
+    // Assert - same designed refusal, no data written, nothing re-paid.
+    expect(retried.ok).toBe(false);
+    expect(retried.report).toContain('LLM calls 0');
+    expect(await readdir(dataDir)).toStrictEqual([]);
+  });
+
+  it('keeps the completed prefix cached when extraction dies mid-batch', async () => {
+    // Arrange - image one extracts clean, image two never parses: the batch
+    // throws, but image one's paid extraction must already be on disk.
+    const capturesDir = await makeCapturesDir(['a-trips.png', 'b-daily.png', 'c-weekly.png']);
+    const dataDir = await makeDataDir();
+    const cacheDir = await makeCacheDir();
+    let calls = 0;
+    const dyingAdapter: VisionAdapter = {
+      complete: () => {
+        calls += 1;
+        return Promise.resolve(calls === 1 ? TRIP_LIST_REPLY : 'not json at all');
+      },
+    };
+    await expect(
+      ingest({ capturesDir, dataDir, cacheDir, model: INGEST_TEST_MODEL, adapter: dyingAdapter }),
+    ).rejects.toThrow(ExtractionError);
+
+    // Act - the retry only needs replies for the two unextracted images.
+    const retried = await ingest({
+      capturesDir,
+      dataDir,
+      cacheDir,
+      model: INGEST_TEST_MODEL,
+      adapter: cannedAdapter([dailyReply(2550, 500), WEEKLY_REPLY]),
+    });
+
+    // Assert - the retry succeeds and paid for exactly the tail.
+    expect(retried.ok).toBe(true);
+    expect(retried.report).toContain('cache hits 1, misses 2');
+    expect(await readFile(path.join(dataDir, 'runs.csv'), 'utf8')).toBe(EXPECTED_RUNS_CSV);
   });
 });
 
