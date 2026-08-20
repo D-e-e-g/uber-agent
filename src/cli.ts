@@ -2,8 +2,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadScreenshots, resolveCaptureTarget } from './captures.js';
 import { LLM_MODEL } from './config.js';
+import { extractImagesWithCache } from './eval/extractionCache.js';
 import { evalGolden } from './eval/golden.js';
-import { extractImages } from './extract/extractImages.js';
 import type { VisionAdapter } from './llm/adapter.js';
 import { AnthropicAdapter } from './llm/anthropic.js';
 import { GrokAdapter } from './llm/grok.js';
@@ -41,14 +41,20 @@ export function createAdapter(
 interface IngestOutcome {
   screenshotCount: number;
   capturesDir: string;
+  cacheHits: number;
+  cacheMisses: number;
+  llmCalls: number;
   dataset: AssembledDataset;
   gate: ReconcileReport;
 }
 
 function formatIngestReport(outcome: IngestOutcome): string {
   const { dataset, gate } = outcome;
+  const retries = Math.max(0, outcome.llmCalls - outcome.cacheMisses);
   const lines = [
-    `Extracted ${String(outcome.screenshotCount)} screenshot(s) from ${outcome.capturesDir}.`,
+    `Extracted ${String(outcome.screenshotCount)} screenshot(s) from ${outcome.capturesDir} ` +
+      `(cache hits ${String(outcome.cacheHits)}, misses ${String(outcome.cacheMisses)}) - ` +
+      `LLM calls ${String(outcome.llmCalls)} (${String(retries)} retries).`,
     'Days landed:',
     ...dataset.days.map((day) => {
       const runCount = dataset.runs.filter((run) => run.earningsDate === day.date).length;
@@ -73,6 +79,8 @@ function formatIngestReport(outcome: IngestOutcome): string {
 export interface IngestOptions {
   capturesDir: string;
   dataDir: string;
+  cacheDir: string;
+  model: string;
   adapter: VisionAdapter;
 }
 
@@ -88,8 +96,11 @@ export interface IngestResult {
  */
 export async function ingest(options: IngestOptions): Promise<IngestResult> {
   const images = await loadScreenshots(options.capturesDir);
-  const extractions = await extractImages(options.adapter, images);
-  const dataset = assemble(sourceExtractions(images, extractions));
+  const batch = await extractImagesWithCache(options.adapter, images, {
+    cacheDir: options.cacheDir,
+    model: options.model,
+  });
+  const dataset = assemble(sourceExtractions(images, batch.extractions));
   const gate = reconcile(dataset.runs, dataset.days, dataset.week);
   if (gate.ok) {
     const existing = await loadDataStore(options.dataDir);
@@ -100,6 +111,9 @@ export async function ingest(options: IngestOptions): Promise<IngestResult> {
     report: formatIngestReport({
       screenshotCount: images.length,
       capturesDir: options.capturesDir,
+      cacheHits: batch.hits,
+      cacheMisses: batch.misses,
+      llmCalls: batch.llmCalls,
       dataset,
       gate,
     }),
@@ -107,7 +121,7 @@ export async function ingest(options: IngestOptions): Promise<IngestResult> {
 }
 
 const USAGE = [
-  'usage: node dist/cli.js ingest <captures-dir> [--data <data-dir>]',
+  'usage: node dist/cli.js ingest <captures-dir> [--data <data-dir>] [--cache <cache-dir>]',
   '       node dist/cli.js eval-golden [captures-dir] [--data <data-dir>] [--cache <cache-dir>]',
   '       node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]',
   '       node dist/cli.js show-cache [captures-dir] [--cache <cache-dir>]',
@@ -123,7 +137,7 @@ function isKnownCommand(value: string | undefined): value is KnownCommand {
 }
 
 export type ParsedArgs =
-  | { command: 'ingest'; capturesDir: string; dataDir: string }
+  | { command: 'ingest'; capturesDir: string; dataDir: string; cacheDir: string }
   | { command: 'eval-golden'; capturesDir: string; dataDir: string; cacheDir: string }
   | { command: 'show-cache'; capturesDir: string; cacheDir: string }
   | { command: 'extract'; targets: readonly string[]; cacheDir: string };
@@ -136,7 +150,6 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   const positional: string[] = [];
   let dataDir = path.resolve('data');
   let cacheDir = path.resolve('.cache/extractions');
-  let sawCacheFlag = false;
   let sawDataFlag = false;
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
@@ -148,7 +161,6 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         sawDataFlag = true;
       } else {
         cacheDir = path.resolve(value);
-        sawCacheFlag = true;
       }
       index += 1;
     } else if (arg !== undefined && arg.startsWith('--')) {
@@ -163,10 +175,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     return { command, targets: positional.map(resolveCaptureTarget), cacheDir };
   }
   if (command === 'ingest') {
-    if (capturesArg === undefined || positional.length !== 1 || sawCacheFlag) {
+    if (capturesArg === undefined || positional.length !== 1) {
       throw new Error(USAGE);
     }
-    return { command, capturesDir: resolveCaptureTarget(capturesArg), dataDir };
+    return { command, capturesDir: resolveCaptureTarget(capturesArg), dataDir, cacheDir };
   }
   if (positional.length > 1) {
     throw new Error(USAGE);
@@ -207,6 +219,8 @@ async function main(argv: readonly string[]): Promise<number> {
         const result = await ingest({
           capturesDir: args.capturesDir,
           dataDir: args.dataDir,
+          cacheDir: args.cacheDir,
+          model: LLM_MODEL,
           adapter,
         });
         console.log(result.report);

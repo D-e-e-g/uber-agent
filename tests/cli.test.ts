@@ -109,7 +109,9 @@ const EXPECTED_WEEKS_CSV =
 async function makeCapturesDir(fileNames: readonly string[]): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), 'uber-agent-captures-'));
   for (const name of fileNames) {
-    await writeFile(path.join(dir, name), 'fake-image-bytes');
+    // Distinct bytes per file: the extraction cache keys on image bytes, and
+    // byte-identical fixtures would (correctly) collapse into one cache entry.
+    await writeFile(path.join(dir, name), `fake-image-bytes:${name}`);
   }
   return dir;
 }
@@ -236,7 +238,13 @@ describe('ingest', () => {
     const adapter = cannedAdapter([TRIP_LIST_REPLY, dailyReply(2550, 500), WEEKLY_REPLY]);
 
     // Act
-    const result = await ingest({ capturesDir, dataDir, cacheDir, model: INGEST_TEST_MODEL, adapter });
+    const result = await ingest({
+      capturesDir,
+      dataDir,
+      cacheDir,
+      model: INGEST_TEST_MODEL,
+      adapter,
+    });
 
     // Assert
     expect(result.ok).toBe(true);
@@ -258,8 +266,20 @@ describe('ingest', () => {
     // Act
     const first = await makeCacheDir();
     const second = await makeCacheDir();
-    await ingest({ capturesDir, dataDir, cacheDir: first, model: INGEST_TEST_MODEL, adapter: replies() });
-    await ingest({ capturesDir, dataDir, cacheDir: second, model: INGEST_TEST_MODEL, adapter: replies() });
+    await ingest({
+      capturesDir,
+      dataDir,
+      cacheDir: first,
+      model: INGEST_TEST_MODEL,
+      adapter: replies(),
+    });
+    await ingest({
+      capturesDir,
+      dataDir,
+      cacheDir: second,
+      model: INGEST_TEST_MODEL,
+      adapter: replies(),
+    });
 
     // Assert
     expect(await readFile(path.join(dataDir, 'runs.csv'), 'utf8')).toBe(EXPECTED_RUNS_CSV);
@@ -276,7 +296,13 @@ describe('ingest', () => {
     const adapter = cannedAdapter([TRIP_LIST_REPLY, dailyReply(2450, 600), WEEKLY_REPLY]);
 
     // Act
-    const result = await ingest({ capturesDir, dataDir, cacheDir, model: INGEST_TEST_MODEL, adapter });
+    const result = await ingest({
+      capturesDir,
+      dataDir,
+      cacheDir,
+      model: INGEST_TEST_MODEL,
+      adapter,
+    });
 
     // Assert - untouched sentinel, no new files, failure named in the report.
     expect(result.ok).toBe(false);
@@ -351,7 +377,13 @@ describe('ingest', () => {
     const cacheDir = await makeCacheDir();
 
     // Act
-    const result = await ingest({ capturesDir, dataDir, cacheDir, model: INGEST_TEST_MODEL, adapter });
+    const result = await ingest({
+      capturesDir,
+      dataDir,
+      cacheDir,
+      model: INGEST_TEST_MODEL,
+      adapter,
+    });
 
     // Assert - a warning is not a failure: data lands, but the gap is named.
     expect(result.ok).toBe(true);
@@ -367,7 +399,13 @@ describe('ingest', () => {
 
     // Act + Assert
     await expect(
-      ingest({ capturesDir, dataDir, cacheDir, model: INGEST_TEST_MODEL, adapter: cannedAdapter([]) }),
+      ingest({
+        capturesDir,
+        dataDir,
+        cacheDir,
+        model: INGEST_TEST_MODEL,
+        adapter: cannedAdapter([]),
+      }),
     ).rejects.toThrow(/no screenshots/i);
   });
 
