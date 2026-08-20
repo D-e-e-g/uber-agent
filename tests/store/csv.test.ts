@@ -108,7 +108,7 @@ async function tempDir(): Promise<string> {
   return mkdtemp(path.join(tmpdir(), 'uber-agent-store-'));
 }
 
-const REPO_DATA_DIR = path.resolve('data');
+const REPO_GOLDEN_DIR = path.resolve('golden');
 
 describe('serializeRuns', () => {
   it('renders the golden runs.csv header and column order byte-for-byte', () => {
@@ -217,21 +217,21 @@ describe('serializeWeeks', () => {
 });
 
 describe('round-trip against the committed golden CSVs', () => {
-  it('load + serialize reproduces data/runs.csv byte-for-byte', async () => {
-    const store = await loadDataStore(REPO_DATA_DIR);
-    const original = await readFile(path.join(REPO_DATA_DIR, 'runs.csv'), 'utf8');
+  it('load + serialize reproduces golden/runs.csv byte-for-byte', async () => {
+    const store = await loadDataStore(REPO_GOLDEN_DIR);
+    const original = await readFile(path.join(REPO_GOLDEN_DIR, 'runs.csv'), 'utf8');
     expect(serializeRuns(store.runs)).toBe(original);
   });
 
-  it('load + serialize reproduces data/days.csv byte-for-byte', async () => {
-    const store = await loadDataStore(REPO_DATA_DIR);
-    const original = await readFile(path.join(REPO_DATA_DIR, 'days.csv'), 'utf8');
+  it('load + serialize reproduces golden/days.csv byte-for-byte', async () => {
+    const store = await loadDataStore(REPO_GOLDEN_DIR);
+    const original = await readFile(path.join(REPO_GOLDEN_DIR, 'days.csv'), 'utf8');
     expect(serializeDays(store.days)).toBe(original);
   });
 
-  it('load + serialize reproduces data/weeks.csv byte-for-byte', async () => {
-    const store = await loadDataStore(REPO_DATA_DIR);
-    const original = await readFile(path.join(REPO_DATA_DIR, 'weeks.csv'), 'utf8');
+  it('load + serialize reproduces golden/weeks.csv byte-for-byte', async () => {
+    const store = await loadDataStore(REPO_GOLDEN_DIR);
+    const original = await readFile(path.join(REPO_GOLDEN_DIR, 'weeks.csv'), 'utf8');
     expect(serializeWeeks(store.weeks)).toBe(original);
   });
 });

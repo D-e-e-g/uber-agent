@@ -6,6 +6,14 @@ export const CAPTURE_ROOT = path.join(
   'Library/Mobile Documents/com~apple~CloudDocs/UberCaptures',
 );
 
+// Hand-verified golden ground truth (runs/days/weeks CSVs). Read-only by
+// contract: eval-golden reads it as its comparison baseline and ingest
+// REFUSES to write at or under it (PR #1 review I8 - the live store default
+// ./data is a separate directory precisely so a day-level replace can never
+// touch verified rows). Resolved against the working directory like every
+// other dir default.
+export const GOLDEN_DATA_DIR = path.resolve('golden');
+
 // Extractor model (PRD b2: the model is config, never a code dependency).
 // Decision 2026-08-14: grok-4.6 (driver order; supersedes the 2026-07-03
 // claude-opus-4-8 default, which always needed the env override in practice).

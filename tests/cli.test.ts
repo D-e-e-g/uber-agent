@@ -546,7 +546,13 @@ describe('ingest', () => {
 
     // Act + Assert - refusal fires before any extraction is paid for.
     await expect(
-      ingest({ capturesDir, dataDir, cacheDir, model: INGEST_TEST_MODEL, adapter: cannedAdapter([]) }),
+      ingest({
+        capturesDir,
+        dataDir,
+        cacheDir,
+        model: INGEST_TEST_MODEL,
+        adapter: cannedAdapter([]),
+      }),
     ).rejects.toThrow(/cache dir .*inside the data dir/);
   });
 

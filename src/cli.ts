@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadScreenshots, resolveCaptureTarget } from './captures.js';
-import { LLM_MODEL } from './config.js';
+import { GOLDEN_DATA_DIR, LLM_MODEL } from './config.js';
+import { isSameOrInside } from './paths.js';
 import { extractImagesWithCache, formatCacheStats } from './extract/extractionCache.js';
 import { evalGolden } from './eval/golden.js';
 import type { VisionAdapter } from './llm/adapter.js';
@@ -10,7 +11,7 @@ import { GrokAdapter } from './llm/grok.js';
 import { assemble, sourceExtractions, type AssembledDataset } from './pipeline/assemble.js';
 import { reconcile, type ReconcileReport } from './pipeline/reconcile.js';
 import { formatCentsToDollars } from './money.js';
-import { loadDataStore, mergeDataset, saveDataStore } from './store/csv.js';
+import { loadDataStore, mergeDataset, saveDataStore, type DataStore } from './store/csv.js';
 import { extractAndShow, showCache } from './viewer.js';
 
 // Command-line surface: argument parsing, adapter selection, and dispatch.
@@ -46,6 +47,18 @@ interface IngestOutcome {
   llmCalls: number;
   dataset: AssembledDataset;
   gate: ReconcileReport;
+  /** Present only on the success path (the store is untouched on refusal). */
+  storeLine: string | null;
+}
+
+/** One line naming exactly where the store write lands and what it finds
+ * there, so a wrong cwd or --data cannot fork a parallel store unnoticed. */
+function describeStoreTarget(dataRoot: string, existing: DataStore): string {
+  const isFresh =
+    existing.runs.length === 0 && existing.days.length === 0 && existing.weeks.length === 0;
+  return isFresh
+    ? `Data dir: ${dataRoot} - initializing NEW store.`
+    : `Data dir: ${dataRoot} - merging into existing store (${String(existing.runs.length)} runs).`;
 }
 
 function formatIngestReport(outcome: IngestOutcome): string {
@@ -68,6 +81,7 @@ function formatIngestReport(outcome: IngestOutcome): string {
     lines.push('Warnings:', ...dataset.warnings.map((warning) => `  ${warning.message}`));
   }
   if (gate.ok) {
+    if (outcome.storeLine !== null) lines.push(outcome.storeLine);
     lines.push('All reconciliation checksums passed. CSVs updated.');
   } else {
     lines.push(
@@ -97,6 +111,22 @@ export interface IngestResult {
  * failure report without touching the data dir.
  */
 export async function ingest(options: IngestOptions): Promise<IngestResult> {
+  const dataRoot = path.resolve(options.dataDir);
+  if (isSameOrInside(dataRoot, GOLDEN_DATA_DIR)) {
+    throw new Error(
+      `data dir ${dataRoot} is at or inside the golden dir ${GOLDEN_DATA_DIR}, which is ` +
+        'hand-verified read-only ground truth - ingest into the live store ' +
+        '(default ./data) or pass --data with a directory outside it',
+    );
+  }
+  const cacheRoot = path.resolve(options.cacheDir);
+  if (isSameOrInside(cacheRoot, dataRoot)) {
+    throw new Error(
+      `cache dir ${cacheRoot} is inside the data dir ${dataRoot} - sha-named cache files ` +
+        'would be strewn through the store; pick a cache dir outside it',
+    );
+  }
+
   const images = await loadScreenshots(options.capturesDir);
   const batch = await extractImagesWithCache(options.adapter, images, {
     cacheDir: options.cacheDir,
@@ -104,20 +134,25 @@ export async function ingest(options: IngestOptions): Promise<IngestResult> {
   });
   const dataset = assemble(sourceExtractions(images, batch.extractions));
   const gate = reconcile(dataset.runs, dataset.days, dataset.week);
-  if (gate.ok) {
-    const existing = await loadDataStore(options.dataDir);
-    await saveDataStore(options.dataDir, mergeDataset(existing, dataset));
+  const outcomeBase = {
+    screenshotCount: images.length,
+    capturesDir: options.capturesDir,
+    cacheHits: batch.hits,
+    cacheMisses: batch.misses,
+    llmCalls: batch.llmCalls,
+    dataset,
+    gate,
+  };
+  if (!gate.ok) {
+    return { ok: false, report: formatIngestReport({ ...outcomeBase, storeLine: null }) };
   }
+  const existing = await loadDataStore(dataRoot);
+  await saveDataStore(dataRoot, mergeDataset(existing, dataset));
   return {
-    ok: gate.ok,
+    ok: true,
     report: formatIngestReport({
-      screenshotCount: images.length,
-      capturesDir: options.capturesDir,
-      cacheHits: batch.hits,
-      cacheMisses: batch.misses,
-      llmCalls: batch.llmCalls,
-      dataset,
-      gate,
+      ...outcomeBase,
+      storeLine: describeStoreTarget(dataRoot, existing),
     }),
   };
 }
@@ -150,17 +185,17 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     throw new Error(USAGE);
   }
   const positional: string[] = [];
-  let dataDir = path.resolve('data');
+  // --data has no shared default: ingest writes the live store (./data),
+  // eval-golden reads the golden ground truth (./golden) - I8's split.
+  let dataDirFlag: string | null = null;
   let cacheDir = path.resolve('.cache/extractions');
-  let sawDataFlag = false;
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
     if (arg === '--data' || arg === '--cache') {
       const value = rest[index + 1];
       if (value === undefined || value.startsWith('--')) throw new Error(USAGE);
       if (arg === '--data') {
-        dataDir = path.resolve(value);
-        sawDataFlag = true;
+        dataDirFlag = path.resolve(value);
       } else {
         cacheDir = path.resolve(value);
       }
@@ -173,24 +208,29 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   }
   const [capturesArg] = positional;
   if (command === 'extract') {
-    if (positional.length === 0 || sawDataFlag) throw new Error(USAGE);
+    if (positional.length === 0 || dataDirFlag !== null) throw new Error(USAGE);
     return { command, targets: positional.map(resolveCaptureTarget), cacheDir };
   }
   if (command === 'ingest') {
     if (capturesArg === undefined || positional.length !== 1) {
       throw new Error(USAGE);
     }
-    return { command, capturesDir: resolveCaptureTarget(capturesArg), dataDir, cacheDir };
+    return {
+      command,
+      capturesDir: resolveCaptureTarget(capturesArg),
+      dataDir: dataDirFlag ?? path.resolve('data'),
+      cacheDir,
+    };
   }
   if (positional.length > 1) {
     throw new Error(USAGE);
   }
   const capturesDir = resolveCaptureTarget(capturesArg ?? DEFAULT_EVAL_CAPTURES);
   if (command === 'show-cache') {
-    if (sawDataFlag) throw new Error(USAGE);
+    if (dataDirFlag !== null) throw new Error(USAGE);
     return { command, capturesDir, cacheDir };
   }
-  return { command, capturesDir, dataDir, cacheDir };
+  return { command, capturesDir, dataDir: dataDirFlag ?? GOLDEN_DATA_DIR, cacheDir };
 }
 
 async function main(argv: readonly string[]): Promise<number> {
