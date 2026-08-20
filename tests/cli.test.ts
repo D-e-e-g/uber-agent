@@ -188,11 +188,11 @@ describe('parseArgs', () => {
     });
   });
 
-  it('parses eval-golden with golden-week, ./data, and .cache/extractions defaults', () => {
+  it('defaults eval-golden --data to ./golden - the live store is not ground truth', () => {
     expect(parseArgs(['eval-golden'])).toStrictEqual({
       command: 'eval-golden',
       capturesDir: path.join(CAPTURE_ROOT, 'golden-week'),
-      dataDir: path.resolve('data'),
+      dataDir: path.resolve('golden'),
       cacheDir: path.resolve('.cache/extractions'),
     });
   });
@@ -516,6 +516,68 @@ describe('ingest', () => {
     expect(retried.ok).toBe(true);
     expect(retried.report).toContain('(cache hits 1, misses 2) - LLM calls 2 (0 retries)');
     expect(await readFile(path.join(dataDir, 'runs.csv'), 'utf8')).toBe(EXPECTED_RUNS_CSV);
+  });
+
+  it('refuses ingest into the golden data dir - hand-verified ground truth is read-only', async () => {
+    // Arrange - an empty-reply adapter proves the refusal fires BEFORE any
+    // extraction is paid for (a call would throw "exhausted" instead).
+    const capturesDir = await makeCapturesDir(['a-trips.png']);
+    const cacheDir = await makeCacheDir();
+
+    // Act + Assert - the golden dir itself and anything nested inside it.
+    for (const dataDir of [path.resolve('golden'), path.resolve('golden/nested')]) {
+      await expect(
+        ingest({
+          capturesDir,
+          dataDir,
+          cacheDir,
+          model: INGEST_TEST_MODEL,
+          adapter: cannedAdapter([]),
+        }),
+      ).rejects.toThrow(/golden.*read-only ground truth/s);
+    }
+  });
+
+  it('refuses a cache dir inside the data dir, mirroring the golden eval guard', async () => {
+    // Arrange - sha-named cache JSONs must never be strewn through the store.
+    const capturesDir = await makeCapturesDir(['a-trips.png']);
+    const dataDir = await makeDataDir();
+    const cacheDir = path.join(dataDir, 'cache');
+
+    // Act + Assert - refusal fires before any extraction is paid for.
+    await expect(
+      ingest({ capturesDir, dataDir, cacheDir, model: INGEST_TEST_MODEL, adapter: cannedAdapter([]) }),
+    ).rejects.toThrow(/cache dir .*inside the data dir/);
+  });
+
+  it('names the resolved data dir and store state - fresh store vs merge', async () => {
+    // Arrange
+    const capturesDir = await makeCapturesDir(['a-trips.png', 'b-daily.png', 'c-weekly.png']);
+    const dataDir = await makeDataDir();
+    const cacheDir = await makeCacheDir();
+
+    // Act - first ingest lands in an empty dir, second merges into it (free,
+    // served from cache).
+    const first = await ingest({
+      capturesDir,
+      dataDir,
+      cacheDir,
+      model: INGEST_TEST_MODEL,
+      adapter: cannedAdapter([TRIP_LIST_REPLY, dailyReply(2550, 500), WEEKLY_REPLY]),
+    });
+    const second = await ingest({
+      capturesDir,
+      dataDir,
+      cacheDir,
+      model: INGEST_TEST_MODEL,
+      adapter: cannedAdapter([]),
+    });
+
+    // Assert - a wrong cwd/--data can no longer fork a store silently.
+    expect(first.ok).toBe(true);
+    expect(first.report).toContain(`Data dir: ${dataDir} - initializing NEW store`);
+    expect(second.ok).toBe(true);
+    expect(second.report).toContain(`Data dir: ${dataDir} - merging into existing store (2 runs)`);
   });
 });
 
