@@ -2,6 +2,7 @@ import path from 'node:path';
 import { type ScreenshotImage } from '../extract/extractImages.js';
 import type { VisionAdapter } from '../llm/adapter.js';
 import { formatCentsToDollars } from '../money.js';
+import { isSameOrInside } from '../paths.js';
 import { assemble, sourceExtractions } from '../pipeline/assemble.js';
 import { reconcile } from '../pipeline/reconcile.js';
 import type { DaySummary, Run, WeekSummary } from '../schemas.js';
@@ -275,7 +276,7 @@ export interface EvalGoldenResult {
 export async function evalGolden(options: EvalGoldenOptions): Promise<EvalGoldenResult> {
   const dataRoot = path.resolve(options.dataDir);
   const cacheRoot = path.resolve(options.cacheDir);
-  if (cacheRoot === dataRoot || cacheRoot.startsWith(dataRoot + path.sep)) {
+  if (isSameOrInside(cacheRoot, dataRoot)) {
     throw new Error(
       `cache dir ${cacheRoot} is inside the golden data dir ${dataRoot}, which is read-only ground truth - pick a cache dir outside it`,
     );
