@@ -120,7 +120,7 @@ function weeklyShot(
   });
 }
 
-// Golden-week anchors (data/*.csv, week 2026-06-01 → 2026-06-08).
+// Golden-week anchors (golden/*.csv, week 2026-06-01 → 2026-06-08).
 const goldenWeekly = weeklyShot(
   '2026-06-01',
   '2026-06-08',

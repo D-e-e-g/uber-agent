@@ -6,7 +6,7 @@ import {
   WeekSummarySchema,
 } from '../src/schemas.js';
 
-// Fixtures are real rows from the verified golden week (data/*.csv, Jun 1-8 2026).
+// Fixtures are real rows from the verified golden week (golden/*.csv, Jun 1-8 2026).
 const goldenRun = {
   earningsDate: '2026-06-02',
   startTime: '4:18 PM',

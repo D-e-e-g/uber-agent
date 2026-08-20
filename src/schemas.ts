@@ -108,7 +108,7 @@ const runCore = {
   dropoffArea: nonemptyString,
 };
 
-// One row of data/runs.csv: a RUN = one accepted offer with one payout,
+// One row of runs.csv (live store and golden/ share the format): a RUN = one accepted offer with one payout,
 // bundling 1-8+ Uber "trips" (deliveries).
 export const RunSchema = z
   .object({
@@ -130,7 +130,7 @@ const summaryMoneyFields = {
   totalCents: cents,
 };
 
-// One row of data/days.csv (one earnings-day, bounded by Uber's ~4 AM shift
+// One row of days.csv (one earnings-day, bounded by Uber's ~4 AM shift
 // boundary, not midnight).
 export const DaySummarySchema = z
   .object({
@@ -146,7 +146,7 @@ export const DaySummarySchema = z
   .refine(breakdownSumsToTotal, { message: BREAKDOWN_MESSAGE });
 export type DaySummary = z.infer<typeof DaySummarySchema>;
 
-// One row of data/weeks.csv (one Uber pay week, from the weekly summary screen).
+// One row of weeks.csv (one Uber pay week, from the weekly summary screen).
 export const WeekSummarySchema = z
   .object({
     weekStart: isoDate,

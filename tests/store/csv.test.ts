@@ -21,7 +21,7 @@ import {
   type DataStore,
 } from '../../src/store/csv.js';
 
-// Builders mirror the data/*.csv column order, so each fixture reads like its
+// Builders mirror the store CSV column order, so each fixture reads like its
 // CSV row. Parsing through the zod schemas catches fixture transcription
 // mistakes at Arrange time (same convention as the reconcile suite).
 function run(

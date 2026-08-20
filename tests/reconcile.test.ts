@@ -16,7 +16,7 @@ import {
   type ReconcileFailure,
 } from '../src/pipeline/reconcile.js';
 
-// Builders mirror the data/*.csv column order, so each fixture reads like its CSV row.
+// Builders mirror the store CSV column order, so each fixture reads like its CSV row.
 // Parsing through the zod schemas catches fixture transcription mistakes at Arrange time.
 function run(
   earningsDate: string,
@@ -98,7 +98,7 @@ function week(
   });
 }
 
-// data/runs.csv, earnings-day 2026-06-03 (Wed): 7 completed + 4 driver-cancels,
+// golden/runs.csv, earnings-day 2026-06-03 (Wed): 7 completed + 4 driver-cancels,
 // plus a $28.87 Earnings Guarantee that lives on the day summary, not in a row.
 const wednesdayRuns: readonly Run[] = [
   run(
@@ -246,7 +246,7 @@ const wednesdayRuns: readonly Run[] = [
   ),
 ];
 
-// data/runs.csv, earnings-day 2026-06-05 (Fri): 9 completed + 1 paid customer
+// golden/runs.csv, earnings-day 2026-06-05 (Fri): 9 completed + 1 paid customer
 // cancel + 2 driver-cancels; the 12:17-3:17 AM rows are post-midnight spillover.
 const fridayRuns: readonly Run[] = [
   run(
@@ -407,7 +407,7 @@ const fridayRuns: readonly Run[] = [
   ),
 ];
 
-// data/days.csv - all six worked days of the golden week.
+// golden/days.csv - all six worked days of the golden week.
 const tuesday = day('2026-06-02', 'Tue', 190, 165, 4, 3, '56.42', '0.0', '11.91', '68.33');
 const wednesday = day('2026-06-03', 'Wed', 295, 273, 9, 7, '99.67', '28.87', '37.56', '166.1');
 const thursday = day('2026-06-04', 'Thu', 449, 409, 15, 10, '134.85', '0.0', '36.75', '171.6');
@@ -416,7 +416,7 @@ const saturday = day('2026-06-06', 'Sat', 406, 394, 12, 7, '260.13', '0.0', '23.
 const sunday = day('2026-06-07', 'Sun', 657, 625, 20, 12, '264.92', '0.0', '41.98', '306.9');
 const goldenDays: readonly DaySummary[] = [tuesday, wednesday, thursday, friday, saturday, sunday];
 
-// data/weeks.csv - the verified $1,150.88 week (online/active drift 3 and 1 min under Σ(days)).
+// golden/weeks.csv - the verified $1,150.88 week (online/active drift 3 and 1 min under Σ(days)).
 const goldenWeek = week(
   '2026-06-01',
   '2026-06-08',

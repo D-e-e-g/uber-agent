@@ -11,12 +11,14 @@ import {
   type WeekSummary,
 } from '../schemas.js';
 
-// The persistence layer for the three golden CSVs. Serialization mirrors the
-// committed files byte-for-byte (column order, Python-float-style decimals,
-// RFC-4180 minimal quoting); loading validates every row through the zod
-// schemas so a hand-edited or corrupted file fails loudly at the boundary.
+// The persistence layer for the three store CSVs (the live store and the
+// read-only golden/ ground truth share the format). Serialization mirrors
+// the committed golden files byte-for-byte (column order, Python-float-style
+// decimals, RFC-4180 minimal quoting); loading validates every row through
+// the zod schemas so a hand-edited or corrupted file fails loudly at the
+// boundary.
 
-/** The three golden CSVs as one immutable snapshot. */
+/** The three store CSVs as one immutable snapshot. */
 export interface DataStore {
   runs: readonly Run[];
   days: readonly DaySummary[];

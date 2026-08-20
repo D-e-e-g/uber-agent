@@ -126,6 +126,12 @@ export async function ingest(options: IngestOptions): Promise<IngestResult> {
         'would be strewn through the store; pick a cache dir outside it',
     );
   }
+  if (isSameOrInside(cacheRoot, GOLDEN_DATA_DIR)) {
+    throw new Error(
+      `cache dir ${cacheRoot} is inside the golden dir ${GOLDEN_DATA_DIR} - read-only ` +
+        'ground truth must not accumulate cache files; pick a cache dir outside it',
+    );
+  }
 
   const images = await loadScreenshots(options.capturesDir);
   const batch = await extractImagesWithCache(options.adapter, images, {

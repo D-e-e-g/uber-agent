@@ -21,7 +21,7 @@ describe('extraction prompt - dayLabel omission contract', () => {
   });
 
   it('keeps the golden eval clean: no real golden-week values in the examples', () => {
-    // Every literal below is real verified data (data/*.csv, week Jun 1-8 2026).
+    // Every literal below is real verified data (golden/*.csv, week Jun 1-8 2026).
     // A prompt containing them contaminates the golden eval: the model could
     // pass by copying its own instructions instead of reading the screen.
     const goldenLiterals = [
