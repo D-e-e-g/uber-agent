@@ -556,6 +556,24 @@ describe('ingest', () => {
     ).rejects.toThrow(/cache dir .*inside the data dir/);
   });
 
+  it('refuses a cache dir inside the golden dir - no sha-named strays in ground truth', async () => {
+    // Arrange - the cache-in-data guard alone would pass this: the cache sits
+    // in golden/, not in the (temp) data dir.
+    const capturesDir = await makeCapturesDir(['a-trips.png']);
+    const dataDir = await makeDataDir();
+
+    // Act + Assert - refusal fires before any extraction is paid for.
+    await expect(
+      ingest({
+        capturesDir,
+        dataDir,
+        cacheDir: path.resolve('golden/cache'),
+        model: INGEST_TEST_MODEL,
+        adapter: cannedAdapter([]),
+      }),
+    ).rejects.toThrow(/cache dir .*golden dir/);
+  });
+
   it('names the resolved data dir and store state - fresh store vs merge', async () => {
     // Arrange
     const capturesDir = await makeCapturesDir(['a-trips.png', 'b-daily.png', 'c-weekly.png']);
