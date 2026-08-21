@@ -467,6 +467,48 @@ describe('evalGolden', () => {
     expect((await readdir(cacheDir)).length).toBe(3);
   });
 
+  it('counts clipped-row drops across the batch in the eval report', async () => {
+    // Arrange - a NOT_IN_FRAME duplicate is dropped pre-validation: the
+    // assembled dataset and golden comparison are untouched, only the
+    // counter moves. Kills the `total + 0` mutant in evalGolden's reduce.
+    const dataDir = await makeGoldenDir();
+    const cacheDir = await makeCacheDir();
+    const parsed = JSON.parse(TRIP_LIST_REPLY) as { rows: unknown[] };
+    const withClip = JSON.stringify({
+      ...parsed,
+      rows: [
+        ...parsed.rows,
+        {
+          rowKind: 'run',
+          timeLabel: '9:41 PM',
+          durationSec: 0,
+          merchant: 'Duane Reade',
+          type: 'EATS',
+          miles: 0,
+          totalCents: 0,
+          tipCents: 0,
+          tollCents: 0,
+          status: 'driver_canceled',
+          dropoffArea: 'NOT_IN_FRAME',
+        },
+      ],
+    });
+    const adapter = cannedAdapter([withClip, DAILY_REPLY, WEEKLY_REPLY]);
+
+    // Act
+    const result = await evalGolden({
+      images: IMAGES,
+      dataDir,
+      cacheDir,
+      adapter,
+      model: 'claude-opus-4-8',
+    });
+
+    // Assert
+    expect(result.pass).toBe(true);
+    expect(result.report).toContain('Clipped rows dropped: 1');
+  });
+
   it('serves the second run entirely from cache (no LLM calls)', async () => {
     // Arrange
     const dataDir = await makeGoldenDir();

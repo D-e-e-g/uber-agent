@@ -901,6 +901,40 @@ describe('extractAndShow', () => {
     expect(await readdir(cacheDir)).toHaveLength(2);
   });
 
+  it('shows the clipped-drop count on the trip list line - the debug surface tells the whole story', async () => {
+    // Arrange - one clean row survives, one NOT_IN_FRAME row is dropped; the
+    // viewer must not display "1 row(s)" as if the frame were fully visible.
+    const capturesDir = await makeCapturesDir(['IMG_A.PNG']);
+    const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-cache-'));
+    const parsed = JSON.parse(RUN_REPLY) as { rows: unknown[] };
+    const withClip = JSON.stringify({
+      ...parsed,
+      rows: [
+        ...parsed.rows,
+        {
+          rowKind: 'run',
+          timeLabel: '5:30 PM',
+          durationSec: 0,
+          merchant: 'Duane Reade',
+          type: 'EATS',
+          miles: 0,
+          totalCents: 0,
+          tipCents: 0,
+          tollCents: 0,
+          status: 'driver_canceled',
+          dropoffArea: 'NOT_IN_FRAME',
+        },
+      ],
+    });
+    const adapter = cannedAdapter([withClip]);
+
+    // Act
+    const result = await extractAndShow({ targets: [capturesDir], cacheDir, adapter, model: 'grok-4.5' });
+
+    // Assert
+    expect(result.report).toContain('1 row(s), 1 clipped dropped');
+  });
+
   it('extracts an explicit file path and serves a repeat run from cache', async () => {
     // Arrange - one canned reply only: a second LLM call would throw.
     const capturesDir = await makeCapturesDir(['IMG_A.PNG']);
