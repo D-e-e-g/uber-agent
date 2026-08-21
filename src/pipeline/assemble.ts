@@ -6,7 +6,9 @@ import {
   RunSchema,
   WeekSummarySchema,
   type DaySummary,
+  type OtherEarningsRow,
   type Run,
+  type RunRow,
   type ScreenshotExtraction,
   type TripListRow,
   type WeekSummary,
@@ -631,10 +633,9 @@ function detectScrollGaps(rows: readonly DatedRow[]): AssemblyWarning[] {
   });
 }
 
-function toRun(entry: DatedRow): Run | null {
-  if (entry.row.rowKind !== 'run') return null;
+function toRun(entry: DatedRow, row: RunRow): Run {
   const { timeLabel, durationSec, merchant, type, miles, totalCents, tipCents, tollCents, status } =
-    entry.row;
+    row;
   return RunSchema.parse({
     earningsDate: entry.date,
     startTime: timeLabel,
@@ -648,18 +649,38 @@ function toRun(entry: DatedRow): Run | null {
     totalCents,
     tipCents,
     status,
-    dropoffArea: entry.row.dropoffArea,
+    dropoffArea: row.dropoffArea,
   });
 }
 
-function toOtherEarning(entry: DatedRow): AssembledOtherEarning | null {
-  if (entry.row.rowKind !== 'other_earnings') return null;
+function toOtherEarning(entry: DatedRow, row: OtherEarningsRow): AssembledOtherEarning {
   return {
     date: entry.date,
-    timeLabel: entry.row.timeLabel,
-    label: entry.row.label,
-    amountCents: entry.row.amountCents,
+    timeLabel: row.timeLabel,
+    label: row.label,
+    amountCents: row.amountCents,
   };
+}
+
+type AssembledRow =
+  { kind: 'run'; run: Run } | { kind: 'other_earnings'; otherEarning: AssembledOtherEarning };
+
+/** THE single partition point from trip-list row variants to dataset output.
+ * The never default turns a future third rowKind into a compile error right
+ * here, instead of a row silently missing from runs/otherEarnings (I6) - the
+ * old filter-style guards (`!== 'run' return null`) compiled clean and
+ * dropped it. */
+function toAssembledRow(entry: DatedRow): AssembledRow {
+  switch (entry.row.rowKind) {
+    case 'run':
+      return { kind: 'run', run: toRun(entry, entry.row) };
+    case 'other_earnings':
+      return { kind: 'other_earnings', otherEarning: toOtherEarning(entry, entry.row) };
+    default: {
+      const unreachable: never = entry.row;
+      throw new Error(`unhandled rowKind: ${JSON.stringify(unreachable)}`);
+    }
+  }
 }
 
 function byDateThenTime(a: { date: string; time: string }, b: { date: string; time: string }) {
@@ -715,9 +736,10 @@ export function assemble(sources: readonly SourcedExtraction[]): AssembledDatase
     }));
   const warnings = [...detectScrollGaps(collected), ...clipWarnings];
 
-  const runs = collected
-    .map(toRun)
-    .filter((run): run is Run => run !== null)
+  const assembledRows = collected.map(toAssembledRow);
+
+  const runs = assembledRows
+    .flatMap((row) => (row.kind === 'run' ? [row.run] : []))
     .sort((a, b) =>
       byDateThenTime(
         { date: a.earningsDate, time: a.startTime },
@@ -725,9 +747,8 @@ export function assemble(sources: readonly SourcedExtraction[]): AssembledDatase
       ),
     );
 
-  const otherEarnings = collected
-    .map(toOtherEarning)
-    .filter((item): item is AssembledOtherEarning => item !== null)
+  const otherEarnings = assembledRows
+    .flatMap((row) => (row.kind === 'other_earnings' ? [row.otherEarning] : []))
     .sort((a, b) =>
       byDateThenTime({ date: a.date, time: a.timeLabel }, { date: b.date, time: b.timeLabel }),
     );
