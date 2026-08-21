@@ -443,9 +443,7 @@ describe('assemble - clipped rows', () => {
   });
 
   it('raises no clipped-rows warning when every frame was fully visible', () => {
-    const result = assemble(
-      sourced([goldenWeekly, tripList([wedChickFilA, wedIdealFoodBasket])]),
-    );
+    const result = assemble(sourced([goldenWeekly, tripList([wedChickFilA, wedIdealFoodBasket])]));
 
     expect(result.warnings.filter((w) => w.kind === 'clipped_rows_dropped')).toHaveLength(0);
   });

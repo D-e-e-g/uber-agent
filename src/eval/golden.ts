@@ -206,6 +206,8 @@ export interface GoldenReportInputs {
   cacheHits: number;
   cacheMisses: number;
   llmCalls: number;
+  /** Total rows the extractor dropped as clipped (NOT_IN_FRAME) this run. */
+  clippedRowCount: number;
   gateOk: boolean;
   comparison: GoldenComparison;
 }
@@ -228,6 +230,7 @@ export function formatGoldenReport(inputs: GoldenReportInputs): string {
   const lines = [
     `Golden eval - model ${inputs.model}`,
     `Screenshots: ${String(inputs.screenshotCount)} ${cacheStats}`,
+    `Clipped rows dropped: ${String(inputs.clippedRowCount)}`,
     `Reconcile gate: ${inputs.gateOk ? 'PASS' : 'FAIL'}`,
     `Field accuracy: ${accuracy}% (${String(comparison.fieldsMatched)}/${String(comparison.fieldsCompared)} fields)`,
   ];
@@ -296,6 +299,11 @@ export async function evalGolden(options: EvalGoldenOptions): Promise<EvalGolden
   const dataset = assemble(sourceExtractions(options.images, batch.extractions));
   const gate = reconcile(dataset.runs, dataset.days, dataset.week);
   const comparison = compareDataset(golden, dataset);
+  const clippedRowCount = batch.extractions.reduce(
+    (total, extraction) =>
+      extraction.screenType === 'trip_list' ? total + extraction.clippedRowCount : total,
+    0,
+  );
 
   return {
     pass: comparison.pass && gate.ok,
@@ -305,6 +313,7 @@ export async function evalGolden(options: EvalGoldenOptions): Promise<EvalGolden
       cacheHits: batch.hits,
       cacheMisses: batch.misses,
       llmCalls: batch.llmCalls,
+      clippedRowCount,
       gateOk: gate.ok,
       comparison,
     }),

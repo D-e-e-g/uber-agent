@@ -62,7 +62,11 @@ function dropClippedRows(candidate: unknown): unknown {
   if (candidate === null || typeof candidate !== 'object') return candidate;
   const { screenType, rows } = candidate as { screenType?: unknown; rows?: unknown };
   if (screenType !== 'trip_list' || !Array.isArray(rows)) return candidate;
-  return { ...candidate, rows: rows.filter((row) => !rowCarriesSentinel(row)) };
+  const surviving = rows.filter((row) => !rowCarriesSentinel(row));
+  // clippedRowCount is extractor-owned: computed from the actual filter and
+  // written over anything the raw reply claimed, so the count downstream
+  // reports can be trusted (I5 clip accounting).
+  return { ...candidate, rows: surviving, clippedRowCount: rows.length - surviving.length };
 }
 
 type ParseAttempt = { ok: true; value: ScreenshotExtraction } | { ok: false; problems: string[] };

@@ -282,6 +282,7 @@ describe('formatGoldenReport', () => {
     cacheHits: 2,
     cacheMisses: 1,
     llmCalls: 2,
+    clippedRowCount: 0,
     gateOk: true,
     comparison: compareDataset(goldenStore(), actualDataset()),
   };

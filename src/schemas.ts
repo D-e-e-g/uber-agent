@@ -217,6 +217,11 @@ const TripListExtractionSchema = z.object({
   // The white calendar/date-range button (an earnings-day window, e.g. "6/6-6/7").
   rangeLabel: nonemptyString.optional(),
   rows: z.array(TripListRowSchema),
+  // Rows the extractor dropped as clipped (NOT_IN_FRAME), counted so the loss
+  // is never silent (I5). Extractor-owned: set from the actual filter, never
+  // trusted from the raw reply. Defaults to 0 so cache entries written before
+  // clip accounting still validate (empty invalidation set).
+  clippedRowCount: wholeCount.default(0),
 });
 
 // The selected day is shown only by the highlighted blue bar - `date` is a

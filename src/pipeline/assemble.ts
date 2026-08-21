@@ -53,11 +53,9 @@ export function sourceExtractions(
   });
 }
 
-export interface AssemblyWarning {
-  kind: 'suspected_scroll_gap';
-  date: string;
-  message: string;
-}
+export type AssemblyWarning =
+  | { kind: 'suspected_scroll_gap'; date: string; message: string }
+  | { kind: 'clipped_rows_dropped'; file: string; message: string };
 
 /** An "Other earnings" line item (e.g. Earnings Guarantee), dated to its day.
  * Not a run: it has no trip behind it and lands on the day summary's ledger. */
@@ -701,7 +699,20 @@ export function assemble(sources: readonly SourcedExtraction[]): AssembledDatase
   const tripListFiles = tripListSources.map((source) => source.file);
 
   const collected = propagateDays(collectRows(tripLists, tripListFiles), week, tripListFiles);
-  const warnings = detectScrollGaps(collected);
+  // Clip accounting (I5): a dropped money row resurfaces as a reconcile
+  // refusal, but a clipped $0 cancel has no checksum to break - this warning
+  // is its only trace.
+  const clipWarnings: AssemblyWarning[] = tripListSources
+    .filter((source) => source.extraction.clippedRowCount > 0)
+    .map((source) => ({
+      kind: 'clipped_rows_dropped',
+      file: source.file,
+      message:
+        `${source.file}: ${String(source.extraction.clippedRowCount)} clipped row(s) dropped ` +
+        '(NOT_IN_FRAME) - the overlap rule promises a neighboring frame shows them whole; ' +
+        'a clipped $0 cancel has no checksum backstop, so verify coverage or re-shoot',
+    }));
+  const warnings = [...detectScrollGaps(collected), ...clipWarnings];
 
   const runs = collected
     .map(toRun)
