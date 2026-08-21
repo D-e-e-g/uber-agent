@@ -216,6 +216,39 @@ describe('extractImages - NOT_IN_FRAME row filtering', () => {
     expect(extraction.rows[0]).toMatchObject({ merchant: 'Chick-fil-A' });
   });
 
+  it('counts dropped rows as clippedRowCount, overwriting any model-supplied claim', async () => {
+    // Two clipped rows dropped, one clean kept; the model's own
+    // clippedRowCount: 99 is a raw-reply field and must not be trusted.
+    const clippedA = { ...chickFilARow, timeLabel: '8:16 PM', dropoffArea: 'NOT_IN_FRAME' };
+    const clippedB = { ...chickFilARow, timeLabel: '9:30 PM', durationSec: 'NOT_IN_FRAME' };
+    const adapter = new ScriptedAdapter([
+      JSON.stringify({
+        screenType: 'trip_list',
+        clippedRowCount: 99,
+        rows: [clippedA, chickFilARow, clippedB],
+      }),
+    ]);
+
+    const results = await extractImages(adapter, [image('IMG_2010.PNG')]);
+
+    const extraction = results[0];
+    if (extraction?.screenType !== 'trip_list') throw new Error('expected trip_list');
+    expect(extraction.rows).toHaveLength(1);
+    expect(extraction.clippedRowCount).toBe(2);
+  });
+
+  it('reports clippedRowCount 0 for a fully-visible frame', async () => {
+    const adapter = new ScriptedAdapter([
+      JSON.stringify({ screenType: 'trip_list', rows: [chickFilARow] }),
+    ]);
+
+    const results = await extractImages(adapter, [image('IMG_2011.PNG')]);
+
+    const extraction = results[0];
+    if (extraction?.screenType !== 'trip_list') throw new Error('expected trip_list');
+    expect(extraction.clippedRowCount).toBe(0);
+  });
+
   it('drops a row whose tollCents carries the sentinel and keeps the rest', async () => {
     const tollClippedRow = {
       ...chickFilARow,

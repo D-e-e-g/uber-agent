@@ -299,6 +299,12 @@ describe('formatGoldenReport', () => {
     expect(report).toMatch(/VERDICT: PASS/);
   });
 
+  it('prints the clipped-rows total so a silent $0 cancel loss leaves a trace', () => {
+    const report = formatGoldenReport({ ...passInputs, clippedRowCount: 3 });
+
+    expect(report).toContain('Clipped rows dropped: 3');
+  });
+
   it('prints FAIL with every mismatch, missing, and extra line', () => {
     // Arrange
     const comparison = compareDataset(
@@ -456,6 +462,7 @@ describe('evalGolden', () => {
     expect(result.report).toContain('claude-opus-4-8');
     expect(result.report).toContain('100.0%');
     expect(result.report).toMatch(/gate: PASS/i);
+    expect(result.report).toContain('Clipped rows dropped: 0');
     expect((await readdir(cacheDir)).length).toBe(3);
   });
 

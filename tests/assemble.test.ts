@@ -64,8 +64,17 @@ function otherRow(dayLabel: string, timeLabel: string, label: string, amount: st
   };
 }
 
-function tripList(rows: readonly TripListRow[], rangeLabel?: string): ScreenshotExtraction {
-  return ScreenshotExtractionSchema.parse({ screenType: 'trip_list', rangeLabel, rows });
+function tripList(
+  rows: readonly TripListRow[],
+  rangeLabel?: string,
+  clippedRowCount?: number,
+): ScreenshotExtraction {
+  return ScreenshotExtractionSchema.parse({
+    screenType: 'trip_list',
+    rangeLabel,
+    rows,
+    clippedRowCount,
+  });
 }
 
 function dailyShot(
@@ -412,6 +421,33 @@ describe('assemble - within-frame identical rows refuse', () => {
         'durationSec: 312 vs 350 - twin same-minute rows are unsupported; ' +
         'verify the capture (IMG_9002.PNG)',
     );
+  });
+});
+
+describe('assemble - clipped rows', () => {
+  it('warns per image with clipped rows, naming the file and count', () => {
+    // Window two (IMG_9002.PNG) had 2 rows dropped as NOT_IN_FRAME at
+    // extraction time; window three is clean and must raise nothing.
+    const result = assemble(
+      sourced([
+        goldenWeekly,
+        tripList([wedChickFilA, wedIdealFoodBasket], undefined, 2),
+        tripList([wedChickFilA, wedIdealFoodBasket]),
+      ]),
+    );
+
+    const clipWarnings = result.warnings.filter((w) => w.kind === 'clipped_rows_dropped');
+    expect(clipWarnings).toHaveLength(1);
+    expect(clipWarnings[0]?.message).toContain('IMG_9002.PNG');
+    expect(clipWarnings[0]?.message).toContain('2 clipped row(s)');
+  });
+
+  it('raises no clipped-rows warning when every frame was fully visible', () => {
+    const result = assemble(
+      sourced([goldenWeekly, tripList([wedChickFilA, wedIdealFoodBasket])]),
+    );
+
+    expect(result.warnings.filter((w) => w.kind === 'clipped_rows_dropped')).toHaveLength(0);
   });
 });
 

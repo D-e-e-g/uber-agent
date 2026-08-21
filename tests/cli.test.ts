@@ -391,6 +391,49 @@ describe('ingest', () => {
     expect(result.report).toContain('re-shoot');
   });
 
+  it('surfaces clipped-row drops in the ingest report, naming the capture file', async () => {
+    // Arrange - the trip list carries one $0 cancel clipped mid-row: the
+    // extractor drops it (NOT_IN_FRAME), money still balances, but the loss
+    // must be announced - this was the one fully-silent row-loss path.
+    const parsed = JSON.parse(TRIP_LIST_REPLY) as { rows: unknown[] };
+    const withClip = JSON.stringify({
+      ...parsed,
+      rows: [
+        ...parsed.rows,
+        {
+          rowKind: 'run',
+          timeLabel: '8:16 PM',
+          durationSec: 0,
+          merchant: 'AutoZone Store',
+          type: 'EATS',
+          miles: 0,
+          totalCents: 0,
+          tipCents: 0,
+          tollCents: 0,
+          status: 'driver_canceled',
+          dropoffArea: 'NOT_IN_FRAME',
+        },
+      ],
+    });
+    const capturesDir = await makeCapturesDir(['a-trips.png', 'b-daily.png', 'c-weekly.png']);
+    const dataDir = await makeDataDir();
+    const cacheDir = await makeCacheDir();
+
+    // Act
+    const result = await ingest({
+      capturesDir,
+      dataDir,
+      cacheDir,
+      model: INGEST_TEST_MODEL,
+      adapter: cannedAdapter([withClip, dailyReply(2550, 500), WEEKLY_REPLY]),
+    });
+
+    // Assert - a warning, not a failure: the gate still passed.
+    expect(result.ok).toBe(true);
+    expect(result.report).toContain('Warnings');
+    expect(result.report).toContain('a-trips.png: 1 clipped row(s)');
+  });
+
   it('refuses a captures dir with no readable screenshots', async () => {
     // Arrange
     const capturesDir = await makeCapturesDir(['notes.txt']);

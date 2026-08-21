@@ -183,6 +183,35 @@ describe('ScreenshotExtractionSchema', () => {
     expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(true);
   });
 
+  it('defaults clippedRowCount to 0 when absent - pre-I5 cache entries stay valid', () => {
+    // The paid extraction cache stores validated trip lists written before
+    // clip accounting existed; a required field would invalidate all 64.
+    const extraction = {
+      screenType: 'trip_list',
+      rows: [runRow],
+    };
+    const result = ScreenshotExtractionSchema.parse(extraction);
+    if (result.screenType !== 'trip_list') throw new Error('expected trip_list');
+    expect(result.clippedRowCount).toBe(0);
+  });
+
+  it('rejects a negative or fractional clippedRowCount', () => {
+    expect(
+      ScreenshotExtractionSchema.safeParse({
+        screenType: 'trip_list',
+        rows: [runRow],
+        clippedRowCount: -1,
+      }).success,
+    ).toBe(false);
+    expect(
+      ScreenshotExtractionSchema.safeParse({
+        screenType: 'trip_list',
+        rows: [runRow],
+        clippedRowCount: 1.5,
+      }).success,
+    ).toBe(false);
+  });
+
   it('carries tollCents through a run row - the toll line is data, not decoration', () => {
     const extraction = {
       screenType: 'trip_list',
