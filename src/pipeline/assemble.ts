@@ -687,7 +687,8 @@ function toDaySummary(daily: DailyExtraction, completedRuns: number): DaySummary
  * dataset the reconcile gate verifies: rows deduped across windows, dated by
  * Uber's own earnings-day headers - witnessed directly or propagated through
  * proven-continuous stretches, never guessed - sorted spillover-aware, with
- * suspected scroll gaps surfaced as warnings - data, not exceptions.
+ * coverage concerns (suspected scroll gaps, clipped-row drops) surfaced as
+ * warnings - data, not exceptions.
  */
 export function assemble(sources: readonly SourcedExtraction[]): AssembledDataset {
   const week = selectWeek(sources);

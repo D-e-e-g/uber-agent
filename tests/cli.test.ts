@@ -929,7 +929,12 @@ describe('extractAndShow', () => {
     const adapter = cannedAdapter([withClip]);
 
     // Act
-    const result = await extractAndShow({ targets: [capturesDir], cacheDir, adapter, model: 'grok-4.5' });
+    const result = await extractAndShow({
+      targets: [capturesDir],
+      cacheDir,
+      adapter,
+      model: 'grok-4.5',
+    });
 
     // Assert
     expect(result.report).toContain('1 row(s), 1 clipped dropped');

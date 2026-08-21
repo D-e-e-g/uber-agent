@@ -57,7 +57,8 @@ function rowCarriesSentinel(row: unknown): boolean {
  * rest of the frame survives. Runs on the raw candidate, trusting nothing.
  * Safety net for a wrongly dropped row: money-bearing rows resurface as a
  * reconcile refusal (the day stops summing); a $0 cancel row has no sum to
- * break and relies solely on the overlap protocol showing it elsewhere. */
+ * break - its drop is counted into clippedRowCount, which assemble surfaces
+ * as a per-file warning (I5). */
 function dropClippedRows(candidate: unknown): unknown {
   if (candidate === null || typeof candidate !== 'object') return candidate;
   const { screenType, rows } = candidate as { screenType?: unknown; rows?: unknown };

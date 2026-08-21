@@ -48,8 +48,12 @@ function formatExtractionEntry(file: string, extraction: ScreenshotExtraction): 
     ];
   }
   const range = extraction.rangeLabel === undefined ? '' : ` [range ${extraction.rangeLabel}]`;
+  // The clipped segment appears only when rows were dropped, so "3 row(s)"
+  // never silently means "3 visible of 5" on the driver's debug surface.
+  const clipped =
+    extraction.clippedRowCount > 0 ? `, ${String(extraction.clippedRowCount)} clipped dropped` : '';
   return [
-    `${file}: TRIP LIST${range} - ${String(extraction.rows.length)} row(s)`,
+    `${file}: TRIP LIST${range} - ${String(extraction.rows.length)} row(s)${clipped}`,
     ...extraction.rows.map(formatTripListRow),
   ];
 }
