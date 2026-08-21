@@ -669,7 +669,9 @@ type AssembledRow =
  * The never default turns a future third rowKind into a compile error right
  * here, instead of a row silently missing from runs/otherEarnings (I6) - the
  * old filter-style guards (`!== 'run' return null`) compiled clean and
- * dropped it. */
+ * dropped it. When this fires, also survey rowIdentity/rowName above and
+ * viewer.formatTripListRow - they narrow non-exhaustively by design (worst
+ * case a visible mis-render, never a dropped row). */
 function toAssembledRow(entry: DatedRow): AssembledRow {
   switch (entry.row.rowKind) {
     case 'run':
@@ -739,7 +741,7 @@ export function assemble(sources: readonly SourcedExtraction[]): AssembledDatase
   const assembledRows = collected.map(toAssembledRow);
 
   const runs = assembledRows
-    .flatMap((row) => (row.kind === 'run' ? [row.run] : []))
+    .flatMap((assembled) => (assembled.kind === 'run' ? [assembled.run] : []))
     .sort((a, b) =>
       byDateThenTime(
         { date: a.earningsDate, time: a.startTime },
@@ -748,7 +750,7 @@ export function assemble(sources: readonly SourcedExtraction[]): AssembledDatase
     );
 
   const otherEarnings = assembledRows
-    .flatMap((row) => (row.kind === 'other_earnings' ? [row.otherEarning] : []))
+    .flatMap((assembled) => (assembled.kind === 'other_earnings' ? [assembled.otherEarning] : []))
     .sort((a, b) =>
       byDateThenTime({ date: a.date, time: a.timeLabel }, { date: b.date, time: b.timeLabel }),
     );
