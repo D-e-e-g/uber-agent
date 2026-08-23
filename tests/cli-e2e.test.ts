@@ -1,0 +1,85 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { beforeAll, describe, expect, it } from 'vitest';
+
+// The one E2E that runs the shipped artifact exactly the way the driver does:
+// `node dist/cli.js <command>` as a real subprocess - real argv, real exit
+// codes, real stdio (I10). Everything else in tests/ imports src/ directly;
+// only this file proves the built entry point wires together and that its two
+// observable contracts hold: the exit-code mapping and show-cache's
+// no-API-key-needed guarantee (which otherwise exists only as statement
+// ordering inside main()).
+
+const execFileAsync = promisify(execFile);
+const REPO_ROOT = path.resolve('.');
+const CLI_PATH = path.join(REPO_ROOT, 'dist', 'cli.js');
+const BUILD_TIMEOUT_MS = 120_000;
+
+interface CliResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+/** Spawn the built CLI and capture its exit code instead of throwing on it. */
+async function runCli(args: readonly string[], env: NodeJS.ProcessEnv): Promise<CliResult> {
+  try {
+    const { stdout, stderr } = await execFileAsync('node', [CLI_PATH, ...args], {
+      cwd: REPO_ROOT,
+      env,
+    });
+    return { code: 0, stdout, stderr };
+  } catch (error: unknown) {
+    const failure = error as { code?: number | string; stdout?: string; stderr?: string };
+    return {
+      code: typeof failure.code === 'number' ? failure.code : -1,
+      stdout: failure.stdout ?? '',
+      stderr: failure.stderr ?? '',
+    };
+  }
+}
+
+/** process.env minus every LLM credential and model override - the keyless
+ * terminal of a fresh machine. */
+function keylessEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  delete env.ANTHROPIC_API_KEY;
+  delete env.XAI_API_KEY;
+  delete env.UBER_AGENT_LLM_MODEL;
+  return env;
+}
+
+describe('cli subprocess E2E', () => {
+  beforeAll(async () => {
+    // Build the real artifact under test; dist/ may be stale or absent.
+    await execFileAsync('npx', ['tsc', '-p', 'tsconfig.build.json'], { cwd: REPO_ROOT });
+  }, BUILD_TIMEOUT_MS);
+
+  it('exits 1 and prints usage on stderr for an unknown command', async () => {
+    // Act
+    const result = await runCli(['frobnicate'], keylessEnv());
+
+    // Assert - a typo at the terminal must fail loudly, never exit 0.
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('usage: node dist/cli.js ingest');
+  });
+
+  it('show-cache exits 0 with no API key in the environment', async () => {
+    // Arrange - one fake screenshot (show-cache only hashes bytes, never
+    // decodes pixels) and an empty cache dir, both in temp space.
+    const capturesDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-captures-'));
+    const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-cache-'));
+    await writeFile(path.join(capturesDir, 'IMG_0001.png'), 'not-a-real-png');
+
+    // Act
+    const result = await runCli(['show-cache', capturesDir, '--cache', cacheDir], keylessEnv());
+
+    // Assert - keyless success plus the honest empty-cache report line.
+    expect(result.stderr).toBe('');
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('0/1 files have cache entries.');
+  });
+});

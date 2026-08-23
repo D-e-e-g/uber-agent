@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -356,6 +356,87 @@ describe('loadDataStore', () => {
 
     // Assert
     expect(loaded).toStrictEqual(store);
+  });
+
+  it('keeps the last row of a hand-edited file missing its trailing newline', async () => {
+    // Arrange - editors like VS Code save without a final \n by default; the
+    // file's last row is a money row that must not silently vanish (I9a).
+    const dir = await tempDir();
+    await writeFile(
+      path.join(dir, 'runs.csv'),
+      'earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,dropoff_area\n' +
+        '2026-06-02,4:18 PM,Chick-fil-A,EATS,37,4.34,18.01,0.0,0.0,completed,South Richmond Hill',
+    );
+
+    // Act
+    const store = await loadDataStore(dir);
+
+    // Assert
+    expect(store.runs).toStrictEqual([
+      run(
+        '2026-06-02',
+        '4:18 PM',
+        'Chick-fil-A',
+        'EATS',
+        37,
+        4.34,
+        '18.01',
+        '0.0',
+        '0.0',
+        'completed',
+        'South Richmond Hill',
+      ),
+    ]);
+  });
+
+  it('rejects an empty online_min naming the file and line instead of reading 0', async () => {
+    // Arrange - Number('') === 0, so without the whole-number guard a blanked
+    // field would silently zero the day's online minutes (I9b).
+    const dir = await tempDir();
+    await writeFile(
+      path.join(dir, 'days.csv'),
+      'date,day_of_week,online_min,active_min,uber_trip_count,completed_runs,net_fare,other_earnings,tip,total\n' +
+        '2026-06-02,Tue,,165,4,3,56.42,0.0,11.91,68.33\n',
+    );
+
+    // Act + Assert
+    await expect(loadDataStore(dir)).rejects.toThrow(
+      /days\.csv:2: online_min is not a whole number: ""/,
+    );
+  });
+
+  it('rejects an empty miles field naming the file and line instead of reading 0', async () => {
+    // Arrange - same silent-zero hazard through the parseMilesNumber arm (I9b).
+    const dir = await tempDir();
+    await writeFile(
+      path.join(dir, 'runs.csv'),
+      'earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,dropoff_area\n' +
+        '2026-06-02,4:18 PM,Chick-fil-A,EATS,37,,18.01,0.0,0.0,completed,South Richmond Hill\n',
+    );
+
+    // Act + Assert
+    await expect(loadDataStore(dir)).rejects.toThrow(
+      /runs\.csv:2: miles is not a non-negative number: ""/,
+    );
+  });
+
+  it('rethrows an unreadable file instead of presenting it as an empty store', async () => {
+    // Arrange - chmod 000: only ENOENT means "fresh store"; EACCES must abort,
+    // or a later merge would republish a store missing every untouched day (I9c).
+    const dir = await tempDir();
+    const file = path.join(dir, 'runs.csv');
+    await writeFile(
+      file,
+      'earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,dropoff_area\n',
+    );
+    await chmod(file, 0o000);
+
+    // Act + Assert (restore perms so temp cleanup never trips on the file)
+    try {
+      await expect(loadDataStore(dir)).rejects.toThrow(/EACCES|permission denied/);
+    } finally {
+      await chmod(file, 0o600);
+    }
   });
 });
 
