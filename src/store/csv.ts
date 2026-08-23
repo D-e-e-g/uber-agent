@@ -45,9 +45,12 @@ const WEEKS_HEADER =
 
 // --- serialization ---
 
-/** RFC-4180 minimal quoting: bare unless the field needs protection. The
- * golden files contain no quoted fields, so this preserves them byte-for-byte
- * while keeping comma-carrying dropoff areas from live extractions safe. */
+/** RFC-4180 minimal quoting: bare unless the field needs protection. Quoting
+ * is deterministic (a field is quoted iff it carries a quote, comma, or
+ * newline), so parse -> serialize reproduces the golden files byte-for-byte:
+ * their only quoted fields are comma-carrying street addresses (dropoff
+ * areas, plus canceled-run pickup streets standing in as merchant), which
+ * re-quote identically. */
 function escapeField(field: string): string {
   return /[",\n]/.test(field) ? `"${field.replaceAll('"', '""')}"` : field;
 }

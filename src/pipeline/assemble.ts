@@ -435,9 +435,12 @@ function collectRows(
           byIdentity.set(identity, { ...seen, dayLabel: row.dayLabel, labelWindow: windowIndex });
         }
       }
-      // Rows are trusted in the model's top-to-bottom visual order (extraction
-      // contract): an unlabeled row sits under no new header in this frame, so
-      // it provably shares the day of the row directly above it.
+      // Relied-upon ASSUMPTION, not a written contract (the prompt's only
+      // top-to-bottom rule is within-row anatomy): rows are trusted to arrive
+      // in the frame's visual order, so an unlabeled row - sitting under no
+      // new header in this frame - is taken to share the day of the row
+      // directly above it. The penny-exact reconcile gate is the backstop if
+      // the model ever reorders rows.
       if (identityAbove !== undefined && row.dayLabel === undefined) {
         sameDayEdges.push([identityAbove, identity]);
       }
