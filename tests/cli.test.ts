@@ -672,6 +672,13 @@ describe('parseArgs - show-cache', () => {
   it('rejects --data for show-cache with usage', () => {
     expect(() => parseArgs(['show-cache', '--data', 'somewhere'])).toThrow(/usage/);
   });
+
+  it('rejects a second positional for show-cache with usage', () => {
+    // Guards show-cache's own copy of the extra-positional check: the I12
+    // parseArgs split duplicated the once-shared check into each command arm,
+    // and eval-golden's test no longer reaches this one.
+    expect(() => parseArgs(['show-cache', 'a', 'b'])).toThrow(/usage/);
+  });
 });
 
 describe('showCache', () => {
