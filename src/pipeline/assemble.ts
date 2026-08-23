@@ -488,18 +488,9 @@ function resolveWitnessedLabel(
   }
 }
 
-/**
- * Prove each merged row's earnings day. Witnessed headers date their own rows;
- * same-day edges (see collectRows) carry a day through headerless stretches
- * that the capture windows prove are continuous. A connected stretch that no
- * witnessed header reaches is refused by name - the day is genuinely not in
- * the captured pixels, and guessing is reconcile's enemy.
- */
-function propagateDays(
-  batch: CollectedBatch,
-  week: WeekSummary,
-  files: readonly string[],
-): DatedRow[] {
+/** Union-find the merged rows into continuous stretches: rows joined by
+ * same-day edges (see collectRows) provably share one earnings day. */
+function groupContinuousStretches(batch: CollectedBatch): CollectedRow[][] {
   const parent = new Map<string, string>();
   const find = (node: string): string => {
     const above = parent.get(node) ?? node;
@@ -519,40 +510,65 @@ function propagateDays(
     if (members === undefined) components.set(root, [entry]);
     else members.push(entry);
   }
+  return [...components.values()];
+}
 
-  return [...components.values()].flatMap((members) => {
-    // Witness map: each resolved date -> the window(s) whose frame showed the
-    // header, so refusals can name the exact screenshot(s) to open.
-    const witnessWindows = new Map<string, Set<number>>();
-    for (const member of members) {
-      if (member.dayLabel === undefined) continue;
-      const isoDate = resolveWitnessedLabel(member.dayLabel, member, week, files);
-      const windows = witnessWindows.get(isoDate) ?? new Set<number>();
-      if (member.labelWindow !== undefined) windows.add(member.labelWindow);
-      witnessWindows.set(isoDate, windows);
-    }
-    const witnessedDates = [...witnessWindows.keys()].sort();
-    const [date, ...conflicting] = witnessedDates;
-    if (date === undefined) {
-      throw new AssemblyError(
-        `day for ${describeUnwitnessedStretch(members)} is unwitnessed - ` +
-          `no visible header reaches it through overlapping windows; re-shoot that stretch ` +
-          `(captured in ${captureFiles(
-            files,
-            members.flatMap((member) => [...member.windows]),
-          )})`,
-      );
-    }
-    if (conflicting.length > 0) {
-      throw new AssemblyError(
-        `witnessed headers disagree within one continuous stretch ` +
-          `(${describeUnwitnessedStretch(members)} resolves to ${witnessedDates.join(' and ')}) - ` +
-          `check the extractions and re-shoot ` +
-          `(${witnessedDates
-            .map((day) => captureFiles(files, witnessWindows.get(day) ?? []))
-            .join(' vs ')})`,
-      );
-    }
+/** Resolve the single witnessed date of one continuous stretch, refusing an
+ * unwitnessed stretch (no header reaches it) or disagreeing witnesses. */
+function resolveStretchDate(
+  members: readonly CollectedRow[],
+  week: WeekSummary,
+  files: readonly string[],
+): string {
+  // Witness map: each resolved date -> the window(s) whose frame showed the
+  // header, so refusals can name the exact screenshot(s) to open.
+  const witnessWindows = new Map<string, Set<number>>();
+  for (const member of members) {
+    if (member.dayLabel === undefined) continue;
+    const isoDate = resolveWitnessedLabel(member.dayLabel, member, week, files);
+    const windows = witnessWindows.get(isoDate) ?? new Set<number>();
+    if (member.labelWindow !== undefined) windows.add(member.labelWindow);
+    witnessWindows.set(isoDate, windows);
+  }
+  const witnessedDates = [...witnessWindows.keys()].sort();
+  const [date, ...conflicting] = witnessedDates;
+  if (date === undefined) {
+    throw new AssemblyError(
+      `day for ${describeUnwitnessedStretch(members)} is unwitnessed - ` +
+        `no visible header reaches it through overlapping windows; re-shoot that stretch ` +
+        `(captured in ${captureFiles(
+          files,
+          members.flatMap((member) => [...member.windows]),
+        )})`,
+    );
+  }
+  if (conflicting.length > 0) {
+    throw new AssemblyError(
+      `witnessed headers disagree within one continuous stretch ` +
+        `(${describeUnwitnessedStretch(members)} resolves to ${witnessedDates.join(' and ')}) - ` +
+        `check the extractions and re-shoot ` +
+        `(${witnessedDates
+          .map((day) => captureFiles(files, witnessWindows.get(day) ?? []))
+          .join(' vs ')})`,
+    );
+  }
+  return date;
+}
+
+/**
+ * Prove each merged row's earnings day. Witnessed headers date their own rows;
+ * same-day edges (see collectRows) carry a day through headerless stretches
+ * that the capture windows prove are continuous. A connected stretch that no
+ * witnessed header reaches is refused by name - the day is genuinely not in
+ * the captured pixels, and guessing is reconcile's enemy.
+ */
+function propagateDays(
+  batch: CollectedBatch,
+  week: WeekSummary,
+  files: readonly string[],
+): DatedRow[] {
+  return groupContinuousStretches(batch).flatMap((members) => {
+    const date = resolveStretchDate(members, week, files);
     return members.map((member) => ({ row: member.row, date, windows: member.windows }));
   });
 }

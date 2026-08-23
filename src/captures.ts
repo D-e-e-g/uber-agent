@@ -1,4 +1,4 @@
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { CAPTURE_ROOT } from './config.js';
 import type { ScreenshotImage } from './extract/extractImages.js';
@@ -37,4 +37,29 @@ export async function loadScreenshots(capturesDir: string): Promise<ScreenshotIm
       base64Data: (await readFile(path.join(capturesDir, name))).toString('base64'),
     })),
   );
+}
+
+/** Load explicit capture targets - each a folder (all screenshots inside) OR
+ * an individual image file - into one flat batch, in target order. */
+export async function loadCaptureTargets(targets: readonly string[]): Promise<ScreenshotImage[]> {
+  const perTarget = await Promise.all(
+    targets.map(async (target): Promise<ScreenshotImage[]> => {
+      const stats = await stat(target);
+      if (stats.isDirectory()) {
+        return loadScreenshots(target);
+      }
+      const mediaType = IMAGE_MEDIA_TYPES[path.extname(target).toLowerCase()];
+      if (mediaType === undefined) {
+        throw new Error(`not an image (.png/.jpg) or folder: ${target}`);
+      }
+      return [
+        {
+          file: path.basename(target),
+          mediaType,
+          base64Data: (await readFile(target)).toString('base64'),
+        },
+      ];
+    }),
+  );
+  return perTarget.flat();
 }

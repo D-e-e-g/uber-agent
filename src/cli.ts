@@ -185,14 +185,19 @@ export type ParsedArgs =
   | { command: 'show-cache'; capturesDir: string; cacheDir: string }
   | { command: 'extract'; targets: readonly string[]; cacheDir: string };
 
-export function parseArgs(argv: readonly string[]): ParsedArgs {
-  const [command, ...rest] = argv;
-  if (!isKnownCommand(command)) {
-    throw new Error(USAGE);
-  }
+interface ScannedFlags {
+  positional: readonly string[];
+  /** --data has no shared default: ingest writes the live store (./data),
+   * eval-golden reads the golden ground truth (./golden) - I8's split. */
+  dataDirFlag: string | null;
+  cacheDir: string;
+}
+
+/** Separate flags from positionals; refuse unknown flags and flag values
+ * that look like flags. Command-agnostic - which flags/positionals are
+ * allowed is each command's own check in parseArgs. */
+function scanFlags(rest: readonly string[]): ScannedFlags {
   const positional: string[] = [];
-  // --data has no shared default: ingest writes the live store (./data),
-  // eval-golden reads the golden ground truth (./golden) - I8's split.
   let dataDirFlag: string | null = null;
   let cacheDir = path.resolve('.cache/extractions');
   for (let index = 0; index < rest.length; index += 1) {
@@ -212,31 +217,50 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       positional.push(arg);
     }
   }
-  const [capturesArg] = positional;
-  if (command === 'extract') {
-    if (positional.length === 0 || dataDirFlag !== null) throw new Error(USAGE);
-    return { command, targets: positional.map(resolveCaptureTarget), cacheDir };
-  }
-  if (command === 'ingest') {
-    if (capturesArg === undefined || positional.length !== 1) {
-      throw new Error(USAGE);
-    }
-    return {
-      command,
-      capturesDir: resolveCaptureTarget(capturesArg),
-      dataDir: dataDirFlag ?? path.resolve('data'),
-      cacheDir,
-    };
-  }
-  if (positional.length > 1) {
+  return { positional, dataDirFlag, cacheDir };
+}
+
+export function parseArgs(argv: readonly string[]): ParsedArgs {
+  const [command, ...rest] = argv;
+  if (!isKnownCommand(command)) {
     throw new Error(USAGE);
   }
-  const capturesDir = resolveCaptureTarget(capturesArg ?? DEFAULT_EVAL_CAPTURES);
-  if (command === 'show-cache') {
-    if (dataDirFlag !== null) throw new Error(USAGE);
-    return { command, capturesDir, cacheDir };
+  const { positional, dataDirFlag, cacheDir } = scanFlags(rest);
+  const [capturesArg] = positional;
+  switch (command) {
+    case 'extract': {
+      if (positional.length === 0 || dataDirFlag !== null) throw new Error(USAGE);
+      return { command, targets: positional.map(resolveCaptureTarget), cacheDir };
+    }
+    case 'ingest': {
+      if (capturesArg === undefined || positional.length !== 1) {
+        throw new Error(USAGE);
+      }
+      return {
+        command,
+        capturesDir: resolveCaptureTarget(capturesArg),
+        dataDir: dataDirFlag ?? path.resolve('data'),
+        cacheDir,
+      };
+    }
+    case 'show-cache': {
+      if (positional.length > 1 || dataDirFlag !== null) throw new Error(USAGE);
+      return {
+        command,
+        capturesDir: resolveCaptureTarget(capturesArg ?? DEFAULT_EVAL_CAPTURES),
+        cacheDir,
+      };
+    }
+    case 'eval-golden': {
+      if (positional.length > 1) throw new Error(USAGE);
+      return {
+        command,
+        capturesDir: resolveCaptureTarget(capturesArg ?? DEFAULT_EVAL_CAPTURES),
+        dataDir: dataDirFlag ?? GOLDEN_DATA_DIR,
+        cacheDir,
+      };
+    }
   }
-  return { command, capturesDir, dataDir: dataDirFlag ?? GOLDEN_DATA_DIR, cacheDir };
 }
 
 async function main(argv: readonly string[]): Promise<number> {

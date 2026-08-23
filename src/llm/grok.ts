@@ -90,9 +90,7 @@ export class GrokAdapter implements VisionAdapter {
     if (options.apiKey === '') {
       throw new LlmError('auth', 'xAI API key is empty - set XAI_API_KEY');
     }
-    // Real fetch's broader RequestInit overloads structurally accept our
-    // narrower init; the double cast only bridges the DOM signature.
-    this.fetchFn = fetchFn ?? (globalThis.fetch as unknown as GrokFetchLike);
+    this.fetchFn = fetchFn ?? globalThis.fetch;
     this.apiKey = options.apiKey;
     this.model = options.model;
     this.maxOutputTokens = options.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;

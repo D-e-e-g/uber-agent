@@ -1,8 +1,5 @@
-import { readFile, stat } from 'node:fs/promises';
-import path from 'node:path';
-import { IMAGE_MEDIA_TYPES, loadScreenshots } from './captures.js';
+import { loadCaptureTargets, loadScreenshots } from './captures.js';
 import { extractImagesWithCache, lookupCachedExtraction } from './extract/extractionCache.js';
-import type { ScreenshotImage } from './extract/extractImages.js';
 import type { VisionAdapter } from './llm/adapter.js';
 import { formatCentsToDisplayDollars } from './money.js';
 import type { ScreenshotExtraction, TripListRow } from './schemas.js';
@@ -120,26 +117,7 @@ export interface ExtractAndShowResult {
 export async function extractAndShow(
   options: ExtractAndShowOptions,
 ): Promise<ExtractAndShowResult> {
-  const perTarget = await Promise.all(
-    options.targets.map(async (target): Promise<ScreenshotImage[]> => {
-      const stats = await stat(target);
-      if (stats.isDirectory()) {
-        return loadScreenshots(target);
-      }
-      const mediaType = IMAGE_MEDIA_TYPES[path.extname(target).toLowerCase()];
-      if (mediaType === undefined) {
-        throw new Error(`not an image (.png/.jpg) or folder: ${target}`);
-      }
-      return [
-        {
-          file: path.basename(target),
-          mediaType,
-          base64Data: (await readFile(target)).toString('base64'),
-        },
-      ];
-    }),
-  );
-  const images = perTarget.flat();
+  const images = await loadCaptureTargets(options.targets);
   const batch = await extractImagesWithCache(options.adapter, images, {
     cacheDir: options.cacheDir,
     model: options.model,
