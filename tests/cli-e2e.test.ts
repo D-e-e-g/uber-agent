@@ -37,7 +37,10 @@ async function runCli(args: readonly string[], env: NodeJS.ProcessEnv): Promise<
     return {
       code: typeof failure.code === 'number' ? failure.code : -1,
       stdout: failure.stdout ?? '',
-      stderr: failure.stderr ?? '',
+      // A genuine spawn failure (node ENOENT/EPERM) has no captured stderr;
+      // surface its cause so an assertion failure names the real problem
+      // instead of an opaque "expected -1 to be 1".
+      stderr: failure.stderr ?? String(error),
     };
   }
 }
