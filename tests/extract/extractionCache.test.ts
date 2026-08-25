@@ -164,6 +164,48 @@ describe('extractImagesWithCache', () => {
     expect(batch.misses).toBe(1);
   });
 
+  it('cache-only: refuses a miss by image name without calling the LLM', async () => {
+    // Arrange - empty cache, an adapter that would throw if ever reached.
+    const cacheDir = await makeCacheDir();
+    const { adapter, calls } = countingAdapter([]);
+
+    // Act + Assert - the refusal names the file and the remedy; the LLM is
+    // never consulted and nothing is written to the cache.
+    await expect(
+      extractImagesWithCache(adapter, [IMAGE], {
+        cacheDir,
+        model: 'claude-opus-4-8',
+        cacheOnly: true,
+      }),
+    ).rejects.toThrow(/cache miss for daily\.png.*regenerate the golden cache locally/s);
+    expect(calls()).toBe(0);
+    expect(await readdir(cacheDir)).toHaveLength(0);
+  });
+
+  it('cache-only: serves a fully cached batch with zero adapter calls', async () => {
+    // Arrange - warm the cache normally first.
+    const cacheDir = await makeCacheDir();
+    const warm = await extractImagesWithCache(countingAdapter([VALID_REPLY]).adapter, [IMAGE], {
+      cacheDir,
+      model: 'claude-opus-4-8',
+    });
+    const cold = countingAdapter([]);
+
+    // Act
+    const batch = await extractImagesWithCache(cold.adapter, [IMAGE], {
+      cacheDir,
+      model: 'claude-opus-4-8',
+      cacheOnly: true,
+    });
+
+    // Assert
+    expect(cold.calls()).toBe(0);
+    expect(batch.hits).toBe(1);
+    expect(batch.misses).toBe(0);
+    expect(batch.llmCalls).toBe(0);
+    expect(batch.extractions).toStrictEqual(warm.extractions);
+  });
+
   it('counts retry calls in llmCalls (misses stay per-image)', async () => {
     // Arrange - first reply is unparseable, the bounded retry then succeeds.
     const cacheDir = await makeCacheDir();

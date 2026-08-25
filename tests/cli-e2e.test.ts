@@ -70,6 +70,27 @@ describe('cli subprocess E2E', () => {
     expect(result.stderr).toContain('usage: node dist/cli.js ingest');
   });
 
+  it('eval-golden --cache-only refuses a miss keyless, never reaching for a key', async () => {
+    // Arrange - one uncached fake screenshot; keyless env. cwd is the repo
+    // root, so the default --data finds the committed golden CSVs.
+    const capturesDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-captures-'));
+    const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-cache-'));
+    await writeFile(path.join(capturesDir, 'IMG_0001.png'), 'not-a-real-png');
+
+    // Act
+    const result = await runCli(
+      ['eval-golden', capturesDir, '--cache', cacheDir, '--cache-only'],
+      keylessEnv(),
+    );
+
+    // Assert - loud refusal naming the file and remedy; no key error means
+    // no adapter was ever constructed, so no LLM call was even possible.
+    expect(result.code).toBe(1);
+    expect(result.stderr).toMatch(/cache miss for .*IMG_0001\.png/);
+    expect(result.stderr).toContain('regenerate the golden cache locally');
+    expect(result.stderr).not.toMatch(/XAI_API_KEY|ANTHROPIC_API_KEY/);
+  });
+
   it('show-cache exits 0 with no API key in the environment', async () => {
     // Arrange - one fake screenshot (show-cache only hashes bytes, never
     // decodes pixels) and an empty cache dir, both in temp space.
