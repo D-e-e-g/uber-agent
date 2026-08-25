@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npx eslint .
+      - run: npx prettier --check .
+      - run: npx vitest run
+      # eval-golden is omitted: its inputs are machine-local by design - the
+      # golden-week screenshots live in iCloud (CAPTURE_ROOT, outside the repo)
+      # and .cache/extractions is gitignored, so CI has no cache to serve from.

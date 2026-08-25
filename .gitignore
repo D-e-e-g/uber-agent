@@ -19,6 +19,10 @@
 # Claude Code - personal harness settings, machine-local, whole folder stays out
 .claude/
 
+# Backpass harness artifacts - machine-local, and listed here so Prettier
+# (which derives its ignores from this file) skips them too
+.backpass/
+
 # Tactical agent docs (PRDs, plans, research, codemaps, diagrams, reports) live
 # in the sibling agent workspace (../uber-agent-workspace/), outside this repo.
 
