@@ -191,9 +191,10 @@ describe('parseArgs', () => {
   it('defaults eval-golden --data to ./golden - the live store is not ground truth', () => {
     expect(parseArgs(['eval-golden'])).toStrictEqual({
       command: 'eval-golden',
-      capturesDir: path.join(CAPTURE_ROOT, 'golden-week'),
+      capturesDir: path.resolve('golden/captures'),
       dataDir: path.resolve('golden'),
       cacheDir: path.resolve('.cache/extractions'),
+      cacheOnly: false,
     });
   });
 
@@ -205,6 +206,7 @@ describe('parseArgs', () => {
       capturesDir: path.resolve('./shots'),
       dataDir: path.resolve('/tmp/golden'),
       cacheDir: path.resolve('/tmp/cache'),
+      cacheOnly: false,
     });
   });
 
@@ -649,12 +651,12 @@ describe('ingest', () => {
 });
 
 describe('parseArgs - show-cache', () => {
-  it('parses show-cache with golden-week and cache defaults', () => {
+  it('parses show-cache with committed-golden-captures and cache defaults', () => {
     const args = parseArgs(['show-cache']);
 
     expect(args).toStrictEqual({
       command: 'show-cache',
-      capturesDir: path.join(CAPTURE_ROOT, 'golden-week'),
+      capturesDir: path.resolve('golden/captures'),
       cacheDir: path.resolve('.cache/extractions'),
     });
   });

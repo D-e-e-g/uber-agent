@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadScreenshots, resolveCaptureTarget } from './captures.js';
-import { GOLDEN_DATA_DIR, LLM_MODEL } from './config.js';
+import { GOLDEN_CAPTURES_DIR, GOLDEN_DATA_DIR, LLM_MODEL } from './config.js';
 import { isSameOrInside } from './paths.js';
 import { extractImagesWithCache, formatCacheStats } from './extract/extractionCache.js';
 import { evalGolden } from './eval/golden.js';
@@ -165,12 +165,10 @@ export async function ingest(options: IngestOptions): Promise<IngestResult> {
 
 const USAGE = [
   'usage: node dist/cli.js ingest <captures-dir> [--data <data-dir>] [--cache <cache-dir>]',
-  '       node dist/cli.js eval-golden [captures-dir] [--data <data-dir>] [--cache <cache-dir>]',
+  '       node dist/cli.js eval-golden [captures-dir] [--data <data-dir>] [--cache <cache-dir>] [--cache-only]',
   '       node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]',
   '       node dist/cli.js show-cache [captures-dir] [--cache <cache-dir>]',
 ].join('\n');
-
-const DEFAULT_EVAL_CAPTURES = 'golden-week';
 
 const KNOWN_COMMANDS = ['ingest', 'eval-golden', 'show-cache', 'extract'] as const;
 type KnownCommand = (typeof KNOWN_COMMANDS)[number];
@@ -181,7 +179,13 @@ function isKnownCommand(value: string | undefined): value is KnownCommand {
 
 export type ParsedArgs =
   | { command: 'ingest'; capturesDir: string; dataDir: string; cacheDir: string }
-  | { command: 'eval-golden'; capturesDir: string; dataDir: string; cacheDir: string }
+  | {
+      command: 'eval-golden';
+      capturesDir: string;
+      dataDir: string;
+      cacheDir: string;
+      cacheOnly: boolean;
+    }
   | { command: 'show-cache'; capturesDir: string; cacheDir: string }
   | { command: 'extract'; targets: readonly string[]; cacheDir: string };
 
@@ -191,6 +195,9 @@ interface ScannedFlags {
    * eval-golden reads the golden ground truth (./golden) - I8's split. */
   dataDirFlag: string | null;
   cacheDir: string;
+  /** --cache-only: eval-golden refuses cache misses instead of calling the
+   * LLM. Scanned here command-agnostically; every other command refuses it. */
+  cacheOnly: boolean;
 }
 
 /** Separate flags from positionals; refuse unknown flags and flag values
@@ -200,9 +207,12 @@ function scanFlags(rest: readonly string[]): ScannedFlags {
   const positional: string[] = [];
   let dataDirFlag: string | null = null;
   let cacheDir = path.resolve('.cache/extractions');
+  let cacheOnly = false;
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
-    if (arg === '--data' || arg === '--cache') {
+    if (arg === '--cache-only') {
+      cacheOnly = true;
+    } else if (arg === '--data' || arg === '--cache') {
       const value = rest[index + 1];
       if (value === undefined || value.startsWith('--')) throw new Error(USAGE);
       if (arg === '--data') {
@@ -217,7 +227,7 @@ function scanFlags(rest: readonly string[]): ScannedFlags {
       positional.push(arg);
     }
   }
-  return { positional, dataDirFlag, cacheDir };
+  return { positional, dataDirFlag, cacheDir, cacheOnly };
 }
 
 export function parseArgs(argv: readonly string[]): ParsedArgs {
@@ -225,15 +235,19 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   if (!isKnownCommand(command)) {
     throw new Error(USAGE);
   }
-  const { positional, dataDirFlag, cacheDir } = scanFlags(rest);
+  const { positional, dataDirFlag, cacheDir, cacheOnly } = scanFlags(rest);
   const [capturesArg] = positional;
+  // The committed golden fixtures are the default eval/show-cache target;
+  // an explicit argument still resolves bare names under CAPTURE_ROOT.
+  const evalCapturesDir =
+    capturesArg === undefined ? GOLDEN_CAPTURES_DIR : resolveCaptureTarget(capturesArg);
   switch (command) {
     case 'extract': {
-      if (positional.length === 0 || dataDirFlag !== null) throw new Error(USAGE);
+      if (positional.length === 0 || dataDirFlag !== null || cacheOnly) throw new Error(USAGE);
       return { command, targets: positional.map(resolveCaptureTarget), cacheDir };
     }
     case 'ingest': {
-      if (capturesArg === undefined || positional.length !== 1) {
+      if (capturesArg === undefined || positional.length !== 1 || cacheOnly) {
         throw new Error(USAGE);
       }
       return {
@@ -244,10 +258,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       };
     }
     case 'show-cache': {
-      if (positional.length > 1 || dataDirFlag !== null) throw new Error(USAGE);
+      if (positional.length > 1 || dataDirFlag !== null || cacheOnly) throw new Error(USAGE);
       return {
         command,
-        capturesDir: resolveCaptureTarget(capturesArg ?? DEFAULT_EVAL_CAPTURES),
+        capturesDir: evalCapturesDir,
         cacheDir,
       };
     }
@@ -255,9 +269,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       if (positional.length > 1) throw new Error(USAGE);
       return {
         command,
-        capturesDir: resolveCaptureTarget(capturesArg ?? DEFAULT_EVAL_CAPTURES),
+        capturesDir: evalCapturesDir,
         dataDir: dataDirFlag ?? GOLDEN_DATA_DIR,
         cacheDir,
+        cacheOnly,
       };
     }
   }
@@ -275,13 +290,12 @@ async function main(argv: readonly string[]): Promise<number> {
       console.log(result.report);
       return 0;
     }
-    const adapter = createAdapter(LLM_MODEL, process.env);
     switch (args.command) {
       case 'extract': {
         const result = await extractAndShow({
           targets: args.targets,
           cacheDir: args.cacheDir,
-          adapter,
+          adapter: createAdapter(LLM_MODEL, process.env),
           model: LLM_MODEL,
         });
         console.log(result.report);
@@ -293,12 +307,20 @@ async function main(argv: readonly string[]): Promise<number> {
           dataDir: args.dataDir,
           cacheDir: args.cacheDir,
           model: LLM_MODEL,
-          adapter,
+          adapter: createAdapter(LLM_MODEL, process.env),
         });
         console.log(result.report);
         return result.ok ? 0 : 1;
       }
       case 'eval-golden': {
+        // Cache-only never constructs a real adapter: a keyless CI machine
+        // must serve entirely from the committed cache, and a miss refuses in
+        // the cache layer before this stub could ever be reached.
+        const adapter: VisionAdapter = args.cacheOnly
+          ? {
+              complete: () => Promise.reject(new Error('cache-only mode never calls the LLM')),
+            }
+          : createAdapter(LLM_MODEL, process.env);
         const images = await loadScreenshots(args.capturesDir);
         const result = await evalGolden({
           images,
@@ -306,6 +328,7 @@ async function main(argv: readonly string[]): Promise<number> {
           cacheDir: args.cacheDir,
           adapter,
           model: LLM_MODEL,
+          cacheOnly: args.cacheOnly,
         });
         console.log(result.report);
         return result.pass ? 0 : 1;

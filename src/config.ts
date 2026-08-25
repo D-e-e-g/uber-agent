@@ -14,6 +14,12 @@ export const CAPTURE_ROOT = path.join(
 // other dir default.
 export const GOLDEN_DATA_DIR = path.resolve('golden');
 
+// Golden-week capture fixtures, committed beside the golden CSVs (captain
+// decision 2026-08-25: private repo, fixtures in-tree) so local eval and CI
+// grade byte-identical screenshots. eval-golden and show-cache default here;
+// bare capture names still resolve under CAPTURE_ROOT (iCloud) for new weeks.
+export const GOLDEN_CAPTURES_DIR = path.resolve('golden/captures');
+
 // Extractor model (PRD b2: the model is config, never a code dependency).
 // Decision 2026-08-14: grok-4.6 (driver order; supersedes the 2026-07-03
 // claude-opus-4-8 default, which always needed the env override in practice).

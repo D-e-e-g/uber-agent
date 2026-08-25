@@ -15,6 +15,10 @@ import { ScreenshotExtractionSchema, type ScreenshotExtraction } from '../schema
 export interface ExtractionCacheOptions {
   cacheDir: string;
   model: string;
+  /** Refuse any miss instead of calling the LLM (CI's keyless golden eval):
+   * the cache key hashes model + prompts + image bytes, so a miss means one
+   * of those changed and the committed cache must be regenerated. */
+  cacheOnly?: boolean;
 }
 
 export interface CachedExtractionBatch {
@@ -116,6 +120,13 @@ export async function extractImagesWithCache(
       hits += 1;
       extractions.push(cached);
       continue;
+    }
+    if (options.cacheOnly === true) {
+      throw new Error(
+        `cache miss for ${image.file} (model ${options.model}) - extraction prompt or ` +
+          'fixtures changed - regenerate the golden cache locally (run eval-golden with ' +
+          'an API key) and commit the new cache entries',
+      );
     }
     misses += 1;
     const [extraction] = await extractImages(countingAdapter, [image]);

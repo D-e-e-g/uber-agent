@@ -264,6 +264,8 @@ export interface EvalGoldenOptions {
   cacheDir: string;
   adapter: VisionAdapter;
   model: string;
+  /** Refuse any cache miss instead of calling the LLM (CI's keyless mode). */
+  cacheOnly?: boolean;
 }
 
 export interface EvalGoldenResult {
@@ -295,6 +297,7 @@ export async function evalGolden(options: EvalGoldenOptions): Promise<EvalGolden
   const batch = await extractImagesWithCache(options.adapter, options.images, {
     cacheDir: options.cacheDir,
     model: options.model,
+    cacheOnly: options.cacheOnly,
   });
   const dataset = assemble(sourceExtractions(options.images, batch.extractions));
   const gate = reconcile(dataset.runs, dataset.days, dataset.week);
