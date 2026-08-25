@@ -91,6 +91,24 @@ describe('cli subprocess E2E', () => {
     expect(result.stderr).not.toMatch(/XAI_API_KEY|ANTHROPIC_API_KEY/);
   });
 
+  it('eval-golden WITHOUT --cache-only still demands a real adapter keyless', async () => {
+    // Arrange - the inverse pin of the cache-only e2e: plain eval-golden must
+    // construct a real adapter (so a warm-cache regeneration run can fill
+    // misses), which keyless fails as a key error before any pipeline work.
+    const capturesDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-captures-'));
+    const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-cache-'));
+    await writeFile(path.join(capturesDir, 'IMG_0001.png'), 'not-a-real-png');
+
+    // Act
+    const result = await runCli(['eval-golden', capturesDir, '--cache', cacheDir], keylessEnv());
+
+    // Assert - a mutant that hardcodes the cache-only stub would exit with
+    // the stub's message instead of the key error; this pin kills it.
+    expect(result.code).toBe(1);
+    expect(result.stderr).toMatch(/XAI_API_KEY/);
+    expect(result.stderr).not.toContain('cache-only mode never calls the LLM');
+  });
+
   it('show-cache exits 0 with no API key in the environment', async () => {
     // Arrange - one fake screenshot (show-cache only hashes bytes, never
     // decodes pixels) and an empty cache dir, both in temp space.
