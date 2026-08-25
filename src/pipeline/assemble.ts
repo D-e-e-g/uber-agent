@@ -18,6 +18,17 @@ import {
 // Assembly trusts their shape and only decides identity, dating, and ordering;
 // whether the assembled numbers are TRUE is reconcile.ts's job, not ours.
 
+// Vocabulary (module-private, shared by the day-labeling/propagation code):
+// - witness / witnessed header: a day header a capture window's frame showed
+//   above a row; it dates that row - a day no header witnesses is refused,
+//   never guessed.
+// - same-day edge: within one window, a row with no label sits under no new
+//   header, so it shares the earnings day of the row directly above it.
+// - stretch: rows joined by same-day edges (union-find) that provably share
+//   one earnings day; one witnessed header dates the whole stretch.
+// - island: within one day, a group of capture windows glued by shared rows;
+//   disjoint islands vouch for nothing between them (possible scroll gap).
+
 /** Raised when a batch is structurally untrustworthy: conflicting captures,
  * undatable labels, or no weekly summary to date the batch against. */
 export class AssemblyError extends Error {
