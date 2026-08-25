@@ -1,0 +1,32 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "timeLabel": "9:59 PM",
+      "durationSec": 2638,
+      "merchant": "R&H LIQUOR INC (5704 Clarendon Road)",
+      "type": "EATS Delivery",
+      "miles": 14.38,
+      "totalCents": 3566,
+      "tipCents": 176,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "Homecrest Ave, Brooklyn, NY, US"
+    },
+    {
+      "rowKind": "run",
+      "timeLabel": "9:21 PM",
+      "durationSec": 1847,
+      "merchant": "CVS (4901 Kings Highway)",
+      "type": "Shop and pay",
+      "miles": 3.32,
+      "totalCents": 1009,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "Brooklyn Ave, Brooklyn, NY, US"
+    }
+  ]
+}

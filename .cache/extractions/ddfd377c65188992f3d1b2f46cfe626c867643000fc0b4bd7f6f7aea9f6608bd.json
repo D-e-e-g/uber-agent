@@ -1,0 +1,32 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "timeLabel": "10:45 PM",
+      "durationSec": 2258,
+      "merchant": "CVS (157-05 Cross Bay Blvd.)",
+      "type": "Shop and pay",
+      "miles": 5.22,
+      "totalCents": 1671,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "118th St, Kew Gardens, NY, US"
+    },
+    {
+      "rowKind": "run",
+      "timeLabel": "9:38 PM",
+      "durationSec": 4260,
+      "merchant": "Chili's Grill & Bar (80-16 Cooper Avenue)",
+      "type": "EATS Delivery",
+      "miles": 6.97,
+      "totalCents": 1636,
+      "tipCents": 200,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "153rd Ave, Howard Beach, NY, US"
+    }
+  ]
+}

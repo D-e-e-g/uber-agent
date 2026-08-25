@@ -26,8 +26,9 @@
 # Tactical agent docs (PRDs, plans, research, codemaps, diagrams, reports) live
 # in the sibling agent workspace (../uber-agent-workspace/), outside this repo.
 
-# Personal screenshots (safety net - canonical home is iCloud Drive/UberCaptures, outside the repo)
-captures/
+# Personal screenshots (safety net - canonical home is iCloud Drive/UberCaptures,
+# outside the repo). Root-anchored: golden/captures/ IS committed (golden fixtures).
+/captures/
 
 # Dependencies & build outputs (for when M2 code lands)
 node_modules/
@@ -35,7 +36,6 @@ dist/
 build/
 __pycache__/
 *.pyc
-.cache/
 coverage/
 
 # Lavish review artifacts (session-local HTML explainers)

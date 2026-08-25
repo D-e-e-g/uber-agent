@@ -1,0 +1,32 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "timeLabel": "9:21 PM",
+      "durationSec": 1847,
+      "merchant": "CVS (4901 Kings Highway)",
+      "type": "Shop and pay",
+      "miles": 3.32,
+      "totalCents": 1009,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "Brooklyn Ave, Brooklyn, NY, US"
+    },
+    {
+      "rowKind": "run",
+      "timeLabel": "8:29 PM",
+      "durationSec": 3339,
+      "merchant": "Home Frite",
+      "type": "EATS Delivery",
+      "miles": 6.8,
+      "totalCents": 3907,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "Avenue H, Brooklyn, NY, US"
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "timeLabel": "9:20 PM",
+      "durationSec": 2570,
+      "merchant": "Chili's Grill & Bar (80-16 Cooper Avenue)",
+      "type": "EATS Delivery",
+      "miles": 7.98,
+      "totalCents": 2903,
+      "tipCents": 322,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "Quincy St, Brooklyn, NY, US"
+    },
+    {
+      "rowKind": "run",
+      "timeLabel": "8:22 PM",
+      "durationSec": 3450,
+      "merchant": "Ideal Food Basket (148-40 Hillside Avenue)",
+      "type": "Shop and pay",
+      "miles": 9.54,
+      "totalCents": 2329,
+      "tipCents": 754,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "62nd St, Glendale, NY, US"
+    }
+  ]
+}

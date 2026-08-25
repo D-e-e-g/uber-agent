@@ -1,0 +1,13 @@
+{
+  "screenType": "weekly_summary",
+  "weekStart": "2026-06-01",
+  "weekEnd": "2026-06-08",
+  "onlineMin": 2419,
+  "activeMin": 2234,
+  "uberTripCount": 69,
+  "points": 214,
+  "netFareCents": 94660,
+  "otherEarningsCents": 3523,
+  "tipCents": 16647,
+  "totalCents": 114830
+}

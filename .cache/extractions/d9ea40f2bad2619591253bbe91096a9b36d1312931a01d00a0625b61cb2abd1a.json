@@ -1,0 +1,32 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "timeLabel": "4:39 PM",
+      "durationSec": 4680,
+      "merchant": "PetSmart (Brooklyn (Canarsie))",
+      "type": "Shop and pay",
+      "miles": 10.11,
+      "totalCents": 2265,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "111th St, South Richmond Hill, NY, US"
+    },
+    {
+      "rowKind": "run",
+      "timeLabel": "2:46 PM",
+      "durationSec": 5100,
+      "merchant": "Wegmans (21 Flushing Ave)",
+      "type": "Shop and pay",
+      "miles": 10.26,
+      "totalCents": 3500,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "Avenue D, Brooklyn, NY, US"
+    }
+  ]
+}

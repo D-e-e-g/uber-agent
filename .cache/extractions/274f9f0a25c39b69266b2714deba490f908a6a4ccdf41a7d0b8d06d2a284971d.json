@@ -1,0 +1,32 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "timeLabel": "8:38 PM",
+      "durationSec": 3505,
+      "merchant": "84th St, East Elmhurst, NY, US",
+      "type": "Courier Saver",
+      "miles": 8.2,
+      "totalCents": 2940,
+      "tipCents": 846,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "67th Ave, Rego Park, NY, US"
+    },
+    {
+      "rowKind": "run",
+      "timeLabel": "7:38 PM",
+      "durationSec": 3465,
+      "merchant": "Petco (9111 Metropolitan Ave)",
+      "type": "Shop and pay",
+      "miles": 7.74,
+      "totalCents": 2411,
+      "tipCents": 372,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "87th St, East Elmhurst, NY, US"
+    }
+  ]
+}

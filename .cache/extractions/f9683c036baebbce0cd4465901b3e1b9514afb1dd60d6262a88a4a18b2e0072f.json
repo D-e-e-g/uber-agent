@@ -1,0 +1,20 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "dayLabel": "Thu, Jun 4",
+      "timeLabel": "1:16 AM",
+      "durationSec": 254,
+      "merchant": "39 Prince Cafe (3907 Prince St)",
+      "type": "EATS Delivery",
+      "miles": 0.27,
+      "totalCents": 1168,
+      "tipCents": 885,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "39th Ave, Flushing, NY, US"
+    }
+  ]
+}
