@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npx eslint .
+      - run: npx prettier --check .
+      - run: npx vitest run
+      # Golden eval, keyless: served entirely from the committed golden/captures
+      # fixtures + .cache/extractions; --cache-only fails loudly on any miss
+      # (prompt or fixture drift) instead of attempting an LLM call.
+      - run: npm run build
+      - run: node dist/cli.js eval-golden --cache-only

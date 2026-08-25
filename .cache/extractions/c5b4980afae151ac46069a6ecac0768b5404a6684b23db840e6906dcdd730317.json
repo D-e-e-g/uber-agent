@@ -1,0 +1,32 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "timeLabel": "5:45 PM",
+      "durationSec": 0,
+      "merchant": "Linden Blvd, Jamaica, NY, US",
+      "type": "EATS Delivery",
+      "miles": 0,
+      "totalCents": 0,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "driver_canceled",
+      "dropoffArea": "Unknown"
+    },
+    {
+      "rowKind": "run",
+      "timeLabel": "5:44 PM",
+      "durationSec": 1565,
+      "merchant": "The Smokehouse Restaurant",
+      "type": "EATS Delivery",
+      "miles": 3.87,
+      "totalCents": 910,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "224th St, Cambria Heights, NY, US"
+    }
+  ]
+}

@@ -1,0 +1,127 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { beforeAll, describe, expect, it } from 'vitest';
+
+// The one E2E that runs the shipped artifact exactly the way the driver does:
+// `node dist/cli.js <command>` as a real subprocess - real argv, real exit
+// codes, real stdio (I10). Everything else in tests/ imports src/ directly;
+// only this file proves the built entry point wires together and that its two
+// observable contracts hold: the exit-code mapping and show-cache's
+// no-API-key-needed guarantee (which otherwise exists only as statement
+// ordering inside main()).
+
+const execFileAsync = promisify(execFile);
+const REPO_ROOT = path.resolve('.');
+const CLI_PATH = path.join(REPO_ROOT, 'dist', 'cli.js');
+const BUILD_TIMEOUT_MS = 120_000;
+
+interface CliResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+/** Spawn the built CLI and capture its exit code instead of throwing on it. */
+async function runCli(args: readonly string[], env: NodeJS.ProcessEnv): Promise<CliResult> {
+  try {
+    const { stdout, stderr } = await execFileAsync('node', [CLI_PATH, ...args], {
+      cwd: REPO_ROOT,
+      env,
+    });
+    return { code: 0, stdout, stderr };
+  } catch (error: unknown) {
+    const failure = error as { code?: number | string; stdout?: string; stderr?: string };
+    return {
+      code: typeof failure.code === 'number' ? failure.code : -1,
+      stdout: failure.stdout ?? '',
+      // A genuine spawn failure (node ENOENT/EPERM) has no captured stderr;
+      // surface its cause so an assertion failure names the real problem
+      // instead of an opaque "expected -1 to be 1".
+      stderr: failure.stderr ?? String(error),
+    };
+  }
+}
+
+/** process.env minus every LLM credential and model override - the keyless
+ * terminal of a fresh machine. */
+function keylessEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  delete env.ANTHROPIC_API_KEY;
+  delete env.XAI_API_KEY;
+  delete env.UBER_AGENT_LLM_MODEL;
+  return env;
+}
+
+describe('cli subprocess E2E', () => {
+  beforeAll(async () => {
+    // Build the real artifact under test; dist/ may be stale or absent.
+    await execFileAsync('npx', ['tsc', '-p', 'tsconfig.build.json'], { cwd: REPO_ROOT });
+  }, BUILD_TIMEOUT_MS);
+
+  it('exits 1 and prints usage on stderr for an unknown command', async () => {
+    // Act
+    const result = await runCli(['frobnicate'], keylessEnv());
+
+    // Assert - a typo at the terminal must fail loudly, never exit 0.
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('usage: node dist/cli.js ingest');
+  });
+
+  it('eval-golden --cache-only refuses a miss keyless, never reaching for a key', async () => {
+    // Arrange - one uncached fake screenshot; keyless env. cwd is the repo
+    // root, so the default --data finds the committed golden CSVs.
+    const capturesDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-captures-'));
+    const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-cache-'));
+    await writeFile(path.join(capturesDir, 'IMG_0001.png'), 'not-a-real-png');
+
+    // Act
+    const result = await runCli(
+      ['eval-golden', capturesDir, '--cache', cacheDir, '--cache-only'],
+      keylessEnv(),
+    );
+
+    // Assert - loud refusal naming the file and remedy; no key error means
+    // no adapter was ever constructed, so no LLM call was even possible.
+    expect(result.code).toBe(1);
+    expect(result.stderr).toMatch(/cache miss for .*IMG_0001\.png/);
+    expect(result.stderr).toContain('regenerate the golden cache locally');
+    expect(result.stderr).not.toMatch(/XAI_API_KEY|ANTHROPIC_API_KEY/);
+  });
+
+  it('eval-golden WITHOUT --cache-only still demands a real adapter keyless', async () => {
+    // Arrange - the inverse pin of the cache-only e2e: plain eval-golden must
+    // construct a real adapter (so a warm-cache regeneration run can fill
+    // misses), which keyless fails as a key error before any pipeline work.
+    const capturesDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-captures-'));
+    const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-cache-'));
+    await writeFile(path.join(capturesDir, 'IMG_0001.png'), 'not-a-real-png');
+
+    // Act
+    const result = await runCli(['eval-golden', capturesDir, '--cache', cacheDir], keylessEnv());
+
+    // Assert - a mutant that hardcodes the cache-only stub would exit with
+    // the stub's message instead of the key error; this pin kills it.
+    expect(result.code).toBe(1);
+    expect(result.stderr).toMatch(/XAI_API_KEY/);
+    expect(result.stderr).not.toContain('cache-only mode never calls the LLM');
+  });
+
+  it('show-cache exits 0 with no API key in the environment', async () => {
+    // Arrange - one fake screenshot (show-cache only hashes bytes, never
+    // decodes pixels) and an empty cache dir, both in temp space.
+    const capturesDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-captures-'));
+    const cacheDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-cache-'));
+    await writeFile(path.join(capturesDir, 'IMG_0001.png'), 'not-a-real-png');
+
+    // Act
+    const result = await runCli(['show-cache', capturesDir, '--cache', cacheDir], keylessEnv());
+
+    // Assert - keyless success plus the honest empty-cache report line.
+    expect(result.stderr).toBe('');
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('0/1 files have cache entries.');
+  });
+});

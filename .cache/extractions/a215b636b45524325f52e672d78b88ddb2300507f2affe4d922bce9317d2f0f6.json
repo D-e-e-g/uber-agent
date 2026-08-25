@@ -1,0 +1,32 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "timeLabel": "4:05 PM",
+      "durationSec": 5640,
+      "merchant": "Wegmans (21 Flushing Ave)",
+      "type": "Shop and pay",
+      "miles": 18.92,
+      "totalCents": 3500,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "198th St, Saint Albans, NY, US"
+    },
+    {
+      "rowKind": "run",
+      "timeLabel": "1:34 PM",
+      "durationSec": 3780,
+      "merchant": "Stop and Shop (Farrington Street)",
+      "type": "Shop and pay",
+      "miles": 9.29,
+      "totalCents": 2464,
+      "tipCents": 254,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "15th Ave, College Point, NY, US"
+    }
+  ]
+}

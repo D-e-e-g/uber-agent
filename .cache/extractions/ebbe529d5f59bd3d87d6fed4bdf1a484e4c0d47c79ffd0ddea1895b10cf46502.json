@@ -1,0 +1,20 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "dayLabel": "Fri, Jun 5",
+      "timeLabel": "3:17 AM",
+      "durationSec": 2201,
+      "merchant": "Gopuff",
+      "type": "EATS Delivery",
+      "miles": 18.98,
+      "totalCents": 3108,
+      "tipCents": 432,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "Tapscott St, Brooklyn, NY, US"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "timeLabel": "8:22 PM",
+      "durationSec": 3450,
+      "merchant": "Ideal Food Basket (148-40 Hillside Avenue)",
+      "type": "Shop and pay",
+      "miles": 9.54,
+      "totalCents": 2329,
+      "tipCents": 754,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "62nd St, Glendale, NY, US"
+    },
+    {
+      "rowKind": "other_earnings",
+      "timeLabel": "5:20 PM",
+      "label": "Earnings guarantee",
+      "amountCents": 2887
+    }
+  ]
+}

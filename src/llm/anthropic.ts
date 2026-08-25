@@ -1,0 +1,95 @@
+import Anthropic from '@anthropic-ai/sdk';
+
+import { LlmError, type AdapterMessage, type VisionAdapter } from './adapter.js';
+
+/** The slice of the SDK client the adapter uses - injectable for tests. */
+export interface AnthropicClientLike {
+  messages: {
+    create(params: Anthropic.MessageCreateParams): Promise<Anthropic.Message>;
+  };
+}
+
+export interface AnthropicAdapterOptions {
+  apiKey: string;
+  model: string;
+  maxOutputTokens?: number;
+}
+
+const DEFAULT_MAX_OUTPUT_TOKENS = 16000;
+
+function toContentBlocks(message: AdapterMessage): Anthropic.ContentBlockParam[] {
+  const imageBlocks = (message.images ?? []).map((image) => ({
+    type: 'image' as const,
+    source: {
+      type: 'base64' as const,
+      media_type: image.mediaType,
+      data: image.base64Data,
+    },
+  }));
+  return [...imageBlocks, { type: 'text' as const, text: message.text }];
+}
+
+function mapSdkError(error: unknown): LlmError {
+  if (error instanceof Anthropic.AuthenticationError) {
+    return new LlmError('auth', `Anthropic authentication failed: ${error.message}`);
+  }
+  if (error instanceof Anthropic.RateLimitError) {
+    return new LlmError('rate_limit', `Anthropic rate limit hit: ${error.message}`);
+  }
+  if (error instanceof Anthropic.APIError) {
+    return new LlmError('api', `Anthropic API error: ${error.message}`);
+  }
+  return new LlmError(
+    'api',
+    `Anthropic request failed: ${error instanceof Error ? error.message : String(error)}`,
+  );
+}
+
+export class AnthropicAdapter implements VisionAdapter {
+  private readonly client: AnthropicClientLike;
+  private readonly model: string;
+  private readonly maxOutputTokens: number;
+
+  constructor(options: AnthropicAdapterOptions, client?: AnthropicClientLike) {
+    if (options.apiKey === '') {
+      throw new LlmError('auth', 'Anthropic API key is empty - set ANTHROPIC_API_KEY');
+    }
+    this.client = client ?? new Anthropic({ apiKey: options.apiKey });
+    this.model = options.model;
+    this.maxOutputTokens = options.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
+  }
+
+  async complete(system: string, messages: readonly AdapterMessage[]): Promise<string> {
+    let response: Anthropic.Message;
+    try {
+      response = await this.client.messages.create({
+        model: this.model,
+        max_tokens: this.maxOutputTokens,
+        system,
+        thinking: { type: 'adaptive' },
+        messages: messages.map((message) => ({
+          role: message.role,
+          content: toContentBlocks(message),
+        })),
+      });
+    } catch (error: unknown) {
+      throw mapSdkError(error);
+    }
+
+    if (response.stop_reason === 'max_tokens') {
+      throw new LlmError(
+        'malformed_response',
+        `model output truncated at ${String(this.maxOutputTokens)} tokens - raise maxOutputTokens`,
+      );
+    }
+
+    const text = response.content
+      .filter((block): block is Anthropic.TextBlock => block.type === 'text')
+      .map((block) => block.text)
+      .join('');
+    if (text === '') {
+      throw new LlmError('malformed_response', 'model returned no text content');
+    }
+    return text;
+  }
+}

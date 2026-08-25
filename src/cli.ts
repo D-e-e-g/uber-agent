@@ -1,0 +1,351 @@
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { loadScreenshots, resolveCaptureTarget } from './captures.js';
+import { GOLDEN_CAPTURES_DIR, GOLDEN_DATA_DIR, LLM_MODEL } from './config.js';
+import { isSameOrInside } from './paths.js';
+import { extractImagesWithCache, formatCacheStats } from './extract/extractionCache.js';
+import { evalGolden } from './eval/golden.js';
+import type { VisionAdapter } from './llm/adapter.js';
+import { AnthropicAdapter } from './llm/anthropic.js';
+import { GrokAdapter } from './llm/grok.js';
+import { assemble, sourceExtractions, type AssembledDataset } from './pipeline/assemble.js';
+import { reconcile, type ReconcileReport } from './pipeline/reconcile.js';
+import { formatCentsToDollars } from './money.js';
+import { loadDataStore, mergeDataset, saveDataStore, type DataStore } from './store/csv.js';
+import { extractAndShow, showCache } from './viewer.js';
+
+// Command-line surface: argument parsing, adapter selection, and dispatch.
+// The ingest pipeline lives here too (screenshots -> extract -> assemble ->
+// reconcile gate -> CSVs); the viewer commands live in viewer.ts and the
+// capture-file concerns in captures.ts.
+
+/** Pick the provider from the model id alone (PRD b2: model is config, never
+ * a code dependency): grok-* speaks the xAI API, everything else Anthropic. */
+export function createAdapter(
+  model: string,
+  env: Readonly<Record<string, string | undefined>>,
+): VisionAdapter {
+  if (model.startsWith('grok')) {
+    const apiKey = env.XAI_API_KEY;
+    if (apiKey === undefined || apiKey === '') {
+      throw new Error(`model "${model}" requires XAI_API_KEY to be set`);
+    }
+    return new GrokAdapter({ apiKey, model });
+  }
+  const apiKey = env.ANTHROPIC_API_KEY;
+  if (apiKey === undefined || apiKey === '') {
+    throw new Error(`model "${model}" requires ANTHROPIC_API_KEY to be set`);
+  }
+  return new AnthropicAdapter({ apiKey, model });
+}
+
+interface IngestOutcome {
+  screenshotCount: number;
+  capturesDir: string;
+  cacheHits: number;
+  cacheMisses: number;
+  llmCalls: number;
+  dataset: AssembledDataset;
+  gate: ReconcileReport;
+  /** Present only on the success path (the store is untouched on refusal). */
+  storeLine: string | null;
+}
+
+/** One line naming exactly where the store write lands and what it finds
+ * there, so a wrong cwd or --data cannot fork a parallel store unnoticed. */
+function describeStoreTarget(dataRoot: string, existing: DataStore): string {
+  const isFresh =
+    existing.runs.length === 0 && existing.days.length === 0 && existing.weeks.length === 0;
+  return isFresh
+    ? `Data dir: ${dataRoot} - initializing NEW store.`
+    : `Data dir: ${dataRoot} - merging into existing store (${String(existing.runs.length)} runs).`;
+}
+
+function formatIngestReport(outcome: IngestOutcome): string {
+  const { dataset, gate } = outcome;
+  const cacheStats = formatCacheStats({
+    hits: outcome.cacheHits,
+    misses: outcome.cacheMisses,
+    llmCalls: outcome.llmCalls,
+  });
+  const lines = [
+    `Extracted ${String(outcome.screenshotCount)} screenshot(s) from ${outcome.capturesDir} ${cacheStats}.`,
+    'Days landed:',
+    ...dataset.days.map((day) => {
+      const runCount = dataset.runs.filter((run) => run.earningsDate === day.date).length;
+      return `  ${day.date} (${day.dayOfWeek}) - ${String(runCount)} run(s), day total $${formatCentsToDollars(day.totalCents)}`;
+    }),
+    `Week ${dataset.week.weekStart} to ${dataset.week.weekEnd}: $${formatCentsToDollars(dataset.week.totalCents)}.`,
+  ];
+  if (dataset.warnings.length > 0) {
+    lines.push('Warnings:', ...dataset.warnings.map((warning) => `  ${warning.message}`));
+  }
+  if (gate.ok) {
+    if (outcome.storeLine !== null) lines.push(outcome.storeLine);
+    lines.push('All reconciliation checksums passed. CSVs updated.');
+  } else {
+    lines.push(
+      'RECONCILE GATE FAILED - nothing was written:',
+      ...gate.failures.map((failure) => `  ${failure.message}`),
+    );
+  }
+  return lines.join('\n');
+}
+
+export interface IngestOptions {
+  capturesDir: string;
+  dataDir: string;
+  cacheDir: string;
+  model: string;
+  adapter: VisionAdapter;
+}
+
+export interface IngestResult {
+  ok: boolean;
+  report: string;
+}
+
+/**
+ * The full ingest pipeline. Existing CSVs are loaded and merged (day-level
+ * replace) only after the reconcile gate passes; a failing gate returns the
+ * failure report without touching the data dir.
+ */
+export async function ingest(options: IngestOptions): Promise<IngestResult> {
+  const dataRoot = path.resolve(options.dataDir);
+  if (isSameOrInside(dataRoot, GOLDEN_DATA_DIR)) {
+    throw new Error(
+      `data dir ${dataRoot} is at or inside the golden dir ${GOLDEN_DATA_DIR}, which is ` +
+        'hand-verified read-only ground truth - ingest into the live store ' +
+        '(default ./data) or pass --data with a directory outside it',
+    );
+  }
+  const cacheRoot = path.resolve(options.cacheDir);
+  if (isSameOrInside(cacheRoot, dataRoot)) {
+    throw new Error(
+      `cache dir ${cacheRoot} is inside the data dir ${dataRoot} - sha-named cache files ` +
+        'would be strewn through the store; pick a cache dir outside it',
+    );
+  }
+  if (isSameOrInside(cacheRoot, GOLDEN_DATA_DIR)) {
+    throw new Error(
+      `cache dir ${cacheRoot} is inside the golden dir ${GOLDEN_DATA_DIR} - read-only ` +
+        'ground truth must not accumulate cache files; pick a cache dir outside it',
+    );
+  }
+
+  const images = await loadScreenshots(options.capturesDir);
+  const batch = await extractImagesWithCache(options.adapter, images, {
+    cacheDir: options.cacheDir,
+    model: options.model,
+  });
+  const dataset = assemble(sourceExtractions(images, batch.extractions));
+  const gate = reconcile(dataset.runs, dataset.days, dataset.week);
+  const outcomeBase = {
+    screenshotCount: images.length,
+    capturesDir: options.capturesDir,
+    cacheHits: batch.hits,
+    cacheMisses: batch.misses,
+    llmCalls: batch.llmCalls,
+    dataset,
+    gate,
+  };
+  if (!gate.ok) {
+    return { ok: false, report: formatIngestReport({ ...outcomeBase, storeLine: null }) };
+  }
+  const existing = await loadDataStore(dataRoot);
+  await saveDataStore(dataRoot, mergeDataset(existing, dataset));
+  return {
+    ok: true,
+    report: formatIngestReport({
+      ...outcomeBase,
+      storeLine: describeStoreTarget(dataRoot, existing),
+    }),
+  };
+}
+
+const USAGE = [
+  'usage: node dist/cli.js ingest <captures-dir> [--data <data-dir>] [--cache <cache-dir>]',
+  '       node dist/cli.js eval-golden [captures-dir] [--data <data-dir>] [--cache <cache-dir>] [--cache-only]',
+  '       node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]',
+  '       node dist/cli.js show-cache [captures-dir] [--cache <cache-dir>]',
+].join('\n');
+
+const KNOWN_COMMANDS = ['ingest', 'eval-golden', 'show-cache', 'extract'] as const;
+type KnownCommand = (typeof KNOWN_COMMANDS)[number];
+
+function isKnownCommand(value: string | undefined): value is KnownCommand {
+  return KNOWN_COMMANDS.some((known) => known === value);
+}
+
+export type ParsedArgs =
+  | { command: 'ingest'; capturesDir: string; dataDir: string; cacheDir: string }
+  | {
+      command: 'eval-golden';
+      capturesDir: string;
+      dataDir: string;
+      cacheDir: string;
+      cacheOnly: boolean;
+    }
+  | { command: 'show-cache'; capturesDir: string; cacheDir: string }
+  | { command: 'extract'; targets: readonly string[]; cacheDir: string };
+
+interface ScannedFlags {
+  positional: readonly string[];
+  /** --data has no shared default: ingest writes the live store (./data),
+   * eval-golden reads the golden ground truth (./golden) - I8's split. */
+  dataDirFlag: string | null;
+  cacheDir: string;
+  /** --cache-only: eval-golden refuses cache misses instead of calling the
+   * LLM. Scanned here command-agnostically; every other command refuses it. */
+  cacheOnly: boolean;
+}
+
+/** Separate flags from positionals; refuse unknown flags and flag values
+ * that look like flags. Command-agnostic - which flags/positionals are
+ * allowed is each command's own check in parseArgs. */
+function scanFlags(rest: readonly string[]): ScannedFlags {
+  const positional: string[] = [];
+  let dataDirFlag: string | null = null;
+  let cacheDir = path.resolve('.cache/extractions');
+  let cacheOnly = false;
+  for (let index = 0; index < rest.length; index += 1) {
+    const arg = rest[index];
+    if (arg === '--cache-only') {
+      cacheOnly = true;
+    } else if (arg === '--data' || arg === '--cache') {
+      const value = rest[index + 1];
+      if (value === undefined || value.startsWith('--')) throw new Error(USAGE);
+      if (arg === '--data') {
+        dataDirFlag = path.resolve(value);
+      } else {
+        cacheDir = path.resolve(value);
+      }
+      index += 1;
+    } else if (arg !== undefined && arg.startsWith('--')) {
+      throw new Error(USAGE);
+    } else if (arg !== undefined) {
+      positional.push(arg);
+    }
+  }
+  return { positional, dataDirFlag, cacheDir, cacheOnly };
+}
+
+export function parseArgs(argv: readonly string[]): ParsedArgs {
+  const [command, ...rest] = argv;
+  if (!isKnownCommand(command)) {
+    throw new Error(USAGE);
+  }
+  const { positional, dataDirFlag, cacheDir, cacheOnly } = scanFlags(rest);
+  const [capturesArg] = positional;
+  // The committed golden fixtures are the default eval/show-cache target;
+  // an explicit argument still resolves bare names under CAPTURE_ROOT.
+  const evalCapturesDir =
+    capturesArg === undefined ? GOLDEN_CAPTURES_DIR : resolveCaptureTarget(capturesArg);
+  switch (command) {
+    case 'extract': {
+      if (positional.length === 0 || dataDirFlag !== null || cacheOnly) throw new Error(USAGE);
+      return { command, targets: positional.map(resolveCaptureTarget), cacheDir };
+    }
+    case 'ingest': {
+      if (capturesArg === undefined || positional.length !== 1 || cacheOnly) {
+        throw new Error(USAGE);
+      }
+      return {
+        command,
+        capturesDir: resolveCaptureTarget(capturesArg),
+        dataDir: dataDirFlag ?? path.resolve('data'),
+        cacheDir,
+      };
+    }
+    case 'show-cache': {
+      if (positional.length > 1 || dataDirFlag !== null || cacheOnly) throw new Error(USAGE);
+      return {
+        command,
+        capturesDir: evalCapturesDir,
+        cacheDir,
+      };
+    }
+    case 'eval-golden': {
+      if (positional.length > 1) throw new Error(USAGE);
+      return {
+        command,
+        capturesDir: evalCapturesDir,
+        dataDir: dataDirFlag ?? GOLDEN_DATA_DIR,
+        cacheDir,
+        cacheOnly,
+      };
+    }
+  }
+}
+
+async function main(argv: readonly string[]): Promise<number> {
+  try {
+    const args = parseArgs(argv);
+    if (args.command === 'show-cache') {
+      const result = await showCache({
+        capturesDir: args.capturesDir,
+        cacheDir: args.cacheDir,
+        model: LLM_MODEL,
+      });
+      console.log(result.report);
+      return 0;
+    }
+    switch (args.command) {
+      case 'extract': {
+        const result = await extractAndShow({
+          targets: args.targets,
+          cacheDir: args.cacheDir,
+          adapter: createAdapter(LLM_MODEL, process.env),
+          model: LLM_MODEL,
+        });
+        console.log(result.report);
+        return 0;
+      }
+      case 'ingest': {
+        const result = await ingest({
+          capturesDir: args.capturesDir,
+          dataDir: args.dataDir,
+          cacheDir: args.cacheDir,
+          model: LLM_MODEL,
+          adapter: createAdapter(LLM_MODEL, process.env),
+        });
+        console.log(result.report);
+        return result.ok ? 0 : 1;
+      }
+      case 'eval-golden': {
+        // Cache-only never constructs a real adapter: a keyless CI machine
+        // must serve entirely from the committed cache, and a miss refuses in
+        // the cache layer before this stub could ever be reached.
+        const adapter: VisionAdapter = args.cacheOnly
+          ? {
+              complete: () => Promise.reject(new Error('cache-only mode never calls the LLM')),
+            }
+          : createAdapter(LLM_MODEL, process.env);
+        const images = await loadScreenshots(args.capturesDir);
+        const result = await evalGolden({
+          images,
+          dataDir: args.dataDir,
+          cacheDir: args.cacheDir,
+          adapter,
+          model: LLM_MODEL,
+          cacheOnly: args.cacheOnly,
+        });
+        console.log(result.report);
+        return result.pass ? 0 : 1;
+      }
+      default: {
+        const unreachable: never = args;
+        throw new Error(`unhandled command: ${JSON.stringify(unreachable)}`);
+      }
+    }
+  } catch (error: unknown) {
+    console.error(error instanceof Error ? `${error.name}: ${error.message}` : String(error));
+    return 1;
+  }
+}
+
+const isDirectRun =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isDirectRun) {
+  process.exitCode = await main(process.argv.slice(2));
+}

@@ -5,3 +5,28 @@ export const CAPTURE_ROOT = path.join(
   os.homedir(),
   'Library/Mobile Documents/com~apple~CloudDocs/UberCaptures',
 );
+
+// Hand-verified golden ground truth (runs/days/weeks CSVs). Read-only by
+// contract: eval-golden reads it as its comparison baseline and ingest
+// REFUSES to write at or under it (PR #1 review I8 - the live store default
+// ./data is a separate directory precisely so a day-level replace can never
+// touch verified rows). Resolved against the working directory like every
+// other dir default.
+export const GOLDEN_DATA_DIR = path.resolve('golden');
+
+// Golden-week capture fixtures, committed beside the golden CSVs (captain
+// decision 2026-08-25: private repo, fixtures in-tree) so local eval and CI
+// grade byte-identical screenshots. eval-golden and show-cache default here;
+// bare capture names still resolve under CAPTURE_ROOT (iCloud) for new weeks.
+export const GOLDEN_CAPTURES_DIR = path.resolve('golden/captures');
+
+// Extractor model (PRD b2: the model is config, never a code dependency).
+// Decision 2026-08-14: grok-4.6 (driver order; supersedes the 2026-07-03
+// claude-opus-4-8 default, which always needed the env override in practice).
+// Override per run via env when testing other models against the golden eval.
+// Claude overrides must be adaptive-thinking-capable (Opus/Sonnet 4.6 or
+// newer); the Anthropic adapter always requests adaptive thinking, which
+// older tiers (e.g. Haiku 4.5) reject.
+// || (not ??): an empty UBER_AGENT_LLM_MODEL means "unset", never an empty
+// model id (which would mis-dispatch with a confusing key error).
+export const LLM_MODEL = process.env.UBER_AGENT_LLM_MODEL || 'grok-4.6';
