@@ -1,0 +1,77 @@
+{
+  "worktree": {
+    "bgIsolation": "none"
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/session-start.sh\""
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-compact.sh\""
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/session-end.sh\""
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.local/share/mise/shims/node\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-bash-commit-quality.js\""
+          },
+          {
+            "type": "command",
+            "command": "\"$HOME/.local/share/mise/shims/node\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-bash-git-push-reminder.js\""
+          }
+        ]
+      }
+    ],
+    "WorktreeCreate": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.local/share/mise/shims/node\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/worktreecreate-block.js\""
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.local/share/mise/shims/node\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/post-bash-pr-created.js\""
+          }
+        ]
+      }
+    ]
+  }
+}
