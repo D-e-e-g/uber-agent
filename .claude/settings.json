@@ -42,11 +42,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$HOME/.local/share/mise/shims/node\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-bash-commit-quality.js\""
+            "command": "\"$HOME/.local/share/mise/shims/node\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-bash-commit-quality.cjs\""
           },
           {
             "type": "command",
-            "command": "\"$HOME/.local/share/mise/shims/node\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-bash-git-push-reminder.js\""
+            "command": "\"$HOME/.local/share/mise/shims/node\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-bash-git-push-reminder.cjs\""
           }
         ]
       }
@@ -57,7 +57,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$HOME/.local/share/mise/shims/node\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/worktreecreate-block.js\""
+            "command": "\"$HOME/.local/share/mise/shims/node\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/worktreecreate-block.cjs\""
           }
         ]
       }
@@ -68,7 +68,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$HOME/.local/share/mise/shims/node\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/post-bash-pr-created.js\""
+            "command": "\"$HOME/.local/share/mise/shims/node\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/post-bash-pr-created.cjs\""
           }
         ]
       }
