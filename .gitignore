@@ -16,8 +16,8 @@
 *.swp
 *.swo
 
-# Claude Code - personal harness settings, machine-local, whole folder stays out
-.claude/settings.local.json
+# Local dev tooling config - machine-local, whole folder stays out
+.claude/
 
 # Backpass harness artifacts - machine-local, and listed here so Prettier
 # (which derives its ignores from this file) skips them too
