@@ -26,7 +26,6 @@ export const IsoDateSchema = z
   .string()
   .regex(ISO_DATE_PATTERN, 'expected YYYY-MM-DD')
   .refine(isRealCalendarDate, { message: 'not a real calendar date' });
-const isoDate = IsoDateSchema;
 const clockTime = z.string().regex(CLOCK_TIME_PATTERN, 'expected h:MM AM/PM');
 const cents = z.number().int().nonnegative();
 const wholeMinutes = z.number().int().nonnegative();
@@ -114,7 +113,7 @@ const runCore = {
 // bundling 1-8+ Uber "trips" (deliveries).
 export const RunSchema = z
   .object({
-    earningsDate: isoDate,
+    earningsDate: IsoDateSchema,
     startTime: clockTime,
     durationMin: wholeMinutes,
     ...runCore,
@@ -136,7 +135,7 @@ const summaryMoneyFields = {
 // boundary, not midnight).
 export const DaySummarySchema = z
   .object({
-    date: isoDate,
+    date: IsoDateSchema,
     dayOfWeek: z.enum(DAYS_OF_WEEK),
     onlineMin: wholeMinutes,
     activeMin: wholeMinutes,
@@ -151,8 +150,8 @@ export type DaySummary = z.infer<typeof DaySummarySchema>;
 // One row of weeks.csv (one Uber pay week, from the weekly summary screen).
 export const WeekSummarySchema = z
   .object({
-    weekStart: isoDate,
-    weekEnd: isoDate,
+    weekStart: IsoDateSchema,
+    weekEnd: IsoDateSchema,
     onlineMin: wholeMinutes,
     activeMin: wholeMinutes,
     uberTripCount: wholeCount,
@@ -167,7 +166,7 @@ export type WeekSummary = z.infer<typeof WeekSummarySchema>;
 /** Inclusive week membership: weekStart and weekEnd both belong to the week.
  * Every fence (day labels, daily summaries, the reconcile gate) shares this
  * predicate so a single boundary test guards all of them. Safe as a string
- * comparison: isoDate zod-enforces zero-padded YYYY-MM-DD, where lexicographic
+ * comparison: IsoDateSchema zod-enforces zero-padded YYYY-MM-DD, where lexicographic
  * order equals chronological order. */
 export function isOutsideWeek(
   date: string,
@@ -231,7 +230,7 @@ const TripListExtractionSchema = z.object({
 const DailySummaryExtractionSchema = z
   .object({
     screenType: z.literal('daily_summary'),
-    date: isoDate,
+    date: IsoDateSchema,
     onlineMin: wholeMinutes,
     activeMin: wholeMinutes,
     uberTripCount: wholeCount,
@@ -244,8 +243,8 @@ const DailySummaryExtractionSchema = z
 const WeeklySummaryExtractionSchema = z
   .object({
     screenType: z.literal('weekly_summary'),
-    weekStart: isoDate,
-    weekEnd: isoDate,
+    weekStart: IsoDateSchema,
+    weekEnd: IsoDateSchema,
     onlineMin: wholeMinutes,
     activeMin: wholeMinutes,
     uberTripCount: wholeCount,

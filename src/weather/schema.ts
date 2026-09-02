@@ -45,10 +45,11 @@ const isKnownWmoCode = (code: number): boolean => WMO_CONDITIONS.has(code);
 const UNKNOWN_WMO_CODE_MESSAGE = 'unknown WMO weather code';
 
 const LAST_HOUR_OF_DAY = 23;
-// Temperatures may be negative; precipitation and wind cannot. All finite:
-// Open-Meteo reports a missing value as null, which zod refuses here too.
-const finiteNumber = z.number().finite();
-const nonnegativeFinite = finiteNumber.nonnegative();
+// Temperatures may be negative; precipitation and wind cannot. zod's number
+// already refuses NaN, Infinity, and null (Open-Meteo's missing-value marker),
+// so no extra finiteness guard is needed - zod 4's .finite() is a no-op.
+const temperatureF = z.number();
+const nonnegativeMeasure = z.number().nonnegative();
 
 /** One row of weather.csv: one clock hour at the market coordinate. `hour`
  * is the LOCAL hour (market timezone), 0-23, so a row is addressed by the
@@ -56,10 +57,10 @@ const nonnegativeFinite = finiteNumber.nonnegative();
 export const WeatherHourSchema = z.object({
   date: IsoDateSchema,
   hour: z.number().int().min(0).max(LAST_HOUR_OF_DAY),
-  tempF: finiteNumber,
-  apparentF: finiteNumber,
-  precipMm: nonnegativeFinite,
-  windMph: nonnegativeFinite,
+  tempF: temperatureF,
+  apparentF: temperatureF,
+  precipMm: nonnegativeMeasure,
+  windMph: nonnegativeMeasure,
   wmoCode: z.number().int().refine(isKnownWmoCode, { message: UNKNOWN_WMO_CODE_MESSAGE }),
 });
 export type WeatherHour = z.infer<typeof WeatherHourSchema>;
