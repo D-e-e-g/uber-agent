@@ -4,8 +4,8 @@ import { parseArgs } from '../src/cli.js';
 import { GOLDEN_CAPTURES_DIR, GOLDEN_DATA_DIR } from '../src/config.js';
 
 // The cache-only CLI surface (CI's golden-eval mode) plus the committed
-// golden-captures default. Lives apart from cli.test.ts, which is over the
-// 800-line cap and takes no additions.
+// golden-captures default. Lives apart from cli.test.ts: this file pins the
+// keyless CI contract, which must stay readable on its own.
 
 describe('parseArgs cache-only and golden-captures defaults', () => {
   it('eval-golden accepts --cache-only', () => {
