@@ -21,10 +21,12 @@ export function isRealCalendarDate(value: string): boolean {
   );
 }
 
-const isoDate = z
+/** Shared by every dated row, including the weather store's. */
+export const IsoDateSchema = z
   .string()
   .regex(ISO_DATE_PATTERN, 'expected YYYY-MM-DD')
   .refine(isRealCalendarDate, { message: 'not a real calendar date' });
+const isoDate = IsoDateSchema;
 const clockTime = z.string().regex(CLOCK_TIME_PATTERN, 'expected h:MM AM/PM');
 const cents = z.number().int().nonnegative();
 const wholeMinutes = z.number().int().nonnegative();

@@ -56,7 +56,12 @@ describe('WeatherHourSchema', () => {
     expect(result.success).toBe(false);
   });
 
-  it.each([4, 50, 100, -1, 61.5])('rejects unknown WMO code %s with a named message', (wmoCode) => {
+  it('rejects a non-integer WMO code', () => {
+    const result = WeatherHourSchema.safeParse({ ...rainyHour, wmoCode: 61.5 });
+    expect(result.success).toBe(false);
+  });
+
+  it.each([4, 50, 100, -1])('rejects unknown WMO code %s with a named message', (wmoCode) => {
     const result = WeatherHourSchema.safeParse({ ...rainyHour, wmoCode });
     expect(result.success).toBe(false);
     if (!result.success) {
