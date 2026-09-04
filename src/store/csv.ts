@@ -1,4 +1,3 @@
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { formatCentsToDollars, parseDollarsToCents } from '../money.js';
 import { daySortMinutes } from '../pipeline/assemble.js';
@@ -10,13 +9,22 @@ import {
   type Run,
   type WeekSummary,
 } from '../schemas.js';
+import {
+  parseNonnegativeDecimal,
+  parseRows,
+  parseWholeNumber,
+  readOptionalFile,
+  saveFilesAtomically,
+  toCsv,
+} from './csvFormat.js';
 
-// The persistence layer for the three store CSVs (the live store and the
-// read-only golden/ ground truth share the format). Serialization mirrors
+// The persistence layer for the three earnings store CSVs (the live store and
+// the read-only golden/ ground truth share the format). Serialization mirrors
 // the committed golden files byte-for-byte (column order, Python-float-style
-// decimals, RFC-4180 minimal quoting); loading validates every row through
-// the zod schemas so a hand-edited or corrupted file fails loudly at the
-// boundary.
+// decimals); loading validates every row through the zod schemas so a
+// hand-edited or corrupted file fails loudly at the boundary. Quoting, record
+// parsing, file:line error wrapping, and the atomic publish live in
+// csvFormat.ts, shared with the weather store.
 
 /** The three store CSVs as one immutable snapshot. */
 export interface DataStore {
@@ -45,24 +53,9 @@ const WEEKS_HEADER =
 
 // --- serialization ---
 
-/** RFC-4180 minimal quoting: bare unless the field needs protection. Quoting
- * is deterministic (a field is quoted iff it carries a quote, comma, or
- * newline), so parse -> serialize reproduces the golden files byte-for-byte:
- * their only quoted fields are comma-carrying street addresses (dropoff
- * areas, plus canceled-run pickup streets standing in as merchant), which
- * re-quote identically. */
-function escapeField(field: string): string {
-  return /[",\n]/.test(field) ? `"${field.replaceAll('"', '""')}"` : field;
-}
-
 /** Miles print Python-float style like money: "2.0", "4.34" - never "2". */
 function formatMiles(miles: number): string {
   return Number.isInteger(miles) ? `${String(miles)}.0` : String(miles);
-}
-
-function toCsv(header: string, rows: readonly (readonly string[])[]): string {
-  const lines = rows.map((fields) => fields.map(escapeField).join(','));
-  return [header, ...lines].join('\n') + '\n';
 }
 
 function runToFields(run: Run): string[] {
@@ -125,66 +118,6 @@ export function serializeWeeks(weeks: readonly WeekSummary[]): string {
 
 // --- parsing ---
 
-/** Split CSV text into records with lenient RFC-4180 quoting: quoted fields
- * honor embedded commas, doubled quotes, and newlines; a quote appearing
- * mid-field is taken literally rather than rejected. Everything this store
- * WRITES is strictly escaped, so its own output always re-parses exactly. */
-function parseCsvRecords(text: string): string[][] {
-  const records: string[][] = [];
-  let fields: string[] = [];
-  let current = '';
-  let inQuotes = false;
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index];
-    if (inQuotes) {
-      if (char === '"') {
-        if (text[index + 1] === '"') {
-          current += '"';
-          index += 1;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        current += char;
-      }
-    } else if (char === '"' && current === '') {
-      inQuotes = true;
-    } else if (char === ',') {
-      fields.push(current);
-      current = '';
-    } else if (char === '\n') {
-      fields.push(current);
-      records.push(fields);
-      fields = [];
-      current = '';
-    } else {
-      current += char;
-    }
-  }
-  if (inQuotes) {
-    throw new Error('unterminated quoted field');
-  }
-  if (current !== '' || fields.length > 0) {
-    fields.push(current);
-    records.push(fields);
-  }
-  return records;
-}
-
-function parseWholeNumber(text: string, field: string): number {
-  if (!/^\d+$/.test(text)) {
-    throw new Error(`${field} is not a whole number: ${JSON.stringify(text)}`);
-  }
-  return Number(text);
-}
-
-function parseMilesNumber(text: string): number {
-  if (!/^\d+(\.\d+)?$/.test(text)) {
-    throw new Error(`miles is not a non-negative number: ${JSON.stringify(text)}`);
-  }
-  return Number(text);
-}
-
 function runFromFields(fields: readonly string[]): Run {
   const [
     earningsDate,
@@ -205,7 +138,7 @@ function runFromFields(fields: readonly string[]): Run {
     merchant,
     type,
     durationMin: parseWholeNumber(durationMin ?? '', 'duration_min'),
-    miles: parseMilesNumber(miles ?? ''),
+    miles: parseNonnegativeDecimal(miles ?? '', 'miles'),
     totalCents: parseDollarsToCents(total ?? ''),
     tipCents: parseDollarsToCents(tip ?? ''),
     tollCents: parseDollarsToCents(toll ?? ''),
@@ -248,50 +181,7 @@ function weekFromFields(fields: readonly string[]): WeekSummary {
   });
 }
 
-function parseRows<T>(
-  file: string,
-  text: string,
-  header: string,
-  fromFields: (fields: readonly string[]) => T,
-): T[] {
-  let records: string[][];
-  try {
-    records = parseCsvRecords(text);
-  } catch (error: unknown) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`${file}: ${detail}`, { cause: error });
-  }
-  const [headerRecord, ...rows] = records;
-  const expectedFieldCount = header.split(',').length;
-  if (headerRecord === undefined || headerRecord.join(',') !== header) {
-    throw new Error(`${file}:1: unexpected header - expected "${header}"`);
-  }
-  return rows.map((fields, index) => {
-    const line = index + 2;
-    if (fields.length !== expectedFieldCount) {
-      throw new Error(
-        `${file}:${String(line)}: expected ${String(expectedFieldCount)} fields, got ${String(fields.length)}`,
-      );
-    }
-    try {
-      return fromFields(fields);
-    } catch (error: unknown) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new Error(`${file}:${String(line)}: ${detail}`, { cause: error });
-    }
-  });
-}
-
 // --- load / merge / save ---
-
-async function readOptionalFile(filePath: string): Promise<string | null> {
-  try {
-    return await readFile(filePath, 'utf8');
-  } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
-  }
-}
 
 /** Load the store from a data dir. Missing files mean an empty (fresh) store;
  * present files must validate row-by-row or loading fails with file:line. */
@@ -347,31 +237,12 @@ export function mergeDataset(existing: DataStore, incoming: IngestedDataset): Da
   return { runs, days, weeks };
 }
 
-/**
- * Two-phase atomic save: stage all three CSVs as temp files first, and only
- * when every write has succeeded publish them via same-directory renames.
- * A failure during staging leaves the live files untouched; renames after a
- * successful same-dir write fail only on hard faults (EIO/EACCES), so the
- * window for a torn cross-file snapshot is near-zero. Staged temp files are
- * cleaned up on any failure.
- */
+/** Atomic save of all three CSVs via the shared two-phase publish: a failure
+ * anywhere leaves the live files untouched and no temp residue behind. */
 export async function saveDataStore(dataDir: string, store: DataStore): Promise<void> {
-  await mkdir(dataDir, { recursive: true });
-  const entries = [
+  await saveFilesAtomically(dataDir, [
     { file: RUNS_FILE, content: serializeRuns(store.runs) },
     { file: DAYS_FILE, content: serializeDays(store.days) },
     { file: WEEKS_FILE, content: serializeWeeks(store.weeks) },
-  ].map(({ file, content }) => ({
-    content,
-    finalPath: path.join(dataDir, file),
-    tempPath: path.join(dataDir, `${file}.tmp`),
-  }));
-  try {
-    await Promise.all(entries.map((entry) => writeFile(entry.tempPath, entry.content, 'utf8')));
-    await Promise.all(entries.map((entry) => rename(entry.tempPath, entry.finalPath)));
-  } catch (error: unknown) {
-    // Best-effort cleanup: a temp already renamed away is simply gone (ENOENT).
-    await Promise.allSettled(entries.map((entry) => unlink(entry.tempPath)));
-    throw error;
-  }
+  ]);
 }
