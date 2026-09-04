@@ -1,6 +1,7 @@
 import { ZodError } from 'zod';
 import {
   DaySummarySchema,
+  describeZodIssues,
   isOutsideWeek,
   isRealCalendarDate,
   RunSchema,
@@ -228,14 +229,7 @@ function parseWeekSummary(source: SourcedExtraction): WeekSummary {
   try {
     return WeekSummarySchema.parse(source.extraction);
   } catch (error) {
-    const reason =
-      error instanceof ZodError
-        ? error.issues
-            .map((issue) =>
-              issue.path.length ? `${issue.path.join('.')}: ${issue.message}` : issue.message,
-            )
-            .join('; ')
-        : String(error);
+    const reason = error instanceof ZodError ? describeZodIssues(error) : String(error);
     throw new AssemblyError(
       `weekly summary in ${source.file} fails validation (${reason}) - ` +
         `stale cache entry or misread, re-shoot the weekly screen`,

@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ZodError } from 'zod';
+import { describeZodIssues } from '../schemas.js';
 
 // The format layer every store CSV shares: RFC-4180 minimal quoting, a
 // lenient record parser, header + row validation that fails with file:line,
@@ -12,10 +13,8 @@ import { ZodError } from 'zod';
 
 /** RFC-4180 minimal quoting: bare unless the field needs protection. Quoting
  * is deterministic (a field is quoted iff it carries a quote, comma, or
- * newline), so parse -> serialize reproduces the golden files byte-for-byte:
- * their only quoted fields are comma-carrying street addresses (dropoff
- * areas, plus canceled-run pickup streets standing in as merchant), which
- * re-quote identically. */
+ * newline), so parse -> serialize reproduces a canonically quoted file
+ * byte-for-byte. */
 function escapeField(field: string): string {
   return /[",\n]/.test(field) ? `"${field.replaceAll('"', '""')}"` : field;
 }
@@ -23,6 +22,20 @@ function escapeField(field: string): string {
 export function toCsv(header: string, rows: readonly (readonly string[])[]): string {
   const lines = rows.map((fields) => fields.map(escapeField).join(','));
   return [header, ...lines].join('\n') + '\n';
+}
+
+const CANONICAL_DECIMAL = /^-?\d+(\.\d+)?$/;
+
+/** Print a number the way the strict decimal parsers below read it back.
+ * JavaScript renders |n| < 1e-6 or >= 1e21 in exponent notation, which the
+ * parsers refuse - so refuse it HERE, at write time, rather than poisoning a
+ * file that every later load would reject. */
+export function formatDecimal(value: number, field: string): string {
+  const text = String(value);
+  if (!CANONICAL_DECIMAL.test(text)) {
+    throw new Error(`${field} cannot be stored as a plain decimal: ${text}`);
+  }
+  return text;
 }
 
 // --- parsing ---
@@ -102,13 +115,7 @@ export function csvLineOf(rowIndex: number): number {
 /** One line of detail per failure: zod issues read "field: message" (never a
  * raw multi-line issue dump); anything else keeps its own message. */
 function describeRowError(error: unknown): string {
-  if (error instanceof ZodError) {
-    return error.issues
-      .map((issue) =>
-        issue.path.length ? `${issue.path.join('.')}: ${issue.message}` : issue.message,
-      )
-      .join('; ');
-  }
+  if (error instanceof ZodError) return describeZodIssues(error);
   return error instanceof Error ? error.message : String(error);
 }
 

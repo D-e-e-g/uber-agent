@@ -58,6 +58,9 @@ function formatMiles(miles: number): string {
   return Number.isInteger(miles) ? `${String(miles)}.0` : String(miles);
 }
 
+/** The golden files' only quoted fields are comma-carrying street addresses
+ * (dropoff areas, plus canceled-run pickup streets standing in as merchant);
+ * csvFormat's deterministic quoting re-quotes them identically. */
 function runToFields(run: Run): string[] {
   return [
     run.earningsDate,

@@ -54,6 +54,26 @@ describe('serializeWeather', () => {
   it('renders an empty store as the header alone', () => {
     expect(serializeWeather([])).toBe(`${WEATHER_HEADER}\n`);
   });
+
+  it('refuses a measure it could not read back instead of writing exponent notation', () => {
+    // Arrange - String(1e-7) is "1e-7", which the strict decimal parser rejects;
+    // failing here keeps a poisoned weather.csv from ever landing on disk.
+    const hours = [weatherHour('2026-06-03', 19, 68.2, 70.1, 1e-7, 9.3, 61)];
+
+    // Act + Assert
+    expect(() => serializeWeather(hours)).toThrow(/precip_mm.*1e-7/);
+  });
+
+  it('refuses two rows addressing the same (date, hour) instead of writing a file load would reject', () => {
+    // Arrange - a batch that bypassed mergeWeather carries the 7 PM hour twice.
+    const hours = [
+      weatherHour('2026-06-03', 19, 68.2, 70.1, 1.4, 9.3, 61),
+      weatherHour('2026-06-03', 19, 67.9, 69.8, 2.1, 10.2, 63),
+    ];
+
+    // Act + Assert
+    expect(() => serializeWeather(hours)).toThrow(/duplicate hour 2026-06-03 19/);
+  });
 });
 
 describe('round-trip', () => {
@@ -112,7 +132,9 @@ describe('loadWeather', () => {
     );
 
     // Act + Assert
-    await expect(loadWeather(dir)).rejects.toThrow(/weather\.csv:2:.*unknown WMO weather code/);
+    await expect(loadWeather(dir)).rejects.toThrow(
+      /weather\.csv:2: wmoCode: unknown WMO weather code/,
+    );
   });
 
   it('rejects an out-of-range hour naming the file and line', async () => {
@@ -126,7 +148,7 @@ describe('loadWeather', () => {
     );
 
     // Act + Assert
-    await expect(loadWeather(dir)).rejects.toThrow(/weather\.csv:3/);
+    await expect(loadWeather(dir)).rejects.toThrow(/weather\.csv:3: hour: /);
   });
 
   it('rejects a non-numeric temperature naming the field instead of reading NaN', async () => {

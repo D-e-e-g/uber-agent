@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z, type ZodError } from 'zod';
 
 export const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 // Uber renders clock times as "4:18 PM" - no leading zero, uppercase meridiem.
@@ -261,3 +261,15 @@ export const ScreenshotExtractionSchema = z.discriminatedUnion('screenType', [
   WeeklySummaryExtractionSchema,
 ]);
 export type ScreenshotExtraction = z.infer<typeof ScreenshotExtractionSchema>;
+
+/** One line of detail for a refused value: each issue reads "field: message"
+ * (path-less issues keep the bare message), joined by "; " - never zod's
+ * raw multi-line issue dump. Shared by every boundary that rewraps a ZodError
+ * with its own context (store row errors, assembly refusals). */
+export function describeZodIssues(error: ZodError): string {
+  return error.issues
+    .map((issue) =>
+      issue.path.length ? `${issue.path.join('.')}: ${issue.message}` : issue.message,
+    )
+    .join('; ');
+}

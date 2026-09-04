@@ -2,6 +2,7 @@ import path from 'node:path';
 import { WeatherHourSchema, type WeatherHour } from '../weather/schema.js';
 import {
   csvLineOf,
+  formatDecimal,
   parseNonnegativeDecimal,
   parseRows,
   parseSignedDecimal,
@@ -28,15 +29,18 @@ function weatherHourToFields(hour: WeatherHour): string[] {
   return [
     hour.date,
     String(hour.hour),
-    String(hour.tempF),
-    String(hour.apparentF),
-    String(hour.precipMm),
-    String(hour.windMph),
+    formatDecimal(hour.tempF, 'temp_f'),
+    formatDecimal(hour.apparentF, 'apparent_f'),
+    formatDecimal(hour.precipMm, 'precip_mm'),
+    formatDecimal(hour.windMph, 'wind_mph'),
     String(hour.wmoCode),
   ];
 }
 
+/** Refuses (rather than writes) anything `loadWeather` would reject: a
+ * measure with no plain-decimal form, or the same hour twice. */
 export function serializeWeather(hours: readonly WeatherHour[]): string {
+  rejectDuplicateHours(WEATHER_FILE, hours);
   return toCsv(WEATHER_HEADER, hours.map(weatherHourToFields));
 }
 
@@ -61,8 +65,10 @@ function hourKey(hour: WeatherHour): string {
   return `${hour.date} ${String(hour.hour)}`;
 }
 
-/** A file holding the same hour twice is corrupt (a hand-merge gone wrong):
- * refuse it naming both lines rather than letting one row shadow the other. */
+/** The same hour twice means a corrupt file (a hand-merge gone wrong) or a
+ * batch that bypassed `mergeWeather`: refuse it naming both lines (the lines
+ * the rows sit on, or would land on) rather than letting one row shadow the
+ * other. */
 function rejectDuplicateHours(file: string, hours: readonly WeatherHour[]): void {
   const firstLineByKey = new Map<string, number>();
   hours.forEach((hour, index) => {
