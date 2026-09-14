@@ -19,6 +19,9 @@
 # Local dev tooling config - machine-local, whole folder stays out
 .claude/
 
+# Pi mirror of .claude/ - machine-local, provisioned by provision-pi.sh
+.pi/
+
 # Backpass harness artifacts - machine-local, and listed here so Prettier
 # (which derives its ignores from this file) skips them too
 .backpass/
