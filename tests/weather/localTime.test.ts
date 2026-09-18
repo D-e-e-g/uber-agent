@@ -42,4 +42,8 @@ describe('shiftIsoDate', () => {
   it('keeps the zero padding of the result', () => {
     expect(shiftIsoDate('2026-06-08', 1)).toBe('2026-06-09');
   });
+
+  it('refuses a date that is not ISO instead of shifting garbage', () => {
+    expect(() => shiftIsoDate('June 8', 1)).toThrow('not an ISO date: June 8');
+  });
 });
