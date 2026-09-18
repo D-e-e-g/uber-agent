@@ -30,3 +30,15 @@ export const GOLDEN_CAPTURES_DIR = path.resolve('golden/captures');
 // || (not ??): an empty UBER_AGENT_LLM_MODEL means "unset", never an empty
 // model id (which would mis-dispatch with a confusing key error).
 export const LLM_MODEL = process.env.UBER_AGENT_LLM_MODEL || 'grok-4.6';
+
+// The market-level weather point (M3 D2): ONE coordinate for the whole
+// operating market. Woodside/Maspeth is the centre of where the golden week's
+// dropoffs cluster (Astoria, Elmhurst, Flushing, Forest Hills, north
+// Brooklyn); the archive resolves it to its ~11 km reanalysis grid cell anyway,
+// which is exactly the "hourly weather barely varies across the market"
+// granularity D2 accepted.
+export const MARKET_LATITUDE = 40.74;
+export const MARKET_LONGITUDE = -73.9;
+// The market clock. weather.csv hours are LOCAL hours here, the same clock a
+// run's calendar timestamp resolves to, so the join is by (date, hour) alone.
+export const MARKET_TIMEZONE = 'America/New_York';

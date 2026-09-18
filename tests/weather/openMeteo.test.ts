@@ -40,17 +40,23 @@ const US_UNITS = {
   weather_code: 'wmo code',
 };
 
+// `??` would turn an explicit null (the archive's "not published" marker)
+// into the default; only an omitted reading takes it.
+function readingOr(reading: Reading | undefined, fallback: number): Reading {
+  return reading === undefined ? fallback : reading;
+}
+
 /** A synthetic archive body in Open-Meteo's column layout. */
 function archiveResponse(hours: readonly ArchiveHour[], units = US_UNITS): Record<string, unknown> {
   return {
     hourly_units: units,
     hourly: {
       time: hours.map((hour) => hour.time),
-      temperature_2m: hours.map((hour) => hour.temp ?? 60),
-      apparent_temperature: hours.map((hour) => hour.apparent ?? 58),
-      precipitation: hours.map((hour) => hour.precip ?? 0),
-      wind_speed_10m: hours.map((hour) => hour.wind ?? 5),
-      weather_code: hours.map((hour) => hour.code ?? 1),
+      temperature_2m: hours.map((hour) => readingOr(hour.temp, 60)),
+      apparent_temperature: hours.map((hour) => readingOr(hour.apparent, 58)),
+      precipitation: hours.map((hour) => readingOr(hour.precip, 0)),
+      wind_speed_10m: hours.map((hour) => readingOr(hour.wind, 5)),
+      weather_code: hours.map((hour) => readingOr(hour.code, 1)),
     },
   };
 }
@@ -132,7 +138,7 @@ describe('fetchWeatherRange', () => {
 
     const hours = await fetchWeatherRange({ ...FIXTURE_RANGE, fetchFn });
 
-    expect(serializeWeather(hours).split('\n')).toHaveLength(49);
+    expect(serializeWeather(hours).trimEnd().split('\n')).toHaveLength(49);
   });
 
   it('normalizes a -0 reading to 0 so a reloaded store compares strictly equal', async () => {
