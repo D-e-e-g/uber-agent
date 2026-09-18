@@ -65,6 +65,12 @@ export const WeatherHourSchema = z.object({
 });
 export type WeatherHour = z.infer<typeof WeatherHourSchema>;
 
+/** The (date, hour) address of a weather row - the key the store merges and
+ * dedupes on, and the key the archive client resolves each epoch to. */
+export function hourKey(hour: { date: string; hour: number }): string {
+  return `${hour.date} ${String(hour.hour)}`;
+}
+
 /** Pure mapping from a raw WMO code to its condition class. Throws on a code
  * the schema would refuse, so an unvalidated code can never read as weather. */
 export function classifyWmoCode(code: number): WeatherCondition {

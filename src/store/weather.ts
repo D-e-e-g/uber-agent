@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { WeatherHourSchema, type WeatherHour } from '../weather/schema.js';
+import { hourKey, WeatherHourSchema, type WeatherHour } from '../weather/schema.js';
 import {
   csvLineOf,
   formatDecimal,
@@ -57,12 +57,6 @@ function weatherHourFromFields(fields: readonly string[]): WeatherHour {
     windMph: parseNonnegativeDecimal(windMph ?? '', 'wind_mph'),
     wmoCode: parseWholeNumber(wmoCode ?? '', 'wmo_code'),
   });
-}
-
-/** The (date, hour) address of a row - the key merge replaces on and the
- * key a stored file must hold at most once. */
-function hourKey(hour: WeatherHour): string {
-  return `${hour.date} ${String(hour.hour)}`;
 }
 
 /** The same hour twice means a corrupt file (a hand-merge gone wrong) or a

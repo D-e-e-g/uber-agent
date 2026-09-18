@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ZodError } from 'zod';
+import { errorMessageOf } from '../errors.js';
 import { describeZodIssues } from '../schemas.js';
 
 // The format layer every store CSV shares: RFC-4180 minimal quoting, a
@@ -116,7 +117,7 @@ export function csvLineOf(rowIndex: number): number {
  * raw multi-line issue dump); anything else keeps its own message. */
 function describeRowError(error: unknown): string {
   if (error instanceof ZodError) return describeZodIssues(error);
-  return error instanceof Error ? error.message : String(error);
+  return errorMessageOf(error);
 }
 
 /** Validate the header, then map every row through `fromFields`, rewrapping
@@ -132,8 +133,7 @@ export function parseRows<T>(
   try {
     records = parseCsvRecords(text);
   } catch (error: unknown) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`${file}: ${detail}`, { cause: error });
+    throw new Error(`${file}: ${errorMessageOf(error)}`, { cause: error });
   }
   const [headerRecord, ...rows] = records;
   const expectedFieldCount = header.split(',').length;

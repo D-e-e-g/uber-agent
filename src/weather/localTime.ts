@@ -1,3 +1,5 @@
+import { describeZodIssues, IsoDateSchema } from '../schemas.js';
+
 // Calendar arithmetic on the market's local clock. Open-Meteo applies ONE UTC
 // offset to a whole response - the offset of the moment you ask, not of the
 // dates you ask for (a January range fetched in September comes back labeled
@@ -11,7 +13,7 @@ export interface LocalDateHour {
 }
 
 const MS_PER_SECOND = 1000;
-const DAY_OF_ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MS_PER_DAY = 86_400_000;
 const ISO_DATE_LENGTH = 'YYYY-MM-DD'.length;
 
 const formatterByZone = new Map<string, Intl.DateTimeFormat>();
@@ -38,7 +40,7 @@ function formatterFor(timeZone: string): Intl.DateTimeFormat {
  * hour never appears - callers own what that means for them. */
 export function localDateHourOf(epochSeconds: number, timeZone: string): LocalDateHour {
   const parts = formatterFor(timeZone).formatToParts(new Date(epochSeconds * MS_PER_SECOND));
-  const valueOf = (type: Intl.DateTimeFormatPartTypes): string => {
+  const partValue = (type: Intl.DateTimeFormatPartTypes): string => {
     const part = parts.find((candidate) => candidate.type === type);
     if (part === undefined) {
       throw new Error(`Intl.DateTimeFormat produced no ${type} for ${timeZone}`);
@@ -46,19 +48,18 @@ export function localDateHourOf(epochSeconds: number, timeZone: string): LocalDa
     return part.value;
   };
   return {
-    date: `${valueOf('year')}-${valueOf('month')}-${valueOf('day')}`,
-    hour: Number(valueOf('hour')),
+    date: `${partValue('year')}-${partValue('month')}-${partValue('day')}`,
+    hour: Number(partValue('hour')),
   };
 }
 
 /** `date` moved by `days` calendar days (negative moves back), as YYYY-MM-DD.
- * Pure calendar arithmetic - no timezone is involved in shifting a date. */
+ * Pure calendar arithmetic on UTC midnights - no timezone, so no DST. */
 export function shiftIsoDate(date: string, days: number): string {
-  const match = DAY_OF_ISO_DATE.exec(date);
-  if (match === null) {
-    throw new Error(`not an ISO date: ${date}`);
+  const result = IsoDateSchema.safeParse(date);
+  if (!result.success) {
+    throw new Error(`cannot shift ${date}: ${describeZodIssues(result.error)}`);
   }
-  const [, year, month, day] = match;
-  const shifted = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day) + days));
+  const shifted = new Date(Date.parse(`${result.data}T00:00:00Z`) + days * MS_PER_DAY);
   return shifted.toISOString().slice(0, ISO_DATE_LENGTH);
 }

@@ -44,6 +44,12 @@ describe('shiftIsoDate', () => {
   });
 
   it('refuses a date that is not ISO instead of shifting garbage', () => {
-    expect(() => shiftIsoDate('June 8', 1)).toThrow('not an ISO date: June 8');
+    expect(() => shiftIsoDate('June 8', 1)).toThrow('cannot shift June 8: expected YYYY-MM-DD');
+  });
+
+  it('refuses an impossible calendar date instead of rolling it over', () => {
+    expect(() => shiftIsoDate('2026-02-30', 1)).toThrow(
+      'cannot shift 2026-02-30: not a real calendar date',
+    );
   });
 });
