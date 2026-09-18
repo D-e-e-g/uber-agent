@@ -43,3 +43,15 @@ describe('config LLM_MODEL', () => {
     expect(LLM_MODEL).toBe('grok-4.5');
   });
 });
+
+describe('config market', () => {
+  it('places the market point inside New York City with its clock in America/New_York', async () => {
+    const { MARKET_LATITUDE, MARKET_LONGITUDE, MARKET_TIMEZONE } = await import('../src/config.js');
+
+    expect(MARKET_LATITUDE).toBeGreaterThan(40.5);
+    expect(MARKET_LATITUDE).toBeLessThan(40.95);
+    expect(MARKET_LONGITUDE).toBeGreaterThan(-74.3);
+    expect(MARKET_LONGITUDE).toBeLessThan(-73.7);
+    expect(MARKET_TIMEZONE).toBe('America/New_York');
+  });
+});
