@@ -13,6 +13,7 @@ import { reconcile, type ReconcileReport } from './pipeline/reconcile.js';
 import { formatCentsToDollars } from './money.js';
 import { loadDataStore, mergeDataset, saveDataStore, type DataStore } from './store/csv.js';
 import { extractAndShow, showCache } from './viewer.js';
+import { fetchWeather, type WeatherDateRange } from './weather/fetchWeather.js';
 
 // Command-line surface: argument parsing, adapter selection, and dispatch.
 // The ingest pipeline lives here too (screenshots -> extract -> assemble ->
@@ -168,9 +169,10 @@ const USAGE = [
   '       node dist/cli.js eval-golden [captures-dir] [--data <data-dir>] [--cache <cache-dir>] [--cache-only]',
   '       node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]',
   '       node dist/cli.js show-cache [captures-dir] [--cache <cache-dir>]',
+  '       node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]',
 ].join('\n');
 
-const KNOWN_COMMANDS = ['ingest', 'eval-golden', 'show-cache', 'extract'] as const;
+const KNOWN_COMMANDS = ['ingest', 'eval-golden', 'show-cache', 'extract', 'fetch-weather'] as const;
 type KnownCommand = (typeof KNOWN_COMMANDS)[number];
 
 function isKnownCommand(value: string | undefined): value is KnownCommand {
@@ -187,7 +189,8 @@ export type ParsedArgs =
       cacheOnly: boolean;
     }
   | { command: 'show-cache'; capturesDir: string; cacheDir: string }
-  | { command: 'extract'; targets: readonly string[]; cacheDir: string };
+  | { command: 'extract'; targets: readonly string[]; cacheDir: string }
+  | { command: 'fetch-weather'; dataDir: string; range: WeatherDateRange | null };
 
 interface ScannedFlags {
   positional: readonly string[];
@@ -195,6 +198,13 @@ interface ScannedFlags {
    * eval-golden reads the golden ground truth (./golden) - I8's split. */
   dataDirFlag: string | null;
   cacheDir: string;
+  /** Whether --cache was passed at all: fetch-weather has no cache and
+   * refuses the flag rather than swallowing it. */
+  hasCacheFlag: boolean;
+  /** --from / --to: fetch-weather's explicit local date range, as typed (the
+   * archive client validates the dates). Every other command refuses them. */
+  fromFlag: string | null;
+  toFlag: string | null;
   /** --cache-only: eval-golden refuses cache misses instead of calling the
    * LLM. Scanned here command-agnostically; every other command refuses it. */
   cacheOnly: boolean;
@@ -208,17 +218,25 @@ function scanFlags(rest: readonly string[]): ScannedFlags {
   let dataDirFlag: string | null = null;
   let cacheDir = path.resolve('.cache/extractions');
   let cacheOnly = false;
+  let hasCacheFlag = false;
+  let fromFlag: string | null = null;
+  let toFlag: string | null = null;
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
     if (arg === '--cache-only') {
       cacheOnly = true;
-    } else if (arg === '--data' || arg === '--cache') {
+    } else if (arg === '--data' || arg === '--cache' || arg === '--from' || arg === '--to') {
       const value = rest[index + 1];
       if (value === undefined || value.startsWith('--')) throw new Error(USAGE);
       if (arg === '--data') {
         dataDirFlag = path.resolve(value);
-      } else {
+      } else if (arg === '--cache') {
         cacheDir = path.resolve(value);
+        hasCacheFlag = true;
+      } else if (arg === '--from') {
+        fromFlag = value;
+      } else {
+        toFlag = value;
       }
       index += 1;
     } else if (arg !== undefined && arg.startsWith('--')) {
@@ -227,7 +245,7 @@ function scanFlags(rest: readonly string[]): ScannedFlags {
       positional.push(arg);
     }
   }
-  return { positional, dataDirFlag, cacheDir, cacheOnly };
+  return { positional, dataDirFlag, cacheDir, hasCacheFlag, fromFlag, toFlag, cacheOnly };
 }
 
 export function parseArgs(argv: readonly string[]): ParsedArgs {
@@ -235,7 +253,19 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   if (!isKnownCommand(command)) {
     throw new Error(USAGE);
   }
-  const { positional, dataDirFlag, cacheDir, cacheOnly } = scanFlags(rest);
+  const { positional, dataDirFlag, cacheDir, hasCacheFlag, fromFlag, toFlag, cacheOnly } =
+    scanFlags(rest);
+  if (command === 'fetch-weather') {
+    // Half a range is refused: a lone --from or --to has no honest default.
+    if (positional.length > 0 || hasCacheFlag || cacheOnly) throw new Error(USAGE);
+    if ((fromFlag === null) !== (toFlag === null)) throw new Error(USAGE);
+    return {
+      command,
+      dataDir: dataDirFlag ?? path.resolve('data'),
+      range: fromFlag !== null && toFlag !== null ? { from: fromFlag, to: toFlag } : null,
+    };
+  }
+  if (fromFlag !== null || toFlag !== null) throw new Error(USAGE);
   const [capturesArg] = positional;
   // The committed golden fixtures are the default eval/show-cache target;
   // an explicit argument still resolves bare names under CAPTURE_ROOT.
@@ -287,6 +317,11 @@ async function main(argv: readonly string[]): Promise<number> {
         cacheDir: args.cacheDir,
         model: LLM_MODEL,
       });
+      console.log(result.report);
+      return 0;
+    }
+    if (args.command === 'fetch-weather') {
+      const result = await fetchWeather({ dataDir: args.dataDir, range: args.range });
       console.log(result.report);
       return 0;
     }

@@ -41,7 +41,7 @@ export interface IngestedDataset {
 }
 
 const RUNS_FILE = 'runs.csv';
-const DAYS_FILE = 'days.csv';
+export const DAYS_FILE = 'days.csv';
 const WEEKS_FILE = 'weeks.csv';
 
 const RUNS_HEADER =

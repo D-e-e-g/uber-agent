@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -107,6 +107,30 @@ describe('cli subprocess E2E', () => {
     expect(result.code).toBe(1);
     expect(result.stderr).toMatch(/XAI_API_KEY/);
     expect(result.stderr).not.toContain('cache-only mode never calls the LLM');
+  });
+
+  it('fetch-weather refuses an empty store without a range, before any network call', async () => {
+    // Arrange - a fresh, empty data dir: there are no days to default from.
+    const dataDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-data-'));
+
+    // Act
+    const result = await runCli(['fetch-weather', '--data', dataDir], keylessEnv());
+
+    // Assert - the refusal fires ahead of the archive request, so this e2e
+    // never touches the network; nothing is written.
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(`no days in ${dataDir}`);
+    expect(result.stderr).toContain('--from');
+    expect(await readdir(dataDir)).toEqual([]);
+  });
+
+  it('fetch-weather with half a range exits 1 with usage naming the command', async () => {
+    // Act
+    const result = await runCli(['fetch-weather', '--from', '2026-06-01'], keylessEnv());
+
+    // Assert
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to');
   });
 
   it('show-cache exits 0 with no API key in the environment', async () => {
