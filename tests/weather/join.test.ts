@@ -7,7 +7,7 @@ import {
   weatherForRun,
 } from '../../src/weather/join.js';
 
-// The earnings-day rule (PRD): the app files post-midnight runs under the
+// The earnings-day rule: the app files post-midnight runs under the
 // PRIOR evening's earnings day, so a run's weather lives on the calendar date
 // its clock time actually happened on. Spillover is decided by the same rule
 // that orders rows within a day (daySortMinutes) - the two can never disagree.
@@ -61,6 +61,7 @@ describe('calendarDateOf', () => {
 describe('weatherForRun', () => {
   const index = indexWeatherHours([
     hour('2026-06-04', 0, 40),
+    hour('2026-06-04', 12, 77),
     hour('2026-06-04', 19, 71),
     hour('2026-06-05', 0, 58),
     hour('2026-06-05', 5, 55),
@@ -71,6 +72,14 @@ describe('weatherForRun', () => {
       date: '2026-06-04',
       hour: 19,
       tempF: 71,
+    });
+  });
+
+  it('joins a 12:15 PM run to hour 12 of D - noon is not midnight', () => {
+    expect(weatherForRun(run('2026-06-04', '12:15 PM'), index)).toMatchObject({
+      date: '2026-06-04',
+      hour: 12,
+      tempF: 77,
     });
   });
 

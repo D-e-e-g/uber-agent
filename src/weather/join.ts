@@ -17,6 +17,7 @@ import { hourKey, type WeatherHour } from './schema.js';
 
 const MINUTES_PER_HOUR = 60;
 const HOURS_PER_DAY = 24;
+/** Weather is addressed by whole hours, so the cutoff must stay hour-aligned. */
 const SPILLOVER_CUTOFF_HOUR = SPILLOVER_CUTOFF_MIN / MINUTES_PER_HOUR;
 
 /** The two fields of a run the join reads. */
