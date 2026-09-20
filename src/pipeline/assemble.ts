@@ -111,8 +111,8 @@ const DAY_LABEL_PATTERN =
 // Post-midnight spillover: rows up to 5:01 AM were observed still counting for
 // the prior evening's earnings day, and no golden shift starts before 6 AM.
 // Clock times earlier than this cutoff therefore sort AFTER the evening rows.
-const SPILLOVER_CUTOFF_MIN = 6 * 60;
-const MINUTES_PER_DAY = 24 * 60;
+export const SPILLOVER_CUTOFF_MIN = 6 * 60;
+export const MINUTES_PER_DAY = 24 * 60;
 const SECONDS_PER_MINUTE = 60;
 
 type TripListExtraction = Extract<ScreenshotExtraction, { screenType: 'trip_list' }>;
