@@ -12,7 +12,25 @@ Scope, constraints, and current status live in the PRD - not here.
 
 ## Testing conventions
 
-- TDD (`npx vitest run`, bare, exit code read directly) is the whole cadence.
+- Proof-first cadence: per task, prove the **user-visible contract** with the
+  proof that matches the risk. Each plan task names its **Proof:**
+  `reconcile test` | `golden` | `cli-e2e` | `unit: <rule>` | `manual evidence`.
+  - Pure domain rule (cents, checksum, day identity, 4 AM join): strict
+    red -> green on that behavior; the test text reads like the PRD rule.
+  - CLI / ingest glue: extend the thin REAL CLI or ingest-path tests; no pile
+    of mocked-argv unit tests.
+  - Prompt / extraction tweak: the golden eval is the bar; no shallow unit
+    tests around prompt strings.
+  - Refactor with good guards already: a mutation check or one killer test if
+    review asks - not a full TDD restart.
+  - Throwaway spike: no ceremony; throw it away or add tests when it graduates.
+- Always-on: the gates (`npx vitest run`, bare, exit code read directly; tsc;
+  eslint; prettier; build), the golden eval, and the requirement tests.
+  `/tdd-workflow` is NOT a mandatory opener for every task. Coverage is a
+  signal, never a merge bar.
+- Trust boundary: screenshots and LLM JSON are untrusted; reconcile is the
+  line; CSVs on the far side are trusted. The model proposes, the harness
+  decides.
 - Mutation checks are MANUAL and rare: only when a refactor moves logic that
   existing green tests were guarding (typically at code review's prompting).
   Start only from a clean, fully committed tree - never `git checkout`/`git restore`
