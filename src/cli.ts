@@ -248,23 +248,27 @@ function scanFlags(rest: readonly string[]): ScannedFlags {
   return { positional, dataDirFlag, cacheDir, hasCacheFlag, fromFlag, toFlag, cacheOnly };
 }
 
+/** fetch-weather takes flags only: an optional --from/--to pair and --data.
+ * Half a range is refused - a lone --from or --to has no honest default. */
+function parseFetchWeatherArgs(scanned: ScannedFlags): ParsedArgs {
+  const { positional, dataDirFlag, hasCacheFlag, fromFlag, toFlag, cacheOnly } = scanned;
+  if (positional.length > 0 || hasCacheFlag || cacheOnly) throw new Error(USAGE);
+  if ((fromFlag === null) !== (toFlag === null)) throw new Error(USAGE);
+  return {
+    command: 'fetch-weather',
+    dataDir: dataDirFlag ?? path.resolve('data'),
+    range: fromFlag !== null && toFlag !== null ? { from: fromFlag, to: toFlag } : null,
+  };
+}
+
 export function parseArgs(argv: readonly string[]): ParsedArgs {
   const [command, ...rest] = argv;
   if (!isKnownCommand(command)) {
     throw new Error(USAGE);
   }
-  const { positional, dataDirFlag, cacheDir, hasCacheFlag, fromFlag, toFlag, cacheOnly } =
-    scanFlags(rest);
-  if (command === 'fetch-weather') {
-    // Half a range is refused: a lone --from or --to has no honest default.
-    if (positional.length > 0 || hasCacheFlag || cacheOnly) throw new Error(USAGE);
-    if ((fromFlag === null) !== (toFlag === null)) throw new Error(USAGE);
-    return {
-      command,
-      dataDir: dataDirFlag ?? path.resolve('data'),
-      range: fromFlag !== null && toFlag !== null ? { from: fromFlag, to: toFlag } : null,
-    };
-  }
+  const scanned = scanFlags(rest);
+  const { positional, dataDirFlag, cacheDir, fromFlag, toFlag, cacheOnly } = scanned;
+  if (command === 'fetch-weather') return parseFetchWeatherArgs(scanned);
   if (fromFlag !== null || toFlag !== null) throw new Error(USAGE);
   const [capturesArg] = positional;
   // The committed golden fixtures are the default eval/show-cache target;

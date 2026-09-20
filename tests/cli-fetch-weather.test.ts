@@ -122,9 +122,11 @@ describe('fetchWeather', () => {
       }),
     );
 
-    // Act + Assert
+    // Act + Assert - the archive quotes the padded end_date, a date nobody
+    // typed, so the refusal names the local range and the padded days sent.
     await expect(fetchWeather({ dataDir, range: null, fetchFn })).rejects.toThrow(
-      /end_date is out of range/,
+      'Open-Meteo request for local 2026-06-01..2026-06-02 (sent padded as UTC days ' +
+        '2026-05-31..2026-06-03) failed with HTTP 400: end_date is out of range',
     );
     expect(await readdir(dataDir)).toEqual(['days.csv']);
   });

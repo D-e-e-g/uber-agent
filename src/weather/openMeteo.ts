@@ -115,7 +115,21 @@ function archiveRequestUrl(window: RequestWindow): string {
   return url.toString();
 }
 
-async function requestArchive(url: string, fetchFn: OpenMeteoFetchLike): Promise<unknown> {
+/** Names both the local range asked for and the padded UTC days actually
+ * sent: the archive's own refusals quote the padded dates, which the caller
+ * never typed. */
+function describeRequest(range: DateRange, window: RequestWindow): string {
+  return (
+    `local ${range.from}..${range.to} ` +
+    `(sent padded as UTC days ${window.startDate}..${window.endDate})`
+  );
+}
+
+async function requestArchive(
+  url: string,
+  fetchFn: OpenMeteoFetchLike,
+  asked: string,
+): Promise<unknown> {
   let response: OpenMeteoResponseLike;
   try {
     response = await fetchFn(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
@@ -132,7 +146,7 @@ async function requestArchive(url: string, fetchFn: OpenMeteoFetchLike): Promise
     // HTML page on a bad one; the status is the fact either way.
     const body = await response.json().catch(() => null);
     throw new Error(
-      `Open-Meteo request failed with HTTP ${String(response.status)}: ${reasonOf(body)}`,
+      `Open-Meteo request for ${asked} failed with HTTP ${String(response.status)}: ${reasonOf(body)}`,
     );
   }
   try {
@@ -293,7 +307,11 @@ export async function fetchWeatherRange({
 }: FetchWeatherRangeOptions): Promise<WeatherHour[]> {
   const range = parseRange(from, to);
   const window = windowOf(range);
-  const body = await requestArchive(archiveRequestUrl(window), fetchFn);
+  const body = await requestArchive(
+    archiveRequestUrl(window),
+    fetchFn,
+    describeRequest(range, window),
+  );
   const { hourly } = parseArchive(body, window);
   return locateRequestedHours(hourly, range).map((located) => weatherHourAt(hourly, located));
 }

@@ -124,6 +124,23 @@ describe('cli subprocess E2E', () => {
     expect(await readdir(dataDir)).toEqual([]);
   });
 
+  it('fetch-weather refuses an impossible date before any network call, writing nothing', async () => {
+    // Arrange
+    const dataDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-data-'));
+
+    // Act - date validity is the archive client's check; this pins that it
+    // still runs ahead of the request and the store write.
+    const result = await runCli(
+      ['fetch-weather', '--from', '2026-13-45', '--to', '2026-06-02', '--data', dataDir],
+      keylessEnv(),
+    );
+
+    // Assert
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('weather range rejected: from: not a real calendar date');
+    expect(await readdir(dataDir)).toEqual([]);
+  });
+
   it('fetch-weather with half a range exits 1 with usage naming the command', async () => {
     // Act
     const result = await runCli(['fetch-weather', '--from', '2026-06-01'], keylessEnv());
