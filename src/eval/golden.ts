@@ -6,8 +6,9 @@ import { isSameOrInside } from '../paths.js';
 import { assemble, sourceExtractions } from '../pipeline/assemble.js';
 import { reconcile } from '../pipeline/reconcile.js';
 import type { DaySummary, Run, WeekSummary } from '../schemas.js';
-import { loadDataStore } from '../store/csv.js';
+import { loadDataStore, type DataStore } from '../store/csv.js';
 import { loadWeather, WEATHER_FILE } from '../store/weather.js';
+import type { WeatherHour } from '../weather/schema.js';
 import { extractImagesWithCache, formatCacheStats } from '../extract/extractionCache.js';
 import {
   compareWeather,
@@ -285,6 +286,30 @@ export interface EvalGoldenResult {
   report: string;
 }
 
+interface GoldenGroundTruth {
+  golden: DataStore;
+  weatherHours: WeatherHour[];
+}
+
+/** Both halves of the ground truth, each refused by name when absent - and
+ * refused BEFORE any extraction, so a misconfigured golden dir never spends
+ * an LLM call or a cache read. */
+async function loadGoldenGroundTruth(dataDir: string): Promise<GoldenGroundTruth> {
+  const golden = await loadDataStore(dataDir);
+  if (golden.runs.length === 0 && golden.days.length === 0 && golden.weeks.length === 0) {
+    throw new Error(
+      `no golden data in ${dataDir} - runs.csv/days.csv/weeks.csv are missing or empty`,
+    );
+  }
+  const weatherHours = await loadWeather(dataDir);
+  if (weatherHours.length === 0) {
+    throw new Error(
+      `no golden weather in ${path.join(dataDir, WEATHER_FILE)} - fetch it once with fetch-weather --data ${dataDir} over the golden range`,
+    );
+  }
+  return { golden, weatherHours };
+}
+
 /**
  * The full golden eval: extract (cache-aware) → assemble → reconcile →
  * compare against the golden CSVs → join the golden weather → verdict.
@@ -301,18 +326,7 @@ export async function evalGolden(options: EvalGoldenOptions): Promise<EvalGolden
     );
   }
 
-  const golden = await loadDataStore(options.dataDir);
-  if (golden.runs.length === 0 && golden.days.length === 0 && golden.weeks.length === 0) {
-    throw new Error(
-      `no golden data in ${options.dataDir} - runs.csv/days.csv/weeks.csv are missing or empty`,
-    );
-  }
-  const weatherHours = await loadWeather(options.dataDir);
-  if (weatherHours.length === 0) {
-    throw new Error(
-      `no golden weather in ${path.join(options.dataDir, WEATHER_FILE)} - fetch it once with fetch-weather --data ${options.dataDir} over the golden range`,
-    );
-  }
+  const { golden, weatherHours } = await loadGoldenGroundTruth(options.dataDir);
 
   const batch = await extractImagesWithCache(options.adapter, options.images, {
     cacheDir: options.cacheDir,

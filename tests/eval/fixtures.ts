@@ -1,7 +1,7 @@
 import { DaySummarySchema, RunSchema, WeekSummarySchema } from '../../src/schemas.js';
 import type { DaySummary, Run, WeekSummary } from '../../src/schemas.js';
 import { serializeWeather } from '../../src/store/weather.js';
-import { WeatherHourSchema, type WeatherHour } from '../../src/weather/schema.js';
+import { HOURS_PER_DAY, WeatherHourSchema, type WeatherHour } from '../../src/weather/schema.js';
 
 // zod-parsed fixture builders shared by the eval suites (same pattern as the
 // reconcile/store suites: invalid fixtures fail at build time, not
@@ -68,8 +68,6 @@ export function makeHour(date: string, hour: number, overrides: Partial<WeatherH
     ...overrides,
   });
 }
-
-const HOURS_PER_DAY = 24;
 
 /** All 24 hours of each date, in store order. */
 export function fullDayHours(dates: readonly string[]): WeatherHour[] {

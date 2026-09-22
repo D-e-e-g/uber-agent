@@ -1,20 +1,18 @@
 import type { DaySummary, Run } from '../schemas.js';
 import {
-  calendarDateOf,
   indexWeatherHours,
+  isSpilloverRun,
   weatherAddressOf,
   weatherForDay,
   weatherForRun,
 } from '../weather/join.js';
-import type { WeatherHour } from '../weather/schema.js';
+import { HOURS_PER_DAY, type WeatherHour } from '../weather/schema.js';
 
 // The weather half of the golden eval (the M3 exit test): every assembled run
 // must find the hour it started in, and every earnings day must have its
 // whole shift window (cutoff hour to cutoff hour, across midnight) in the
 // store. A gap is a named FAIL, never a skip. The hours come from the
 // committed golden/weather.csv - the eval never touches the network.
-
-const HOURS_PER_DAY = 24;
 
 export interface WeatherComparison {
   pass: boolean;
@@ -35,10 +33,6 @@ export interface WeatherComparison {
 function unjoinedLabel(run: Run): string {
   const address = weatherAddressOf(run);
   return `run ${run.earningsDate} ${run.startTime} ${run.merchant} -> no weather for ${address.date} ${String(address.hour)}`;
-}
-
-function isSpillover(run: Run): boolean {
-  return calendarDateOf(run) !== run.earningsDate;
 }
 
 /** Join every run and every earnings day against the weather store and
@@ -62,7 +56,7 @@ export function compareWeather(
     runsTotal: runs.length,
     runsJoined: runs.length - unjoined.length,
     unjoined,
-    spilloverCount: runs.filter(isSpillover).length,
+    spilloverCount: runs.filter(isSpilloverRun).length,
     daysTotal: days.length,
     daysCovered: days.length - shortDays.length,
     shortDays,

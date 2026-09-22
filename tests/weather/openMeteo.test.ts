@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { serializeWeather } from '../../src/store/weather.js';
 import { fetchWeatherRange, type OpenMeteoFetchLike } from '../../src/weather/openMeteo.js';
+import { HOURS_PER_DAY } from '../../src/weather/schema.js';
 
 // The one real archive response, captured 2026-09-17 with exactly the request
 // the client builds for from=2026-06-01, to=2026-06-02: the range widened one
@@ -66,7 +67,6 @@ const US_UNITS = {
 
 const SECONDS_PER_HOUR = 3600;
 const MS_PER_DAY = 86_400_000;
-const HOURS_PER_DAY = 24;
 
 /** Every hour of the window's UTC days, as the archive lists them for GMT. */
 function utcEpochGrid({ startDate, endDate }: RequestWindow): number[] {

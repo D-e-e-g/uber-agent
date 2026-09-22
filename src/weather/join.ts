@@ -1,7 +1,7 @@
 import { daySortMinutes, MINUTES_PER_DAY, SPILLOVER_CUTOFF_MIN } from '../pipeline/assemble.js';
 import type { Run } from '../schemas.js';
 import { shiftIsoDate } from './localTime.js';
-import { hourKey, type WeatherHour } from './schema.js';
+import { HOURS_PER_DAY, hourKey, type WeatherHour } from './schema.js';
 
 // Joins runs to hourly weather across the earnings-day boundary. The app
 // files post-midnight runs under the PRIOR evening's earnings day, so a run's
@@ -16,7 +16,6 @@ import { hourKey, type WeatherHour } from './schema.js';
 //   within a day and the rule that dates them can never disagree.
 
 const MINUTES_PER_HOUR = 60;
-const HOURS_PER_DAY = 24;
 /** Weather is addressed by whole hours, so the cutoff must stay hour-aligned. */
 const SPILLOVER_CUTOFF_HOUR = SPILLOVER_CUTOFF_MIN / MINUTES_PER_HOUR;
 
@@ -30,14 +29,16 @@ export function indexWeatherHours(hours: readonly WeatherHour[]): WeatherIndex {
   return new Map(hours.map((hour) => [hourKey(hour), hour]));
 }
 
-function isSpillover(startTime: string): boolean {
-  return daySortMinutes(startTime) >= MINUTES_PER_DAY;
+/** Whether a run's clock time falls before the cutoff, so it was filed under
+ * the prior evening's earnings day. */
+export function isSpilloverRun(run: RunClock): boolean {
+  return daySortMinutes(run.startTime) >= MINUTES_PER_DAY;
 }
 
 /** The calendar date a run's start time fell on: the earnings date, or the
  * day after it for a spillover run. */
 export function calendarDateOf(run: RunClock): string {
-  return isSpillover(run.startTime) ? shiftIsoDate(run.earningsDate, 1) : run.earningsDate;
+  return isSpilloverRun(run) ? shiftIsoDate(run.earningsDate, 1) : run.earningsDate;
 }
 
 /** The clock hour (0-23) a run started in. */

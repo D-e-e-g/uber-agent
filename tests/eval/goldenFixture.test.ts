@@ -7,16 +7,23 @@ import { loadWeather } from '../../src/store/weather.js';
 import {
   calendarDateOf,
   indexWeatherHours,
+  isSpilloverRun,
   weatherForRun,
   type WeatherIndex,
 } from '../../src/weather/join.js';
-import { classifyWmoCode, type WeatherHour } from '../../src/weather/schema.js';
+import {
+  classifyWmoCode,
+  HOURS_PER_DAY,
+  hourKey,
+  type WeatherHour,
+} from '../../src/weather/schema.js';
 
 // The committed golden weather fixture against the committed golden runs -
 // the M3 exit test's ground truth, pinned row by row. Keyless and offline:
-// both sides are files in git. If golden/weather.csv is regenerated, these
-// values must still hold (the archive is historical; a change here means the
-// fetch or the join drifted, not the weather).
+// both sides are files in git. The fixture is a pinned snapshot: if it is
+// regenerated and a spot value moves, either the archive revised its
+// reanalysis (Open-Meteo replaces preliminary months with final data, by
+// tenths) or the fetch/join drifted - check which before touching a pin.
 
 const GOLDEN_DATES = [
   '2026-06-01',
@@ -29,7 +36,6 @@ const GOLDEN_DATES = [
   '2026-06-08',
   '2026-06-09',
 ];
-const HOURS_PER_DAY = 24;
 const GOLDEN_RUN_COUNT = 61;
 const GOLDEN_DAY_COUNT = 6;
 /** Every golden run with a clock time before the 6 AM cutoff: 12:05-5:01 AM
@@ -101,7 +107,7 @@ describe('golden/weather.csv', () => {
   });
 
   it('spills exactly the pre-cutoff runs of Jun 3-5 and nothing else', () => {
-    const spillover = runs.filter((run) => calendarDateOf(run) !== run.earningsDate);
+    const spillover = runs.filter(isSpilloverRun);
 
     expect(spillover).toHaveLength(GOLDEN_SPILLOVER_RUN_COUNT);
     expect(new Set(spillover.map((run) => run.earningsDate))).toStrictEqual(
@@ -115,7 +121,7 @@ describe('golden/weather.csv', () => {
     ['2026-06-06', 20, { tempF: 75.6, apparentF: 79, precipMm: 2.1, windMph: 6.2, wmoCode: 61 }],
     ['2026-06-09', 23, { tempF: 72.6, apparentF: 71.9, precipMm: 0, windMph: 5.9, wmoCode: 0 }],
   ])('stores %s hour %i as fetched from the archive', (date, hour, values) => {
-    expect(index.get(`${date} ${String(hour)}`)).toStrictEqual({ date, hour, ...values });
+    expect(index.get(hourKey({ date, hour }))).toStrictEqual({ date, hour, ...values });
   });
 
   it('reads the 4:24 AM Jun 4 run against Jun 5 4 AM: 64.4 F, partly cloudy', () => {

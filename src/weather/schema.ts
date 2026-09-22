@@ -44,7 +44,9 @@ const WMO_CONDITIONS: ReadonlyMap<number, WeatherCondition> = new Map<number, We
 const isKnownWmoCode = (code: number): boolean => WMO_CONDITIONS.has(code);
 const UNKNOWN_WMO_CODE_MESSAGE = 'unknown WMO weather code';
 
-const LAST_HOUR_OF_DAY = 23;
+/** Weather is addressed by whole local hours: 24 per calendar date. */
+export const HOURS_PER_DAY = 24;
+const LAST_HOUR_OF_DAY = HOURS_PER_DAY - 1;
 // Temperatures may be negative; precipitation and wind cannot. zod's number
 // already refuses NaN, Infinity, and null (Open-Meteo's missing-value marker),
 // so no extra finiteness guard is needed - zod 4's .finite() is a no-op.
