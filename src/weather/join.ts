@@ -45,13 +45,17 @@ function startHourOf(startTime: string): number {
   return Math.floor((daySortMinutes(startTime) % MINUTES_PER_DAY) / MINUTES_PER_HOUR);
 }
 
+/** The (date, hour) address a run's weather lives at: its calendar date and
+ * the clock hour it started in. */
+export function weatherAddressOf(run: RunClock): { date: string; hour: number } {
+  return { date: calendarDateOf(run), hour: startHourOf(run.startTime) };
+}
+
 /** The weather of the hour a run started in, or null when the store has no
  * row for it (not fetched yet, or the hour a spring-forward skips) - the
  * caller decides how loud that is. */
 export function weatherForRun(run: RunClock, index: WeatherIndex): WeatherHour | null {
-  return (
-    index.get(hourKey({ date: calendarDateOf(run), hour: startHourOf(run.startTime) })) ?? null
-  );
+  return index.get(hourKey(weatherAddressOf(run))) ?? null;
 }
 
 /** Every stored hour of one earnings day, in shift order: the earnings date

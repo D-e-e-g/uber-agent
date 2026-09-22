@@ -91,6 +91,22 @@ describe('cli subprocess E2E', () => {
     expect(result.stderr).not.toMatch(/XAI_API_KEY|ANTHROPIC_API_KEY/);
   });
 
+  it('eval-golden --cache-only passes on the committed golden set keyless, weather included', async () => {
+    // Act - CI's exact command: the committed captures, cache, CSVs, and
+    // golden/weather.csv, with no key in the environment.
+    const result = await runCli(['eval-golden', '--cache-only'], keylessEnv());
+
+    // Assert - the M2 gate and the M3 exit test in one verdict.
+    expect(result.stderr).toBe('');
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('cache hits 64, misses 0');
+    expect(result.stdout).toContain('LLM calls 0');
+    expect(result.stdout).toContain(
+      'Weather: 216 stored hours; runs joined 61/61 (19 spillover -> next calendar date); days fully covered 6/6',
+    );
+    expect(result.stdout).toMatch(/VERDICT: PASS/);
+  });
+
   it('eval-golden WITHOUT --cache-only still demands a real adapter keyless', async () => {
     // Arrange - the inverse pin of the cache-only e2e: plain eval-golden must
     // construct a real adapter (so a warm-cache regeneration run can fill

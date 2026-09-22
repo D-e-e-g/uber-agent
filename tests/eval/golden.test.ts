@@ -3,61 +3,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { VisionAdapter } from '../../src/llm/adapter.js';
-import { DaySummarySchema, RunSchema, WeekSummarySchema } from '../../src/schemas.js';
 import type { DaySummary, Run, WeekSummary } from '../../src/schemas.js';
 import { compareDataset, evalGolden, formatGoldenReport } from '../../src/eval/golden.js';
-
-// --- zod-parsed fixture builders (same pattern as the reconcile/store suites:
-// invalid fixtures fail at build time, not mid-assertion) ---
-
-function makeRun(overrides: Partial<Run> = {}): Run {
-  return RunSchema.parse({
-    earningsDate: '2026-06-03',
-    startTime: '7:02 PM',
-    durationMin: 30,
-    tollCents: 0,
-    merchant: 'Merchant A',
-    type: 'EATS',
-    miles: 5.5,
-    totalCents: 2000,
-    tipCents: 500,
-    status: 'completed',
-    dropoffArea: 'Areaville',
-    ...overrides,
-  });
-}
-
-function makeDay(overrides: Partial<DaySummary> = {}): DaySummary {
-  return DaySummarySchema.parse({
-    date: '2026-06-03',
-    dayOfWeek: 'Wed',
-    onlineMin: 200,
-    activeMin: 150,
-    uberTripCount: 2,
-    completedRuns: 2,
-    netFareCents: 2550,
-    otherEarningsCents: 0,
-    tipCents: 500,
-    totalCents: 3050,
-    ...overrides,
-  });
-}
-
-function makeWeek(overrides: Partial<WeekSummary> = {}): WeekSummary {
-  return WeekSummarySchema.parse({
-    weekStart: '2026-06-01',
-    weekEnd: '2026-06-08',
-    onlineMin: 200,
-    activeMin: 150,
-    uberTripCount: 2,
-    points: 10,
-    netFareCents: 2550,
-    otherEarningsCents: 0,
-    tipCents: 500,
-    totalCents: 3050,
-    ...overrides,
-  });
-}
+import { compareWeather } from '../../src/eval/goldenWeather.js';
+import { fullDayHours, makeDay, makeRun, makeWeek, weatherCsvOf, withoutHour } from './fixtures.js';
 
 const secondRun = makeRun({
   startTime: '6:30 PM',
@@ -94,6 +43,10 @@ function actualDataset(
 // Field counts per entity (comparison denominator): run 8 non-key fields,
 // day 9, week 9. Two runs + one day + one week = 16 + 9 + 9 = 34.
 const ALL_FIELDS = 34;
+
+// Earnings day 06-03 spans 06-03 from the 6 AM cutoff through 06-04 before it.
+const GOLDEN_WEATHER_HOURS = fullDayHours(['2026-06-03', '2026-06-04']);
+const GOLDEN_WEATHER_CSV = weatherCsvOf(GOLDEN_WEATHER_HOURS);
 
 describe('compareDataset', () => {
   it('passes with 100% field accuracy when actual equals golden', () => {
@@ -285,6 +238,7 @@ describe('formatGoldenReport', () => {
     clippedRowCount: 0,
     gateOk: true,
     comparison: compareDataset(goldenStore(), actualDataset()),
+    weather: compareWeather(actualDataset().runs, actualDataset().days, GOLDEN_WEATHER_HOURS),
   };
 
   it('prints PASS with the model id, score, and cache statistics', () => {
@@ -330,6 +284,23 @@ describe('formatGoldenReport', () => {
 
     // Assert
     expect(report).toMatch(/gate: FAIL/i);
+    expect(report).toMatch(/VERDICT: FAIL/);
+  });
+
+  it('prints the weather line and fails the verdict on an unjoined run', () => {
+    // Arrange - the 7:02 PM run's hour is gone from the store.
+    const weather = compareWeather(
+      actualDataset().runs,
+      actualDataset().days,
+      withoutHour(GOLDEN_WEATHER_HOURS, '2026-06-03', 19),
+    );
+
+    // Act
+    const report = formatGoldenReport({ ...passInputs, weather });
+
+    // Assert
+    expect(report).toContain('Weather: 47 stored hours; runs joined 1/2');
+    expect(report).toContain('run 2026-06-03 7:02 PM Merchant A -> no weather for 2026-06-03 19');
     expect(report).toMatch(/VERDICT: FAIL/);
   });
 });
@@ -429,11 +400,15 @@ const IMAGES = [
   { file: 'c-weekly.png', mediaType: 'image/png' as const, base64Data: 'weekly-bytes' },
 ];
 
-async function makeGoldenDir(daysCsv = GOLDEN_DAYS_CSV): Promise<string> {
+async function makeGoldenDir(
+  daysCsv = GOLDEN_DAYS_CSV,
+  weatherCsv: string | null = GOLDEN_WEATHER_CSV,
+): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), 'uber-agent-golden-'));
   await writeFile(path.join(dir, 'runs.csv'), GOLDEN_RUNS_CSV);
   await writeFile(path.join(dir, 'days.csv'), daysCsv);
   await writeFile(path.join(dir, 'weeks.csv'), GOLDEN_WEEKS_CSV);
+  if (weatherCsv !== null) await writeFile(path.join(dir, 'weather.csv'), weatherCsv);
   return dir;
 }
 
@@ -464,6 +439,9 @@ describe('evalGolden', () => {
     expect(result.report).toContain('100.0%');
     expect(result.report).toMatch(/gate: PASS/i);
     expect(result.report).toContain('Clipped rows dropped: 0');
+    expect(result.report).toContain(
+      'Weather: 48 stored hours; runs joined 2/2 (0 spillover -> next calendar date); days fully covered 1/1',
+    );
     expect((await readdir(cacheDir)).length).toBe(3);
   });
 
@@ -570,6 +548,7 @@ describe('evalGolden', () => {
       runs: await readFile(path.join(dataDir, 'runs.csv'), 'utf8'),
       days: await readFile(path.join(dataDir, 'days.csv'), 'utf8'),
       weeks: await readFile(path.join(dataDir, 'weeks.csv'), 'utf8'),
+      weather: await readFile(path.join(dataDir, 'weather.csv'), 'utf8'),
     });
     const before = await readAll();
 
@@ -609,6 +588,52 @@ describe('evalGolden', () => {
         model: 'claude-opus-4-8',
       }),
     ).rejects.toThrow(/read-only/i);
+  });
+
+  it('refuses a golden dir with no weather.csv by name, before any extraction', async () => {
+    // Arrange - runs/days/weeks present, weather absent; the adapter would
+    // throw on any call, so refusing first is what keeps this test green.
+    const dataDir = await makeGoldenDir(GOLDEN_DAYS_CSV, null);
+    const cacheDir = await makeCacheDir();
+
+    // Act + Assert
+    await expect(
+      evalGolden({
+        images: IMAGES,
+        dataDir,
+        cacheDir,
+        adapter: cannedAdapter([]),
+        model: 'claude-opus-4-8',
+      }),
+    ).rejects.toThrow(/no golden weather in .*weather\.csv/);
+    expect(await readdir(cacheDir)).toStrictEqual([]);
+  });
+
+  it('fails the verdict naming the run whose start hour the golden weather lacks', async () => {
+    // Arrange - every field matches; only the 7:02 PM hour is missing.
+    const dataDir = await makeGoldenDir(
+      GOLDEN_DAYS_CSV,
+      weatherCsvOf(withoutHour(GOLDEN_WEATHER_HOURS, '2026-06-03', 19)),
+    );
+    const cacheDir = await makeCacheDir();
+
+    // Act
+    const result = await evalGolden({
+      images: IMAGES,
+      dataDir,
+      cacheDir,
+      adapter: cannedAdapter([TRIP_LIST_REPLY, DAILY_REPLY, WEEKLY_REPLY]),
+      model: 'claude-opus-4-8',
+    });
+
+    // Assert
+    expect(result.pass).toBe(false);
+    expect(result.report).toContain('100.0%');
+    expect(result.report).toContain(
+      'run 2026-06-03 7:02 PM Merchant A -> no weather for 2026-06-03 19',
+    );
+    expect(result.report).toContain('day 2026-06-03: 23/24 hours');
+    expect(result.report).toMatch(/VERDICT: FAIL/);
   });
 
   it('refuses an empty golden data dir by name', async () => {
