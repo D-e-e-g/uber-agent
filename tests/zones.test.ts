@@ -37,6 +37,14 @@ describe('deriveZone', () => {
     expect(deriveZone('Yunnan Rice Noodle House 云楠米线')).toBeNull();
   });
 
+  it('returns null for a comma-laden merchant name that happens to have four parts', () => {
+    expect(deriveZone('Bagels, Coffee, & More, Inc (30-11 Steinway St)')).toBeNull();
+  });
+
+  it('reads a dropoff over the state line: the region codes must be codes, not NY', () => {
+    expect(deriveZone('Washington St, Hoboken, NJ, US')).toBe('Hoboken');
+  });
+
   it('returns null rather than guess when the shape has fewer or more than four parts', () => {
     expect(deriveZone('Brooklyn, NY, US')).toBeNull();
     expect(deriveZone('Astoria')).toBeNull();
