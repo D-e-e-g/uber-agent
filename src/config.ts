@@ -20,6 +20,15 @@ export const GOLDEN_DATA_DIR = path.resolve('golden');
 // bare capture names still resolve under CAPTURE_ROOT (iCloud) for new weeks.
 export const GOLDEN_CAPTURES_DIR = path.resolve('golden/captures');
 
+// Extraction caches (M3 D3): the golden cache is a committed fixture - the 64
+// grok-4.6 extractions of golden/captures that let CI run eval-golden
+// keyless - while everything extracted from a live week is the driver's real
+// earnings and stays out of git (.gitignore: /.cache/* except golden). A
+// command's cache defaults to whichever matches its captures (cli.ts), so a
+// live ingest can never land cache files beside the committed ones.
+export const GOLDEN_CACHE_DIR = path.resolve('.cache/golden');
+export const LIVE_CACHE_DIR = path.resolve('.cache/live');
+
 // Extractor model (PRD b2: the model is config, never a code dependency).
 // Decision 2026-08-14: grok-4.6 (driver order; supersedes the 2026-07-03
 // claude-opus-4-8 default, which always needed the env override in practice).

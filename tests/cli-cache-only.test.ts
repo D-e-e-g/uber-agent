@@ -1,7 +1,6 @@
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseArgs } from '../src/cli.js';
-import { GOLDEN_CAPTURES_DIR, GOLDEN_DATA_DIR } from '../src/config.js';
+import { GOLDEN_CACHE_DIR, GOLDEN_CAPTURES_DIR, GOLDEN_DATA_DIR } from '../src/config.js';
 
 // The cache-only CLI surface (CI's golden-eval mode) plus the committed
 // golden-captures default. Lives apart from cli.test.ts: this file pins the
@@ -13,7 +12,7 @@ describe('parseArgs cache-only and golden-captures defaults', () => {
       command: 'eval-golden',
       capturesDir: GOLDEN_CAPTURES_DIR,
       dataDir: GOLDEN_DATA_DIR,
-      cacheDir: path.resolve('.cache/extractions'),
+      cacheDir: GOLDEN_CACHE_DIR,
       cacheOnly: true,
     });
   });

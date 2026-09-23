@@ -2,7 +2,7 @@ import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CAPTURE_ROOT } from '../src/config.js';
+import { CAPTURE_ROOT, GOLDEN_CACHE_DIR, LIVE_CACHE_DIR } from '../src/config.js';
 import { AnthropicAdapter } from '../src/llm/anthropic.js';
 import { GrokAdapter } from '../src/llm/grok.js';
 import { resolveCaptureTarget } from '../src/captures.js';
@@ -46,12 +46,21 @@ describe('resolveCaptureTarget', () => {
 });
 
 describe('parseArgs', () => {
-  it('parses the captures dir and defaults the data dir to ./data and the cache dir', () => {
-    expect(parseArgs(['ingest', 'golden-week'])).toStrictEqual({
+  it('parses the captures dir and defaults the data dir to ./data and the cache to the live cache', () => {
+    expect(parseArgs(['ingest', 'week-2026-08-24'])).toStrictEqual({
       command: 'ingest',
-      capturesDir: path.join(CAPTURE_ROOT, 'golden-week'),
+      capturesDir: path.join(CAPTURE_ROOT, 'week-2026-08-24'),
       dataDir: path.resolve('data'),
-      cacheDir: path.resolve('.cache/extractions'),
+      cacheDir: LIVE_CACHE_DIR,
+    });
+  });
+
+  it('defaults to the committed golden cache when ingesting the committed golden captures', () => {
+    // D3: the cache follows the captures, so re-ingesting the golden week
+    // into a live store is served free from the committed fixture.
+    expect(parseArgs(['ingest', './golden/captures'])).toMatchObject({
+      capturesDir: path.resolve('golden/captures'),
+      cacheDir: GOLDEN_CACHE_DIR,
     });
   });
 
@@ -60,7 +69,7 @@ describe('parseArgs', () => {
       command: 'ingest',
       capturesDir: path.join(CAPTURE_ROOT, 'golden-week'),
       dataDir: path.resolve('/tmp/copy'),
-      cacheDir: path.resolve('.cache/extractions'),
+      cacheDir: LIVE_CACHE_DIR,
     });
   });
 
@@ -78,7 +87,7 @@ describe('parseArgs', () => {
       command: 'eval-golden',
       capturesDir: path.resolve('golden/captures'),
       dataDir: path.resolve('golden'),
-      cacheDir: path.resolve('.cache/extractions'),
+      cacheDir: GOLDEN_CACHE_DIR,
       cacheOnly: false,
     });
   });
@@ -112,13 +121,21 @@ describe('parseArgs', () => {
 });
 
 describe('parseArgs - show-cache', () => {
-  it('parses show-cache with committed-golden-captures and cache defaults', () => {
+  it('parses show-cache with committed-golden-captures and golden-cache defaults', () => {
     const args = parseArgs(['show-cache']);
 
     expect(args).toStrictEqual({
       command: 'show-cache',
       capturesDir: path.resolve('golden/captures'),
-      cacheDir: path.resolve('.cache/extractions'),
+      cacheDir: GOLDEN_CACHE_DIR,
+    });
+  });
+
+  it('follows a live week to the live cache, so show-cache <week> sees what ingest <week> wrote', () => {
+    expect(parseArgs(['show-cache', 'week-2026-08-24'])).toStrictEqual({
+      command: 'show-cache',
+      capturesDir: path.join(CAPTURE_ROOT, 'week-2026-08-24'),
+      cacheDir: LIVE_CACHE_DIR,
     });
   });
 
@@ -298,11 +315,20 @@ describe('showCache', () => {
 });
 
 describe('parseArgs - extract', () => {
-  it('parses extract with a bare folder target and cache default', () => {
+  it('parses extract with a bare folder target and the live-cache default', () => {
     expect(parseArgs(['extract', 'hard-cases'])).toStrictEqual({
       command: 'extract',
       targets: [path.join(CAPTURE_ROOT, 'hard-cases')],
-      cacheDir: path.resolve('.cache/extractions'),
+      cacheDir: LIVE_CACHE_DIR,
+    });
+  });
+
+  it('uses the golden cache only when every target sits under the golden captures', () => {
+    expect(parseArgs(['extract', './golden/captures/IMG_1.PNG'])).toMatchObject({
+      cacheDir: GOLDEN_CACHE_DIR,
+    });
+    expect(parseArgs(['extract', './golden/captures/IMG_1.PNG', 'hard-cases'])).toMatchObject({
+      cacheDir: LIVE_CACHE_DIR,
     });
   });
 

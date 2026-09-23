@@ -33,6 +33,16 @@
 # outside the repo). Root-anchored: golden/captures/ IS committed (golden fixtures).
 /captures/
 
+# The live store (M3 D3): the driver's real earnings data, never committed -
+# the repo goes public later. Only the golden/ fixtures live in git.
+/data/
+
+# Extraction caches (M3 D3): .cache/golden/ is a committed fixture (the golden
+# week's extractions, so CI runs eval-golden keyless); every other cache dir
+# holds live-week extractions and stays out.
+/.cache/*
+!/.cache/golden/
+
 # Dependencies & build outputs (for when M2 code lands)
 node_modules/
 dist/
