@@ -70,9 +70,13 @@ const TOLL_WITHIN_TOTAL_MESSAGE = 'toll cannot exceed total';
 const componentsWithinTotal = (row: { tipCents: number; tollCents: number; totalCents: number }) =>
   row.tipCents + row.tollCents <= row.totalCents;
 const COMPONENTS_WITHIN_TOTAL_MESSAGE = 'tip plus toll cannot exceed total';
-const driverCancelPaysZero = (row: PayingRow) =>
-  row.status !== 'driver_canceled' || (row.totalCents === 0 && row.tipCents === 0);
-const DRIVER_CANCEL_MESSAGE = 'driver-canceled runs pay $0';
+// A canceled run can carry money - a customer cancel's fee, or the fee the
+// app pays on some driver cancels ("$4.00 · Shop and pay · You canceled",
+// week 2026-08-24) - but never a tip: nobody tips a run that did not happen.
+// The old "driver-canceled runs pay $0" rule made the extraction retry loop
+// zero a real fee and the day stopped summing.
+const canceledRunsCarryNoTip = (row: PayingRow) => row.status === 'completed' || row.tipCents === 0;
+const CANCELED_TIP_MESSAGE = 'canceled runs carry no tip';
 
 type MoneyBreakdown = {
   netFareCents: number;
@@ -121,7 +125,7 @@ export const RunSchema = z
   .refine(tipWithinTotal, { message: TIP_WITHIN_TOTAL_MESSAGE })
   .refine(tollWithinTotal, { message: TOLL_WITHIN_TOTAL_MESSAGE })
   .refine(componentsWithinTotal, { message: COMPONENTS_WITHIN_TOTAL_MESSAGE })
-  .refine(driverCancelPaysZero, { message: DRIVER_CANCEL_MESSAGE });
+  .refine(canceledRunsCarryNoTip, { message: CANCELED_TIP_MESSAGE });
 export type Run = z.infer<typeof RunSchema>;
 
 const summaryMoneyFields = {
@@ -193,7 +197,7 @@ const RunRowSchema = z
   .refine(tipWithinTotal, { message: TIP_WITHIN_TOTAL_MESSAGE })
   .refine(tollWithinTotal, { message: TOLL_WITHIN_TOTAL_MESSAGE })
   .refine(componentsWithinTotal, { message: COMPONENTS_WITHIN_TOTAL_MESSAGE })
-  .refine(driverCancelPaysZero, { message: DRIVER_CANCEL_MESSAGE });
+  .refine(canceledRunsCarryNoTip, { message: CANCELED_TIP_MESSAGE });
 export type RunRow = z.infer<typeof RunRowSchema>;
 
 // "Other earnings" (e.g. Earnings Guarantee) appear as timestamped line items
