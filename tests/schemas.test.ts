@@ -213,6 +213,30 @@ describe('ScreenshotExtractionSchema', () => {
     expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(true);
   });
 
+  it("accepts an extracted driver-canceled row that shows the app's cancellation fee", () => {
+    // The surface that actually bit (week 2026-08-24, IMG_4924): the retry
+    // loop validates extraction rows, so a paid "You canceled" row must pass
+    // HERE or the model gets told to zero it.
+    const paidDriverCancel = {
+      ...runRow,
+      timeLabel: '7:30 PM',
+      merchant: 'Walgreens (12704 Guy R Brewer Blvd)',
+      type: 'Shop and pay',
+      durationSec: 0,
+      miles: 0,
+      totalCents: 400,
+      tipCents: 0,
+      status: 'driver_canceled',
+      dropoffArea: 'Guy R Brewer Blvd, Jamaica, NY, US',
+    };
+    const extraction = {
+      screenType: 'trip_list',
+      rangeLabel: '8/24 - 8/30',
+      rows: [paidDriverCancel],
+    };
+    expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(true);
+  });
+
   it('defaults clippedRowCount to 0 when absent - pre-I5 cache entries stay valid', () => {
     // The paid extraction cache stores validated trip lists written before
     // clip accounting existed; a required field would invalidate all 64.

@@ -332,6 +332,27 @@ describe('parseArgs - extract', () => {
     });
   });
 
+  it('refuses an explicit --cache pointing at the committed golden cache for live captures', () => {
+    // D3: the one path by which real earnings could land in a tracked dir -
+    // a stale --cache from shell history - fails by name for every command.
+    expect(() => parseArgs(['ingest', 'week-2026-08-31', '--cache', '.cache/golden'])).toThrow(
+      /committed golden cache/,
+    );
+    expect(() => parseArgs(['extract', 'hard-cases', '--cache', '.cache/golden/sub'])).toThrow(
+      /committed golden cache/,
+    );
+    expect(() => parseArgs(['eval-golden', 'week2', '--cache', '.cache/golden'])).toThrow(
+      /committed golden cache/,
+    );
+    // Golden captures may still name it explicitly; a live dir is always fine.
+    expect(parseArgs(['ingest', './golden/captures', '--cache', '.cache/golden'])).toMatchObject({
+      cacheDir: GOLDEN_CACHE_DIR,
+    });
+    expect(parseArgs(['ingest', 'week-2026-08-31', '--cache', '/tmp/c'])).toMatchObject({
+      cacheDir: path.resolve('/tmp/c'),
+    });
+  });
+
   it('accepts multiple explicit image-path targets', () => {
     expect(parseArgs(['extract', './a.png', './b.png', '--cache', '/tmp/c'])).toStrictEqual({
       command: 'extract',

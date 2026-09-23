@@ -204,7 +204,7 @@ interface ScannedFlags {
    * eval-golden reads the golden ground truth (./golden) - I8's split. */
   dataDirFlag: string | null;
   /** --cache has no shared default either: it follows the captures target
-   * (defaultCacheDirFor). fetch-weather has no cache and refuses the flag. */
+   * (cacheDirFor). fetch-weather has no cache and refuses the flag. */
   cacheDirFlag: string | null;
   /** --from / --to: fetch-weather's explicit local date range, as typed (the
    * archive client validates the dates). Every other command refuses them. */
@@ -251,13 +251,23 @@ function scanFlags(rest: readonly string[]): ScannedFlags {
   return { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly };
 }
 
-/** The cache a set of capture targets belongs to: the committed golden cache
- * when every target sits under the committed golden captures, the ignored
- * live cache otherwise (M3 D3). Keyed this way so `show-cache <week>` after
- * `ingest <week>` finds the same entries without a flag. */
-function defaultCacheDirFor(captureTargets: readonly string[]): string {
+/** The cache a set of capture targets belongs to (M3 D3): the committed
+ * golden cache when every target sits under the committed golden captures,
+ * the ignored live cache otherwise - so `show-cache <week>` after
+ * `ingest <week>` finds the same entries without a flag. An explicit --cache
+ * may point anywhere EXCEPT the golden cache for non-golden targets: that is
+ * the one path by which real earnings could land in a tracked directory, so
+ * it is refused by name rather than honored. */
+function cacheDirFor(captureTargets: readonly string[], cacheDirFlag: string | null): string {
   const isAllGolden = captureTargets.every((target) => isSameOrInside(target, GOLDEN_CAPTURES_DIR));
-  return isAllGolden ? GOLDEN_CACHE_DIR : LIVE_CACHE_DIR;
+  if (cacheDirFlag === null) return isAllGolden ? GOLDEN_CACHE_DIR : LIVE_CACHE_DIR;
+  if (!isAllGolden && isSameOrInside(cacheDirFlag, GOLDEN_CACHE_DIR)) {
+    throw new Error(
+      `cache dir ${cacheDirFlag} is the committed golden cache, reserved for ${GOLDEN_CAPTURES_DIR} - ` +
+        `live captures use the live cache (${LIVE_CACHE_DIR}, the default) or a dir outside it`,
+    );
+  }
+  return cacheDirFlag;
 }
 
 /** fetch-weather takes flags only: an optional --from/--to pair and --data.
@@ -291,7 +301,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     case 'extract': {
       if (positional.length === 0 || dataDirFlag !== null || cacheOnly) throw new Error(USAGE);
       const targets = positional.map(resolveCaptureTarget);
-      return { command, targets, cacheDir: cacheDirFlag ?? defaultCacheDirFor(targets) };
+      return { command, targets, cacheDir: cacheDirFor(targets, cacheDirFlag) };
     }
     case 'ingest': {
       if (capturesArg === undefined || positional.length !== 1 || cacheOnly) {
@@ -302,7 +312,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         command,
         capturesDir,
         dataDir: dataDirFlag ?? path.resolve('data'),
-        cacheDir: cacheDirFlag ?? defaultCacheDirFor([capturesDir]),
+        cacheDir: cacheDirFor([capturesDir], cacheDirFlag),
       };
     }
     case 'show-cache': {
@@ -310,7 +320,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       return {
         command,
         capturesDir: evalCapturesDir,
-        cacheDir: cacheDirFlag ?? defaultCacheDirFor([evalCapturesDir]),
+        cacheDir: cacheDirFor([evalCapturesDir], cacheDirFlag),
       };
     }
     case 'eval-golden': {
@@ -319,7 +329,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         command,
         capturesDir: evalCapturesDir,
         dataDir: dataDirFlag ?? GOLDEN_DATA_DIR,
-        cacheDir: cacheDirFlag ?? defaultCacheDirFor([evalCapturesDir]),
+        cacheDir: cacheDirFor([evalCapturesDir], cacheDirFlag),
         cacheOnly,
       };
     }

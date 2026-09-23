@@ -74,7 +74,9 @@ const COMPONENTS_WITHIN_TOTAL_MESSAGE = 'tip plus toll cannot exceed total';
 // app pays on some driver cancels ("$4.00 · Shop and pay · You canceled",
 // week 2026-08-24) - but never a tip: nobody tips a run that did not happen.
 // The old "driver-canceled runs pay $0" rule made the extraction retry loop
-// zero a real fee and the day stopped summing.
+// zero a real fee and the day stopped summing. This one is a rendering
+// assumption too, held only for early feedback: reconcile's day_tips checksum
+// is the real backstop, and it fails loudly if the app ever tips a cancel.
 const canceledRunsCarryNoTip = (row: PayingRow) => row.status === 'completed' || row.tipCents === 0;
 const CANCELED_TIP_MESSAGE = 'canceled runs carry no tip';
 
