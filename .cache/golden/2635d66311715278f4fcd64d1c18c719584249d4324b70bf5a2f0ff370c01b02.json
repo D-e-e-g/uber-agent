@@ -1,0 +1,33 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "timeLabel": "2:37 AM",
+      "durationSec": 1651,
+      "merchant": "Gopuff Delivery",
+      "type": "EATS Delivery",
+      "miles": 3.52,
+      "totalCents": 1237,
+      "tipCents": 500,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "27th St, Astoria, NY, US"
+    },
+    {
+      "rowKind": "run",
+      "timeLabel": "2:28 AM",
+      "durationSec": 0,
+      "merchant": "Steinway St, Astoria, NY, US",
+      "type": "EATS Delivery",
+      "miles": 0,
+      "totalCents": 0,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "driver_canceled",
+      "dropoffArea": "Unknown"
+    }
+  ],
+  "clippedRowCount": 0
+}

@@ -1,0 +1,35 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "dayLabel": "Sat, Jun 6",
+      "timeLabel": "8:54 PM",
+      "durationSec": 2615,
+      "merchant": "Mikado (Metroplitan Ave)",
+      "type": "EATS Delivery",
+      "miles": 9.74,
+      "totalCents": 7000,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "152nd St, Whitestone, NY, US"
+    },
+    {
+      "rowKind": "run",
+      "dayLabel": "Sat, Jun 6",
+      "timeLabel": "8:00 PM",
+      "durationSec": 1073,
+      "merchant": "Danny's Chinese Kitchen - Howard Beach",
+      "type": "EATS Delivery",
+      "miles": 3.55,
+      "totalCents": 3002,
+      "tipCents": 500,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "Loring Ave, Brooklyn, NY, US"
+    }
+  ],
+  "clippedRowCount": 0
+}

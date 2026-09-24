@@ -1,0 +1,33 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "timeLabel": "5:01 AM",
+      "durationSec": 2300,
+      "merchant": "Yunnan Rice Noodle House 云楠米线",
+      "type": "EATS Delivery",
+      "miles": 6.22,
+      "totalCents": 857,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "Lamont Ave, Elmhurst, NY, US"
+    },
+    {
+      "rowKind": "run",
+      "timeLabel": "5:00 AM",
+      "durationSec": 0,
+      "merchant": "Main St, New York, NY, US",
+      "type": "EATS Delivery",
+      "miles": 0,
+      "totalCents": 0,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "driver_canceled",
+      "dropoffArea": "Unknown"
+    }
+  ],
+  "clippedRowCount": 0
+}

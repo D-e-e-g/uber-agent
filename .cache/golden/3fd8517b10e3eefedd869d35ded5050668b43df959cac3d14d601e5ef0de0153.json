@@ -1,0 +1,33 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "timeLabel": "11:26 PM",
+      "durationSec": 1818,
+      "merchant": "HALAL CHICKEN-N-CHAPLI",
+      "type": "EATS Delivery",
+      "miles": 7.04,
+      "totalCents": 1621,
+      "tipCents": 419,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "Coney Island Ave, Brooklyn, NY, US"
+    },
+    {
+      "rowKind": "run",
+      "timeLabel": "10:49 PM",
+      "durationSec": 2125,
+      "merchant": "McDonald's® (Bensonhurst)",
+      "type": "EATS Delivery",
+      "miles": 8.07,
+      "totalCents": 2767,
+      "tipCents": 156,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "49th St, Brooklyn, NY, US"
+    }
+  ],
+  "clippedRowCount": 0
+}

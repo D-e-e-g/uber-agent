@@ -1,0 +1,33 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "timeLabel": "12:17 AM",
+      "durationSec": 1415,
+      "merchant": "Habiba Best of the Best Food Truck",
+      "type": "EATS Delivery",
+      "miles": 3.43,
+      "totalCents": 1204,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "61st St, Woodside, NY, US"
+    },
+    {
+      "rowKind": "run",
+      "timeLabel": "10:21 PM",
+      "durationSec": 2570,
+      "merchant": "Astoria Blvd, New York, NY, US",
+      "type": "Courier",
+      "miles": 4.78,
+      "totalCents": 1193,
+      "tipCents": 0,
+      "tollCents": 746,
+      "status": "completed",
+      "dropoffArea": "Lexington Ave, New York, NY, US"
+    }
+  ],
+  "clippedRowCount": 0
+}

@@ -1,0 +1,33 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "timeLabel": "6:33 PM",
+      "durationSec": 1695,
+      "merchant": "Pizza Hut (245-02 Francis Lewis Blvd.)",
+      "type": "EATS Delivery",
+      "miles": 6.72,
+      "totalCents": 1942,
+      "tipCents": 300,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "Adams Ave, Franklin Square, NY, US"
+    },
+    {
+      "rowKind": "run",
+      "timeLabel": "6:19 PM",
+      "durationSec": 1399,
+      "merchant": "Raising Cane's Chicken Fingers (23013 Merrick Blvd)",
+      "type": "Order and pay",
+      "miles": 3.26,
+      "totalCents": 952,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "139th Ave, Springfield Gardens, NY, US"
+    }
+  ],
+  "clippedRowCount": 0
+}
