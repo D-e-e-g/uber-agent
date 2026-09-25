@@ -71,6 +71,7 @@ describe('calendarDateOf', () => {
 
 describe('weatherForRun', () => {
   const index = indexWeatherHours([
+    hour('2026-06-04', 7), // closes 6-7 AM, the first hour of D's shift
     hour('2026-06-04', 12, { tempF: 77 }), // closes 11 AM-noon
     hour('2026-06-04', 13), // closes noon-1 PM
     hour('2026-06-04', 19, { precipMm: 2.1, wmoCode: 61 }), // rain 6-7 PM
@@ -79,7 +80,8 @@ describe('weatherForRun', () => {
     hour('2026-06-04', 22, { precipMm: 0.2, wmoCode: 51 }), // drizzle 9-10 PM
     hour('2026-06-05', 0, { tempF: 58 }), // closes 11 PM-midnight of 06-04
     hour('2026-06-05', 1),
-    hour('2026-06-05', 6),
+    hour('2026-06-05', 6), // closes 5-6 AM, the last hour of D's shift
+    hour('2026-06-05', 7), // closes 6-7 AM, the first hour of D+1's shift
   ]);
 
   it('weathers a 7:38 PM run by the dry row closing 7-8 PM, not the 6-7 PM rain stamped at 7', () => {
@@ -144,6 +146,21 @@ describe('weatherForRun', () => {
   it('weathers a 5:01 AM spillover run by the row closing 5-6 AM on D+1', () => {
     expect(rowsOf(weatherForRun(run('2026-06-04', '5:01 AM', 38), index))).toStrictEqual([
       '2026-06-05 6',
+    ]);
+  });
+
+  it("follows a spillover run across the 6 AM cutoff into the next shift's first hour", () => {
+    // Filed under D (5:45 AM < cutoff), but 6:00-6:15 AM on D+1 is D+1's
+    // shift hour - weatherForDay(D) ends at D+1 6 AM; this run reaches 7.
+    expect(rowsOf(weatherForRun(run('2026-06-04', '5:45 AM', 30), index))).toStrictEqual([
+      '2026-06-05 6',
+      '2026-06-05 7',
+    ]);
+  });
+
+  it('starts a 6:00 AM run on its own date at the first hour of the shift, closed at 7', () => {
+    expect(rowsOf(weatherForRun(run('2026-06-04', '6:00 AM', 20), index))).toStrictEqual([
+      '2026-06-04 7',
     ]);
   });
 

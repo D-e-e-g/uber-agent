@@ -85,21 +85,22 @@ describe('golden/weather.csv', () => {
     expect(weather.daysCovered).toBe(GOLDEN_DAY_COUNT);
   });
 
-  // [earnings date, start, calendar date, the rows closing every clock hour
-  // the run drove in]; the trailing comment is its golden/runs.csv duration.
+  // [earnings date, start, golden duration (min), calendar date, the rows
+  // closing every clock hour the run drove in].
   it.each([
-    ['2026-06-03', '12:46 AM', '2026-06-04', ['2026-06-04 1', '2026-06-04 2']], // 38 min
-    ['2026-06-04', '1:16 AM', '2026-06-05', ['2026-06-05 2']], // 4 min
-    ['2026-06-04', '4:24 AM', '2026-06-05', ['2026-06-05 5', '2026-06-05 6']], // 40 min
-    ['2026-06-04', '4:49 AM', '2026-06-05', ['2026-06-05 5']], // 0-min cancel
-    ['2026-06-04', '5:00 AM', '2026-06-05', ['2026-06-05 6']], // 0-min cancel
-    ['2026-06-04', '5:01 AM', '2026-06-05', ['2026-06-05 6']], // 38 min
-    ['2026-06-05', '3:17 AM', '2026-06-06', ['2026-06-06 4']], // 36 min
+    ['2026-06-03', '12:46 AM', 38, '2026-06-04', ['2026-06-04 1', '2026-06-04 2']],
+    ['2026-06-04', '1:16 AM', 4, '2026-06-05', ['2026-06-05 2']],
+    ['2026-06-04', '4:24 AM', 40, '2026-06-05', ['2026-06-05 5', '2026-06-05 6']],
+    ['2026-06-04', '4:49 AM', 0, '2026-06-05', ['2026-06-05 5']],
+    ['2026-06-04', '5:00 AM', 0, '2026-06-05', ['2026-06-05 6']],
+    ['2026-06-04', '5:01 AM', 38, '2026-06-05', ['2026-06-05 6']],
+    ['2026-06-05', '3:17 AM', 36, '2026-06-06', ['2026-06-06 4']],
   ])(
-    'dates the %s %s spillover run to calendar day %s, weathered by rows %j',
-    (earningsDate, startTime, calendarDate, closingRows) => {
+    'dates the %s %s (%i min) spillover run to calendar day %s, weathered by rows %j',
+    (earningsDate, startTime, durationMin, calendarDate, closingRows) => {
       const run = goldenRun(earningsDate, startTime);
 
+      expect(run.durationMin).toBe(durationMin);
       expect(calendarDateOf(run)).toBe(calendarDate);
       expect(rowsOf(run)).toStrictEqual(closingRows);
     },

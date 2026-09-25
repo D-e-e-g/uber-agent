@@ -21,10 +21,15 @@ import { HOURS_PER_DAY, hourKey, type WeatherHour } from './schema.js';
 //   hour BEFORE it. The row's temperature, feels-like and wind are instant
 //   readings at its stamp - the end of the hour it closes.
 // - driven hours: the clock hours a run's [start, start + duration) touches;
-//   a 0-minute cancel still happened in its start minute.
-// Hours step on the local label grid, so on the spring-forward night the row
+//   a 0-minute cancel still happened in its start minute. Minute resolution:
+//   the app gives no start seconds and duration is rounded to the minute, so
+//   a run within ~1 minute of a boundary may gain or lose that hour.
+// Hours step on the local label grid. On the spring-forward night the row
 // closing 1-2 AM (stamped 3 AM) is looked up as 2 AM, found missing, and the
-// run joins null - loud, never guessed.
+// run joins null - loud, never guessed. On the fall-back night the store
+// keeps one 1 AM row (the first), so a run in either pass of 1 AM is
+// weathered by the 2 AM row: right for the second pass, one real hour late
+// for the first - silent, and the app's "1:30 AM" cannot say which pass.
 
 const MINUTES_PER_HOUR = 60;
 /** Weather is addressed by whole hours, so the cutoff must stay hour-aligned. */
@@ -47,7 +52,7 @@ export type WeatherIndex = ReadonlyMap<string, WeatherHour>;
 /** The weather a run drove through. */
 export interface RunWeather {
   /** The closing row of every clock hour the run drove in, in time order. */
-  hours: WeatherHour[];
+  hours: readonly WeatherHour[];
   /** Rain that fell over those hours, mm: the sum of their preceding-hour totals. */
   precipMm: number;
 }
