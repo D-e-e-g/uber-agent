@@ -63,8 +63,9 @@ describe('ingest', () => {
     expect(await readFile(path.join(dataDir, 'runs.csv'), 'utf8')).toBe(EXPECTED_RUNS_CSV);
     expect(await readFile(path.join(dataDir, 'days.csv'), 'utf8')).toBe(EXPECTED_DAYS_CSV);
     expect(await readFile(path.join(dataDir, 'weeks.csv'), 'utf8')).toBe(EXPECTED_WEEKS_CSV);
-    expect(result.report).toContain('2026-06-03');
-    expect(result.report).toContain('2 run(s)');
+    expect(result.report).toContain('Days landed:');
+    expect(result.report).toContain('2026-06-03 (Wed) - 2 run(s), day total $30.50');
+    expect(result.report).toContain('Week 2026-06-01 to 2026-06-08: $30.50.');
     expect(result.report).toMatch(/checksums passed/i);
   });
 
@@ -117,11 +118,18 @@ describe('ingest', () => {
     });
 
     // Assert - untouched sentinel, no new files, failure named in the report.
+    // The report never claims the refused days landed, and its money keeps
+    // two decimals the way the app shows it.
     expect(result.ok).toBe(false);
     expect(await readFile(path.join(dataDir, 'runs.csv'), 'utf8')).toBe('SENTINEL');
     expect((await readdir(dataDir)).sort()).toStrictEqual(['runs.csv']);
     expect(result.report).toMatch(/nothing was written/i);
-    expect(result.report).toContain('day tip');
+    expect(result.report).not.toContain('landed');
+    expect(result.report).toContain('Days extracted (not written):');
+    expect(result.report).toContain('2026-06-03 (Wed) - 2 run(s), day total $30.50');
+    expect(result.report).toContain(
+      'run tips vs day tip - expected $6.00 (600 cents), got $5.00 (500 cents)',
+    );
   });
 
   it('surfaces assembly warnings (bridge-shot requests) in the report', async () => {

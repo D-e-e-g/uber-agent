@@ -93,7 +93,7 @@ describe('compareDataset', () => {
     ]);
   });
 
-  it('reports money mismatches in dollars', () => {
+  it('reports money mismatches in dollars with two decimals, as the app shows them', () => {
     // Arrange
     const actual = actualDataset({
       runs: [secondRun, makeRun({ totalCents: 1950, tipCents: 450 })],
@@ -108,15 +108,15 @@ describe('compareDataset', () => {
       entity: 'run',
       key: '2026-06-03 7:02 PM Merchant A',
       field: 'total',
-      expected: '$20.0',
-      actual: '$19.5',
+      expected: '$20.00',
+      actual: '$19.50',
     });
     expect(result.mismatches).toContainEqual({
       entity: 'run',
       key: '2026-06-03 7:02 PM Merchant A',
       field: 'tip',
-      expected: '$5.0',
-      actual: '$4.5',
+      expected: '$5.00',
+      actual: '$4.50',
     });
   });
 
