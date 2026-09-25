@@ -16,7 +16,7 @@ import { AnthropicAdapter } from './llm/anthropic.js';
 import { GrokAdapter } from './llm/grok.js';
 import { assemble, sourceExtractions, type AssembledDataset } from './pipeline/assemble.js';
 import { reconcile, type ReconcileReport } from './pipeline/reconcile.js';
-import { formatCentsToDollars } from './money.js';
+import { formatCentsToDisplayDollars } from './money.js';
 import { loadDataStore, mergeDataset, saveDataStore, type DataStore } from './store/csv.js';
 import { extractAndShow, showCache } from './viewer.js';
 import { fetchWeather, type WeatherDateRange } from './weather/fetchWeather.js';
@@ -77,12 +77,14 @@ function formatIngestReport(outcome: IngestOutcome): string {
   });
   const lines = [
     `Extracted ${String(outcome.screenshotCount)} screenshot(s) from ${outcome.capturesDir} ${cacheStats}.`,
-    'Days landed:',
+    // The days are listed before the verdict, so the heading carries it: a
+    // refused batch must never read as landed.
+    gate.ok ? 'Days landed:' : 'Days extracted (not written):',
     ...dataset.days.map((day) => {
       const runCount = dataset.runs.filter((run) => run.earningsDate === day.date).length;
-      return `  ${day.date} (${day.dayOfWeek}) - ${String(runCount)} run(s), day total $${formatCentsToDollars(day.totalCents)}`;
+      return `  ${day.date} (${day.dayOfWeek}) - ${String(runCount)} run(s), day total $${formatCentsToDisplayDollars(day.totalCents)}`;
     }),
-    `Week ${dataset.week.weekStart} to ${dataset.week.weekEnd}: $${formatCentsToDollars(dataset.week.totalCents)}.`,
+    `Week ${dataset.week.weekStart} to ${dataset.week.weekEnd}: $${formatCentsToDisplayDollars(dataset.week.totalCents)}.`,
   ];
   if (dataset.warnings.length > 0) {
     lines.push('Warnings:', ...dataset.warnings.map((warning) => `  ${warning.message}`));

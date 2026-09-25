@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { type ScreenshotImage } from '../extract/extractImages.js';
 import type { VisionAdapter } from '../llm/adapter.js';
-import { formatCentsToDollars } from '../money.js';
+import { formatCentsToDisplayDollars } from '../money.js';
 import { isSameOrInside } from '../paths.js';
 import { assemble, sourceExtractions } from '../pipeline/assemble.js';
 import { reconcile } from '../pipeline/reconcile.js';
@@ -71,7 +71,7 @@ interface FieldSpec<T> {
 }
 
 function dollars(cents: number): string {
-  return `$${formatCentsToDollars(cents)}`;
+  return `$${formatCentsToDisplayDollars(cents)}`;
 }
 
 const RUN_FIELDS: readonly FieldSpec<Run>[] = [
