@@ -6,11 +6,15 @@ import {
 } from '../../src/eval/goldenWeather.js';
 import { fullDayHours, makeDay, makeRun, withoutHour } from './fixtures.js';
 
-// The weather half of the golden verdict: a run without its hour and an
-// earnings day without its full shift window are named FAILs, never skips.
+// The weather half of the golden verdict: a run without the hours it drove
+// in and an earnings day without its full shift window are named FAILs,
+// never skips.
 
-// Earnings day 2026-06-03 spans 06-03 from the 6 AM cutoff through 06-04
-// before it, so the two calendar dates cover it in full.
+// Earnings day 2026-06-03's shift (6 AM 06-03 to 6 AM 06-04) is described by
+// the rows closing its hours, 06-03 7 AM through 06-04 6 AM, so the two
+// calendar dates cover it in full. makeRun drives 30 minutes: the evening
+// run 7:02-7:32 PM (row 06-03 20), the spillover run 12:46-1:16 AM on 06-04
+// (rows 06-04 1 and 2).
 const TWO_DAYS = fullDayHours(['2026-06-03', '2026-06-04']);
 const eveningRun = makeRun();
 const spilloverRun = makeRun({ startTime: '12:46 AM', merchant: 'Late Merchant' });
@@ -18,7 +22,7 @@ const runs = [eveningRun, spilloverRun];
 const days = [makeDay()];
 
 describe('compareWeather', () => {
-  it('passes when every run finds its hour and every earnings day has all 24 shift hours', () => {
+  it('passes when every run finds the hours it drove in and every earnings day has all 24', () => {
     // Act
     const weather = compareWeather(runs, days, TWO_DAYS);
 
@@ -36,9 +40,10 @@ describe('compareWeather', () => {
     });
   });
 
-  it('fails naming the run and the (date, hour) it looked up when that hour is missing', () => {
-    // Arrange - the 12:46 AM run of earnings day 06-03 lives at 06-04 hour 0.
-    const hours = withoutHour(TWO_DAYS, '2026-06-04', 0);
+  it('fails naming the run and the (date, hour) it drove in that the store lacks', () => {
+    // Arrange - the 12:46 AM run of earnings day 06-03 drove 12:46-1:16 AM on
+    // 06-04; the row closing its 12 AM hour is 06-04 1.
+    const hours = withoutHour(TWO_DAYS, '2026-06-04', 1);
 
     // Act
     const weather = compareWeather(runs, days, hours);
@@ -46,13 +51,27 @@ describe('compareWeather', () => {
     // Assert - the run's hour is inside its day's window, so the day is short too.
     expect(weather.pass).toBe(false);
     expect(weather.unjoined).toStrictEqual([
-      'run 2026-06-03 12:46 AM Late Merchant -> no weather for 2026-06-04 0',
+      'run 2026-06-03 12:46 AM Late Merchant -> no weather for 2026-06-04 1',
     ]);
     expect(weather.runsJoined).toBe(1);
     expect(weather.shortDays).toStrictEqual(['day 2026-06-03: 23/24 hours']);
   });
 
-  it('fails on an earnings day missing an hour no run started in', () => {
+  it('names every missing hour of a run that drove through several', () => {
+    // Act
+    const weather = compareWeather(
+      runs,
+      days,
+      withoutHour(withoutHour(TWO_DAYS, '2026-06-04', 1), '2026-06-04', 2),
+    );
+
+    // Assert
+    expect(weather.unjoined).toStrictEqual([
+      'run 2026-06-03 12:46 AM Late Merchant -> no weather for 2026-06-04 1, 2026-06-04 2',
+    ]);
+  });
+
+  it('fails on an earnings day missing an hour no run drove in', () => {
     // Arrange - 06-04 3 AM sits in earnings day 06-03's window; no run there.
     const hours = withoutHour(TWO_DAYS, '2026-06-04', 3);
 
@@ -105,12 +124,12 @@ describe('formatWeatherSummary / formatWeatherGaps', () => {
 
   it('lists every unjoined run and short day under their headings on a fail', () => {
     // Act
-    const weather = compareWeather(runs, days, withoutHour(TWO_DAYS, '2026-06-04', 0));
+    const weather = compareWeather(runs, days, withoutHour(TWO_DAYS, '2026-06-04', 1));
 
     // Assert
     expect(formatWeatherGaps(weather)).toStrictEqual([
       'Runs without weather:',
-      '  run 2026-06-03 12:46 AM Late Merchant -> no weather for 2026-06-04 0',
+      '  run 2026-06-03 12:46 AM Late Merchant -> no weather for 2026-06-04 1',
       'Earnings days missing hours:',
       '  day 2026-06-03: 23/24 hours',
     ]);

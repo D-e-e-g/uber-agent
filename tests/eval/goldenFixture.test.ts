@@ -61,6 +61,10 @@ function goldenRun(earningsDate: string, startTime: string): Run {
   return run;
 }
 
+function rowsOf(run: Run): string[] | undefined {
+  return weatherForRun(run, index)?.hours.map((row) => `${row.date} ${String(row.hour)}`);
+}
+
 describe('golden/weather.csv', () => {
   it('covers the golden week plus the spillover day, 24 hours each', () => {
     expect(hours).toHaveLength(GOLDEN_DATES.length * HOURS_PER_DAY);
@@ -81,21 +85,23 @@ describe('golden/weather.csv', () => {
     expect(weather.daysCovered).toBe(GOLDEN_DAY_COUNT);
   });
 
+  // [earnings date, start, calendar date, the rows closing every clock hour
+  // the run drove in]; the trailing comment is its golden/runs.csv duration.
   it.each([
-    ['2026-06-03', '12:46 AM', '2026-06-04', 0],
-    ['2026-06-04', '1:16 AM', '2026-06-05', 1],
-    ['2026-06-04', '4:24 AM', '2026-06-05', 4],
-    ['2026-06-04', '4:49 AM', '2026-06-05', 4],
-    ['2026-06-04', '5:00 AM', '2026-06-05', 5],
-    ['2026-06-04', '5:01 AM', '2026-06-05', 5],
-    ['2026-06-05', '3:17 AM', '2026-06-06', 3],
+    ['2026-06-03', '12:46 AM', '2026-06-04', ['2026-06-04 1', '2026-06-04 2']], // 38 min
+    ['2026-06-04', '1:16 AM', '2026-06-05', ['2026-06-05 2']], // 4 min
+    ['2026-06-04', '4:24 AM', '2026-06-05', ['2026-06-05 5', '2026-06-05 6']], // 40 min
+    ['2026-06-04', '4:49 AM', '2026-06-05', ['2026-06-05 5']], // 0-min cancel
+    ['2026-06-04', '5:00 AM', '2026-06-05', ['2026-06-05 6']], // 0-min cancel
+    ['2026-06-04', '5:01 AM', '2026-06-05', ['2026-06-05 6']], // 38 min
+    ['2026-06-05', '3:17 AM', '2026-06-06', ['2026-06-06 4']], // 36 min
   ])(
-    'dates the %s %s spillover run to calendar day %s hour %i',
-    (earningsDate, startTime, calendarDate, hour) => {
+    'dates the %s %s spillover run to calendar day %s, weathered by rows %j',
+    (earningsDate, startTime, calendarDate, closingRows) => {
       const run = goldenRun(earningsDate, startTime);
 
       expect(calendarDateOf(run)).toBe(calendarDate);
-      expect(weatherForRun(run, index)).toMatchObject({ date: calendarDate, hour });
+      expect(rowsOf(run)).toStrictEqual(closingRows);
     },
   );
 
@@ -103,7 +109,7 @@ describe('golden/weather.csv', () => {
     const run = goldenRun('2026-06-07', '11:28 AM');
 
     expect(calendarDateOf(run)).toBe('2026-06-07');
-    expect(weatherForRun(run, index)).toMatchObject({ date: '2026-06-07', hour: 11 });
+    expect(rowsOf(run)).toStrictEqual(['2026-06-07 12', '2026-06-07 13', '2026-06-07 14']);
   });
 
   it('spills exactly the pre-cutoff runs of Jun 3-5 and nothing else', () => {
@@ -124,10 +130,48 @@ describe('golden/weather.csv', () => {
     expect(index.get(hourKey({ date, hour }))).toStrictEqual({ date, hour, ...values });
   });
 
-  it('reads the 4:24 AM Jun 4 run against Jun 5 4 AM: 64.4 F, partly cloudy', () => {
+  it('reads the 4:24 AM Jun 4 run against Jun 5 5 and 6 AM: dry, partly cloudy', () => {
     const weather = weatherForRun(goldenRun('2026-06-04', '4:24 AM'), index);
 
-    expect(weather?.tempF).toBe(64.4);
-    expect(classifyWmoCode(weather?.wmoCode ?? -1)).toBe('cloudy');
+    expect(weather?.hours.map((row) => row.tempF)).toStrictEqual([64.1, 64.8]);
+    expect(weather?.hours.map((row) => classifyWmoCode(row.wmoCode))).toStrictEqual([
+      'cloudy',
+      'cloudy',
+    ]);
+    expect(weather?.precipMm).toBe(0);
+  });
+});
+
+// Open-Meteo stamps an hour's rain at the hour's END (row H = H-1:00..H:00), so
+// a run is weathered by the rows closing the hours it drove in. Each of these
+// real golden runs is one the start-hour row told the opposite story about.
+describe('rain over the hours a golden run drove', () => {
+  it('Jun 7 6:19 PM (23 min) drove after the drizzle stopped: 6-7 PM was dry, whatever fell 5-6 PM', () => {
+    const run = goldenRun('2026-06-07', '6:19 PM');
+    const weather = weatherForRun(run, index);
+
+    expect(rowsOf(run)).toStrictEqual(['2026-06-07 19']);
+    expect(weather?.precipMm).toBe(0);
+    expect(classifyWmoCode(weather?.hours[0]?.wmoCode ?? -1)).toBe('clear');
+  });
+
+  it('Jun 6 5:52 PM (49 min) drove into the rain: 0.5 + 1.0 mm over 5-7 PM, though 4-5 PM was dry', () => {
+    const run = goldenRun('2026-06-06', '5:52 PM');
+    const weather = weatherForRun(run, index);
+
+    expect(rowsOf(run)).toStrictEqual(['2026-06-06 18', '2026-06-06 19']);
+    expect(weather?.precipMm).toBe(1.5);
+  });
+
+  it("Jun 6 8:00 PM (18 min) starts on the hour: the 8-9 PM rain, 1.5 mm, not 7-8 PM's 2.1", () => {
+    const run = goldenRun('2026-06-06', '8:00 PM');
+    const weather = weatherForRun(run, index);
+
+    expect(rowsOf(run)).toStrictEqual(['2026-06-06 21']);
+    expect(weather?.precipMm).toBe(1.5);
+  });
+
+  it('Jun 7 11:28 AM (133 min) drove three hours and gets all their rain: 0.1 + 0 + 0.3 mm', () => {
+    expect(weatherForRun(goldenRun('2026-06-07', '11:28 AM'), index)?.precipMm).toBe(0.4);
   });
 });

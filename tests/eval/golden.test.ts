@@ -288,11 +288,11 @@ describe('formatGoldenReport', () => {
   });
 
   it('prints the weather line and fails the verdict on an unjoined run', () => {
-    // Arrange - the 7:02 PM run's hour is gone from the store.
+    // Arrange - the row closing the 7:02 PM run's hour (06-03 20) is gone.
     const weather = compareWeather(
       actualDataset().runs,
       actualDataset().days,
-      withoutHour(GOLDEN_WEATHER_HOURS, '2026-06-03', 19),
+      withoutHour(GOLDEN_WEATHER_HOURS, '2026-06-03', 20),
     );
 
     // Act
@@ -300,7 +300,7 @@ describe('formatGoldenReport', () => {
 
     // Assert
     expect(report).toContain('Weather: 47 stored hours; runs joined 1/2');
-    expect(report).toContain('run 2026-06-03 7:02 PM Merchant A -> no weather for 2026-06-03 19');
+    expect(report).toContain('run 2026-06-03 7:02 PM Merchant A -> no weather for 2026-06-03 20');
     expect(report).toMatch(/VERDICT: FAIL/);
   });
 });
@@ -609,11 +609,11 @@ describe('evalGolden', () => {
     expect(await readdir(cacheDir)).toStrictEqual([]);
   });
 
-  it('fails the verdict naming the run whose start hour the golden weather lacks', async () => {
-    // Arrange - every field matches; only the 7:02 PM hour is missing.
+  it('fails the verdict naming the run whose driven hour the golden weather lacks', async () => {
+    // Arrange - every field matches; only the row closing 7-8 PM is missing.
     const dataDir = await makeGoldenDir(
       GOLDEN_DAYS_CSV,
-      weatherCsvOf(withoutHour(GOLDEN_WEATHER_HOURS, '2026-06-03', 19)),
+      weatherCsvOf(withoutHour(GOLDEN_WEATHER_HOURS, '2026-06-03', 20)),
     );
     const cacheDir = await makeCacheDir();
 
@@ -630,7 +630,7 @@ describe('evalGolden', () => {
     expect(result.pass).toBe(false);
     expect(result.report).toContain('100.0%');
     expect(result.report).toContain(
-      'run 2026-06-03 7:02 PM Merchant A -> no weather for 2026-06-03 19',
+      'run 2026-06-03 7:02 PM Merchant A -> no weather for 2026-06-03 20',
     );
     expect(result.report).toContain('day 2026-06-03: 23/24 hours');
     expect(result.report).toMatch(/VERDICT: FAIL/);
