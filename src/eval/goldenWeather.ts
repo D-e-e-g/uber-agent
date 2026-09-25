@@ -2,14 +2,15 @@ import type { DaySummary, Run } from '../schemas.js';
 import {
   indexWeatherHours,
   isSpilloverRun,
-  weatherAddressOf,
+  weatherAddressesOf,
   weatherForDay,
   weatherForRun,
+  type WeatherIndex,
 } from '../weather/join.js';
-import { HOURS_PER_DAY, type WeatherHour } from '../weather/schema.js';
+import { HOURS_PER_DAY, hourKey, type WeatherHour } from '../weather/schema.js';
 
 // The weather half of the golden eval (the M3 exit test): every assembled run
-// must find the hour it started in, and every earnings day must have its
+// must find every hour it drove in, and every earnings day must have its
 // whole shift window (cutoff hour to cutoff hour, across midnight) in the
 // store. A gap is a named FAIL, never a skip. The hours come from the
 // committed golden/weather.csv - the eval never touches the network.
@@ -20,7 +21,7 @@ export interface WeatherComparison {
   hourCount: number;
   runsTotal: number;
   runsJoined: number;
-  /** Runs whose start hour has no weather row, naming the address looked up. */
+  /** Runs missing a driven hour's weather row, naming every address missing. */
   unjoined: string[];
   /** Runs that started after midnight and so joined the next calendar date. */
   spilloverCount: number;
@@ -30,9 +31,11 @@ export interface WeatherComparison {
   shortDays: string[];
 }
 
-function unjoinedLabel(run: Run): string {
-  const address = weatherAddressOf(run);
-  return `run ${run.earningsDate} ${run.startTime} ${run.merchant} -> no weather for ${address.date} ${String(address.hour)}`;
+function unjoinedLabel(run: Run, index: WeatherIndex): string {
+  const missing = weatherAddressesOf(run)
+    .filter((address) => !index.has(hourKey(address)))
+    .map((address) => `${address.date} ${String(address.hour)}`);
+  return `run ${run.earningsDate} ${run.startTime} ${run.merchant} -> no weather for ${missing.join(', ')}`;
 }
 
 /** Join every run and every earnings day against the weather store and
@@ -43,7 +46,9 @@ export function compareWeather(
   hours: readonly WeatherHour[],
 ): WeatherComparison {
   const index = indexWeatherHours(hours);
-  const unjoined = runs.filter((run) => weatherForRun(run, index) === null).map(unjoinedLabel);
+  const unjoined = runs
+    .filter((run) => weatherForRun(run, index) === null)
+    .map((run) => unjoinedLabel(run, index));
   const shortDays = days.flatMap((day) => {
     const stored = weatherForDay(day.date, index).length;
     return stored < HOURS_PER_DAY
