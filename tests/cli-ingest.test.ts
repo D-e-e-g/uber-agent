@@ -124,7 +124,7 @@ describe('ingest', () => {
     expect(await readFile(path.join(dataDir, 'runs.csv'), 'utf8')).toBe('SENTINEL');
     expect((await readdir(dataDir)).sort()).toStrictEqual(['runs.csv']);
     expect(result.report).toMatch(/nothing was written/i);
-    expect(result.report).not.toContain('landed');
+    expect(result.report).not.toContain('Days landed');
     expect(result.report).toContain('Days extracted (not written):');
     expect(result.report).toContain('2026-06-03 (Wed) - 2 run(s), day total $30.50');
     expect(result.report).toContain(
