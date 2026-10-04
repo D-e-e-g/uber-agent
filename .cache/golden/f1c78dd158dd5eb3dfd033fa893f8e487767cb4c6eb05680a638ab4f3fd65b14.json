@@ -1,0 +1,21 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "dayLabel": "Sun, Jun 7",
+      "timeLabel": "11:26 PM",
+      "durationSec": 1818,
+      "merchant": "HALAL CHICKEN-N-CHAPLI",
+      "type": "EATS Delivery",
+      "miles": 7.04,
+      "totalCents": 1621,
+      "tipCents": 419,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "Coney Island Ave, Brooklyn, NY, US"
+    }
+  ],
+  "clippedRowCount": 1
+}

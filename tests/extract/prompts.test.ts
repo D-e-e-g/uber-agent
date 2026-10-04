@@ -125,6 +125,28 @@ describe('extraction prompt - sentinel scope: edge-cut only, never app-absent', 
   });
 });
 
+describe('extraction prompt - canceled-row fee contract', () => {
+  // The app pays a fee on some driver cancels ("$4.00 · Shop and pay · You
+  // canceled" - live week 2026-08-24, kept as hard-cases IMG_4913 beside a
+  // $0.00 cancel in the same frame). Teaching every "You canceled" row as
+  // totalCents 0 contradicts the screen and invites the model to drop a fee.
+  it('keeps a fee shown on a "You canceled" row as its totalCents', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(
+      /"You canceled" row that shows a fee keeps that fee as totalCents/,
+    );
+  });
+
+  it('zeroes totalCents only on a cancel the app renders as $0.00', () => {
+    expect(EXTRACTION_SYSTEM_PROMPT).toMatch(/only a row rendered \$0\.00 has totalCents 0/);
+  });
+
+  it("keeps the hard-case fee's real value out of the prompt", () => {
+    for (const literal of ['$4.00', '"totalCents":400', '-> totalCents 400']) {
+      expect(EXTRACTION_SYSTEM_PROMPT).not.toContain(literal);
+    }
+  });
+});
+
 describe('extraction prompt - row anatomy: header pairs with the text below it', () => {
   // A row whose money header is cut off above the frame leaves orphaned
   // text lines that invite pairing with the NEXT header down - a franken-row.

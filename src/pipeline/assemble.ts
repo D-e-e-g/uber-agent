@@ -1,6 +1,7 @@
 import { ZodError } from 'zod';
 import {
   DaySummarySchema,
+  describeZodIssues,
   isOutsideWeek,
   isRealCalendarDate,
   RunSchema,
@@ -109,9 +110,9 @@ const DAY_LABEL_PATTERN =
 
 // Post-midnight spillover: rows up to 5:01 AM were observed still counting for
 // the prior evening's earnings day, and no golden shift starts before 6 AM.
-// Clock times earlier than this cutoff therefore sort AFTER the evening rows.
-const SPILLOVER_CUTOFF_MIN = 6 * 60;
-const MINUTES_PER_DAY = 24 * 60;
+// Clock times before this cutoff sort AFTER the evening rows (and date to D+1).
+export const SPILLOVER_CUTOFF_MIN = 6 * 60;
+export const MINUTES_PER_DAY = 24 * 60;
 const SECONDS_PER_MINUTE = 60;
 
 type TripListExtraction = Extract<ScreenshotExtraction, { screenType: 'trip_list' }>;
@@ -147,7 +148,7 @@ function clockTimeToMinutes(timeLabel: string): number {
 }
 
 /** Sort key within one earnings day: spillover clock times follow the evening.
- * Exported for the CSV store, which must order merged rows by the same rule. */
+ * Exported for the CSV store and the weather join: one rule orders and dates. */
 export function daySortMinutes(timeLabel: string): number {
   const minutes = clockTimeToMinutes(timeLabel);
   return minutes < SPILLOVER_CUTOFF_MIN ? minutes + MINUTES_PER_DAY : minutes;
@@ -228,14 +229,7 @@ function parseWeekSummary(source: SourcedExtraction): WeekSummary {
   try {
     return WeekSummarySchema.parse(source.extraction);
   } catch (error) {
-    const reason =
-      error instanceof ZodError
-        ? error.issues
-            .map((issue) =>
-              issue.path.length ? `${issue.path.join('.')}: ${issue.message}` : issue.message,
-            )
-            .join('; ')
-        : String(error);
+    const reason = error instanceof ZodError ? describeZodIssues(error) : String(error);
     throw new AssemblyError(
       `weekly summary in ${source.file} fails validation (${reason}) - ` +
         `stale cache entry or misread, re-shoot the weekly screen`,

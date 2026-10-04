@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z, type ZodError } from 'zod';
 
 export const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 // Uber renders clock times as "4:18 PM" - no leading zero, uppercase meridiem.
@@ -21,7 +21,8 @@ export function isRealCalendarDate(value: string): boolean {
   );
 }
 
-const isoDate = z
+/** Shared by every dated row, including the weather store's. */
+export const IsoDateSchema = z
   .string()
   .regex(ISO_DATE_PATTERN, 'expected YYYY-MM-DD')
   .refine(isRealCalendarDate, { message: 'not a real calendar date' });
@@ -69,9 +70,15 @@ const TOLL_WITHIN_TOTAL_MESSAGE = 'toll cannot exceed total';
 const componentsWithinTotal = (row: { tipCents: number; tollCents: number; totalCents: number }) =>
   row.tipCents + row.tollCents <= row.totalCents;
 const COMPONENTS_WITHIN_TOTAL_MESSAGE = 'tip plus toll cannot exceed total';
-const driverCancelPaysZero = (row: PayingRow) =>
-  row.status !== 'driver_canceled' || (row.totalCents === 0 && row.tipCents === 0);
-const DRIVER_CANCEL_MESSAGE = 'driver-canceled runs pay $0';
+// A canceled run can carry money - a customer cancel's fee, or the fee the
+// app pays on some driver cancels ("$4.00 · Shop and pay · You canceled",
+// week 2026-08-24) - but never a tip: nobody tips a run that did not happen.
+// The old "driver-canceled runs pay $0" rule made the extraction retry loop
+// zero a real fee and the day stopped summing. This one is a rendering
+// assumption too, held only for early feedback: reconcile's day_tips checksum
+// is the real backstop, and it fails loudly if the app ever tips a cancel.
+const canceledRunsCarryNoTip = (row: PayingRow) => row.status === 'completed' || row.tipCents === 0;
+const CANCELED_TIP_MESSAGE = 'canceled runs carry no tip';
 
 type MoneyBreakdown = {
   netFareCents: number;
@@ -112,7 +119,7 @@ const runCore = {
 // bundling 1-8+ Uber "trips" (deliveries).
 export const RunSchema = z
   .object({
-    earningsDate: isoDate,
+    earningsDate: IsoDateSchema,
     startTime: clockTime,
     durationMin: wholeMinutes,
     ...runCore,
@@ -120,7 +127,7 @@ export const RunSchema = z
   .refine(tipWithinTotal, { message: TIP_WITHIN_TOTAL_MESSAGE })
   .refine(tollWithinTotal, { message: TOLL_WITHIN_TOTAL_MESSAGE })
   .refine(componentsWithinTotal, { message: COMPONENTS_WITHIN_TOTAL_MESSAGE })
-  .refine(driverCancelPaysZero, { message: DRIVER_CANCEL_MESSAGE });
+  .refine(canceledRunsCarryNoTip, { message: CANCELED_TIP_MESSAGE });
 export type Run = z.infer<typeof RunSchema>;
 
 const summaryMoneyFields = {
@@ -134,7 +141,7 @@ const summaryMoneyFields = {
 // boundary, not midnight).
 export const DaySummarySchema = z
   .object({
-    date: isoDate,
+    date: IsoDateSchema,
     dayOfWeek: z.enum(DAYS_OF_WEEK),
     onlineMin: wholeMinutes,
     activeMin: wholeMinutes,
@@ -149,8 +156,8 @@ export type DaySummary = z.infer<typeof DaySummarySchema>;
 // One row of weeks.csv (one Uber pay week, from the weekly summary screen).
 export const WeekSummarySchema = z
   .object({
-    weekStart: isoDate,
-    weekEnd: isoDate,
+    weekStart: IsoDateSchema,
+    weekEnd: IsoDateSchema,
     onlineMin: wholeMinutes,
     activeMin: wholeMinutes,
     uberTripCount: wholeCount,
@@ -165,7 +172,7 @@ export type WeekSummary = z.infer<typeof WeekSummarySchema>;
 /** Inclusive week membership: weekStart and weekEnd both belong to the week.
  * Every fence (day labels, daily summaries, the reconcile gate) shares this
  * predicate so a single boundary test guards all of them. Safe as a string
- * comparison: isoDate zod-enforces zero-padded YYYY-MM-DD, where lexicographic
+ * comparison: IsoDateSchema zod-enforces zero-padded YYYY-MM-DD, where lexicographic
  * order equals chronological order. */
 export function isOutsideWeek(
   date: string,
@@ -192,7 +199,7 @@ const RunRowSchema = z
   .refine(tipWithinTotal, { message: TIP_WITHIN_TOTAL_MESSAGE })
   .refine(tollWithinTotal, { message: TOLL_WITHIN_TOTAL_MESSAGE })
   .refine(componentsWithinTotal, { message: COMPONENTS_WITHIN_TOTAL_MESSAGE })
-  .refine(driverCancelPaysZero, { message: DRIVER_CANCEL_MESSAGE });
+  .refine(canceledRunsCarryNoTip, { message: CANCELED_TIP_MESSAGE });
 export type RunRow = z.infer<typeof RunRowSchema>;
 
 // "Other earnings" (e.g. Earnings Guarantee) appear as timestamped line items
@@ -229,7 +236,7 @@ const TripListExtractionSchema = z.object({
 const DailySummaryExtractionSchema = z
   .object({
     screenType: z.literal('daily_summary'),
-    date: isoDate,
+    date: IsoDateSchema,
     onlineMin: wholeMinutes,
     activeMin: wholeMinutes,
     uberTripCount: wholeCount,
@@ -242,8 +249,8 @@ const DailySummaryExtractionSchema = z
 const WeeklySummaryExtractionSchema = z
   .object({
     screenType: z.literal('weekly_summary'),
-    weekStart: isoDate,
-    weekEnd: isoDate,
+    weekStart: IsoDateSchema,
+    weekEnd: IsoDateSchema,
     onlineMin: wholeMinutes,
     activeMin: wholeMinutes,
     uberTripCount: wholeCount,
@@ -260,3 +267,15 @@ export const ScreenshotExtractionSchema = z.discriminatedUnion('screenType', [
   WeeklySummaryExtractionSchema,
 ]);
 export type ScreenshotExtraction = z.infer<typeof ScreenshotExtractionSchema>;
+
+/** One line of detail for a refused value: each issue reads "field: message"
+ * (path-less issues keep the bare message), joined by "; " - never zod's
+ * raw multi-line issue dump. Shared by every boundary that rewraps a ZodError
+ * with its own context (store row errors, assembly refusals). */
+export function describeZodIssues(error: ZodError): string {
+  return error.issues
+    .map((issue) =>
+      issue.path.length ? `${issue.path.join('.')}: ${issue.message}` : issue.message,
+    )
+    .join('; ');
+}

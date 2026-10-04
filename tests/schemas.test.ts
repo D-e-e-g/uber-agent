@@ -71,9 +71,39 @@ describe('RunSchema', () => {
     expect(RunSchema.safeParse(paidCancel).success).toBe(true);
   });
 
-  it('rejects a driver-canceled run that carries money', () => {
-    const bad = { ...goldenRun, status: 'driver_canceled' };
-    expect(RunSchema.safeParse(bad).success).toBe(false);
+  it("accepts a driver-canceled run carrying the app's cancellation fee", () => {
+    // Real row, week 2026-08-24 (IMG_4924): "$4.00 · Shop and pay · You
+    // canceled" at Walgreens. The app pays a fee on some driver cancels;
+    // refusing it made the extraction retry loop zero the fee and the day
+    // stopped summing by exactly $4.00.
+    const paidDriverCancel = {
+      ...goldenRun,
+      merchant: 'Walgreens (12704 Guy R Brewer Blvd)',
+      type: 'Shop and pay',
+      durationMin: 0,
+      miles: 0,
+      totalCents: 400,
+      status: 'driver_canceled',
+      dropoffArea: 'Guy R Brewer Blvd, Jamaica, NY, US',
+    };
+    expect(RunSchema.safeParse(paidDriverCancel).success).toBe(true);
+  });
+
+  it('rejects a canceled run that carries a tip - cancels are never tipped', () => {
+    const tippedDriverCancel = {
+      ...goldenRun,
+      totalCents: 400,
+      tipCents: 100,
+      status: 'driver_canceled',
+    };
+    const tippedCustomerCancel = {
+      ...goldenRun,
+      totalCents: 500,
+      tipCents: 100,
+      status: 'customer_canceled_paid',
+    };
+    expect(RunSchema.safeParse(tippedDriverCancel).success).toBe(false);
+    expect(RunSchema.safeParse(tippedCustomerCancel).success).toBe(false);
   });
 
   it('rejects tip greater than total', () => {
@@ -179,6 +209,30 @@ describe('ScreenshotExtractionSchema', () => {
       screenType: 'trip_list',
       rangeLabel: '6/6-6/7',
       rows: [runRow, otherEarningsRow],
+    };
+    expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(true);
+  });
+
+  it("accepts an extracted driver-canceled row that shows the app's cancellation fee", () => {
+    // The surface that actually bit (week 2026-08-24, IMG_4924): the retry
+    // loop validates extraction rows, so a paid "You canceled" row must pass
+    // HERE or the model gets told to zero it.
+    const paidDriverCancel = {
+      ...runRow,
+      timeLabel: '7:30 PM',
+      merchant: 'Walgreens (12704 Guy R Brewer Blvd)',
+      type: 'Shop and pay',
+      durationSec: 0,
+      miles: 0,
+      totalCents: 400,
+      tipCents: 0,
+      status: 'driver_canceled',
+      dropoffArea: 'Guy R Brewer Blvd, Jamaica, NY, US',
+    };
+    const extraction = {
+      screenType: 'trip_list',
+      rangeLabel: '8/24 - 8/30',
+      rows: [paidDriverCancel],
     };
     expect(ScreenshotExtractionSchema.safeParse(extraction).success).toBe(true);
   });

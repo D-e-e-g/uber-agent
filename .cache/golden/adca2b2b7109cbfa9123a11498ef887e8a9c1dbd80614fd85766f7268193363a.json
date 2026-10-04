@@ -1,0 +1,33 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "timeLabel": "12:46 AM",
+      "durationSec": 3046,
+      "merchant": "CVS (41-08 Queens Blvd.)",
+      "type": "Shop and pay",
+      "miles": 5.27,
+      "totalCents": 1908,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "Keap St, Brooklyn, NY, US"
+    },
+    {
+      "rowKind": "run",
+      "timeLabel": "12:17 AM",
+      "durationSec": 1415,
+      "merchant": "Habiba Best of the Best Food Truck",
+      "type": "EATS Delivery",
+      "miles": 3.43,
+      "totalCents": 1204,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "61st St, Woodside, NY, US"
+    }
+  ],
+  "clippedRowCount": 0
+}

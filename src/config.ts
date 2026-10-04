@@ -20,6 +20,15 @@ export const GOLDEN_DATA_DIR = path.resolve('golden');
 // bare capture names still resolve under CAPTURE_ROOT (iCloud) for new weeks.
 export const GOLDEN_CAPTURES_DIR = path.resolve('golden/captures');
 
+// Extraction caches (M3 D3): the golden cache is a committed fixture - the 64
+// grok-4.6 extractions of golden/captures that let CI run eval-golden
+// keyless - while everything extracted from a live week is the driver's real
+// earnings and stays out of git (.gitignore: /.cache/* except golden). A
+// command's cache defaults to whichever matches its captures (cli.ts), so a
+// live ingest can never land cache files beside the committed ones.
+export const GOLDEN_CACHE_DIR = path.resolve('.cache/golden');
+export const LIVE_CACHE_DIR = path.resolve('.cache/live');
+
 // Extractor model (PRD b2: the model is config, never a code dependency).
 // Decision 2026-08-14: grok-4.6 (driver order; supersedes the 2026-07-03
 // claude-opus-4-8 default, which always needed the env override in practice).
@@ -30,3 +39,15 @@ export const GOLDEN_CAPTURES_DIR = path.resolve('golden/captures');
 // || (not ??): an empty UBER_AGENT_LLM_MODEL means "unset", never an empty
 // model id (which would mis-dispatch with a confusing key error).
 export const LLM_MODEL = process.env.UBER_AGENT_LLM_MODEL || 'grok-4.6';
+
+// The market-level weather point (M3 D2): ONE coordinate for the whole
+// operating market. Woodside/Maspeth is the centre of where the golden week's
+// dropoffs cluster (Astoria, Elmhurst, Flushing, Forest Hills, north
+// Brooklyn); the archive resolves it to its ~11 km reanalysis grid cell anyway,
+// which is exactly the "hourly weather barely varies across the market"
+// granularity D2 accepted.
+export const MARKET_LATITUDE = 40.74;
+export const MARKET_LONGITUDE = -73.9;
+// The market clock. weather.csv hours are LOCAL hours here, the same clock a
+// run's calendar timestamp resolves to, so the join is by (date, hour) alone.
+export const MARKET_TIMEZONE = 'America/New_York';

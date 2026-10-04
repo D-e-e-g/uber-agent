@@ -40,8 +40,9 @@ export function formatCentsToDollars(cents: number): string {
 }
 
 /** Human-facing money: always two decimals ("12.50"), matching how the Uber
- * app renders amounts on screen - the driver eyeballs viewer output against
- * the app. Display only; the CSV canon above stays trailing-zero-trimmed. */
+ * app renders amounts on screen - the driver eyeballs the viewer, the ingest
+ * report and its gate messages, and the eval report against the app. Display
+ * only; the CSV canon above stays trailing-zero-trimmed. */
 export function formatCentsToDisplayDollars(cents: number): string {
   if (!Number.isSafeInteger(cents) || cents < 0) {
     throw new Error(`Cents must be a non-negative safe integer, got: ${String(cents)}`);

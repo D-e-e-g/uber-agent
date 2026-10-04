@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -91,6 +91,22 @@ describe('cli subprocess E2E', () => {
     expect(result.stderr).not.toMatch(/XAI_API_KEY|ANTHROPIC_API_KEY/);
   });
 
+  it('eval-golden --cache-only passes on the committed golden set keyless, weather included', async () => {
+    // Act - CI's exact command: the committed captures, cache, CSVs, and
+    // golden/weather.csv, with no key in the environment.
+    const result = await runCli(['eval-golden', '--cache-only'], keylessEnv());
+
+    // Assert - the M2 gate and the M3 exit test in one verdict.
+    expect(result.stderr).toBe('');
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('cache hits 64, misses 0');
+    expect(result.stdout).toContain('LLM calls 0');
+    expect(result.stdout).toContain(
+      'Weather: 216 stored hours; runs joined 61/61 (19 spillover -> next calendar date); days fully covered 6/6',
+    );
+    expect(result.stdout).toMatch(/VERDICT: PASS/);
+  });
+
   it('eval-golden WITHOUT --cache-only still demands a real adapter keyless', async () => {
     // Arrange - the inverse pin of the cache-only e2e: plain eval-golden must
     // construct a real adapter (so a warm-cache regeneration run can fill
@@ -107,6 +123,47 @@ describe('cli subprocess E2E', () => {
     expect(result.code).toBe(1);
     expect(result.stderr).toMatch(/XAI_API_KEY/);
     expect(result.stderr).not.toContain('cache-only mode never calls the LLM');
+  });
+
+  it('fetch-weather refuses an empty store without a range, before any network call', async () => {
+    // Arrange - a fresh, empty data dir: there are no days to default from.
+    const dataDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-data-'));
+
+    // Act
+    const result = await runCli(['fetch-weather', '--data', dataDir], keylessEnv());
+
+    // Assert - the refusal fires ahead of the archive request, so this e2e
+    // never touches the network; nothing is written.
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(`no days in ${dataDir}`);
+    expect(result.stderr).toContain('--from');
+    expect(await readdir(dataDir)).toEqual([]);
+  });
+
+  it('fetch-weather refuses an impossible date before any network call, writing nothing', async () => {
+    // Arrange
+    const dataDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-data-'));
+
+    // Act - date validity is the archive client's check; this pins that it
+    // still runs ahead of the request and the store write.
+    const result = await runCli(
+      ['fetch-weather', '--from', '2026-13-45', '--to', '2026-06-02', '--data', dataDir],
+      keylessEnv(),
+    );
+
+    // Assert
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('weather range rejected: from: not a real calendar date');
+    expect(await readdir(dataDir)).toEqual([]);
+  });
+
+  it('fetch-weather with half a range exits 1 with usage naming the command', async () => {
+    // Act
+    const result = await runCli(['fetch-weather', '--from', '2026-06-01'], keylessEnv());
+
+    // Assert
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to');
   });
 
   it('show-cache exits 0 with no API key in the environment', async () => {

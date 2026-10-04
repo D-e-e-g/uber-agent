@@ -1,7 +1,13 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadScreenshots, resolveCaptureTarget } from './captures.js';
-import { GOLDEN_CAPTURES_DIR, GOLDEN_DATA_DIR, LLM_MODEL } from './config.js';
+import {
+  GOLDEN_CACHE_DIR,
+  GOLDEN_CAPTURES_DIR,
+  GOLDEN_DATA_DIR,
+  LIVE_CACHE_DIR,
+  LLM_MODEL,
+} from './config.js';
 import { isSameOrInside } from './paths.js';
 import { extractImagesWithCache, formatCacheStats } from './extract/extractionCache.js';
 import { evalGolden } from './eval/golden.js';
@@ -10,9 +16,10 @@ import { AnthropicAdapter } from './llm/anthropic.js';
 import { GrokAdapter } from './llm/grok.js';
 import { assemble, sourceExtractions, type AssembledDataset } from './pipeline/assemble.js';
 import { reconcile, type ReconcileReport } from './pipeline/reconcile.js';
-import { formatCentsToDollars } from './money.js';
+import { formatCentsToDisplayDollars } from './money.js';
 import { loadDataStore, mergeDataset, saveDataStore, type DataStore } from './store/csv.js';
 import { extractAndShow, showCache } from './viewer.js';
+import { fetchWeather, type WeatherDateRange } from './weather/fetchWeather.js';
 
 // Command-line surface: argument parsing, adapter selection, and dispatch.
 // The ingest pipeline lives here too (screenshots -> extract -> assemble ->
@@ -70,12 +77,14 @@ function formatIngestReport(outcome: IngestOutcome): string {
   });
   const lines = [
     `Extracted ${String(outcome.screenshotCount)} screenshot(s) from ${outcome.capturesDir} ${cacheStats}.`,
-    'Days landed:',
+    // The days are listed before the verdict, so the heading carries it: a
+    // refused batch must never read as landed.
+    gate.ok ? 'Days landed:' : 'Days extracted (not written):',
     ...dataset.days.map((day) => {
       const runCount = dataset.runs.filter((run) => run.earningsDate === day.date).length;
-      return `  ${day.date} (${day.dayOfWeek}) - ${String(runCount)} run(s), day total $${formatCentsToDollars(day.totalCents)}`;
+      return `  ${day.date} (${day.dayOfWeek}) - ${String(runCount)} run(s), day total $${formatCentsToDisplayDollars(day.totalCents)}`;
     }),
-    `Week ${dataset.week.weekStart} to ${dataset.week.weekEnd}: $${formatCentsToDollars(dataset.week.totalCents)}.`,
+    `Week ${dataset.week.weekStart} to ${dataset.week.weekEnd}: $${formatCentsToDisplayDollars(dataset.week.totalCents)}.`,
   ];
   if (dataset.warnings.length > 0) {
     lines.push('Warnings:', ...dataset.warnings.map((warning) => `  ${warning.message}`));
@@ -168,9 +177,10 @@ const USAGE = [
   '       node dist/cli.js eval-golden [captures-dir] [--data <data-dir>] [--cache <cache-dir>] [--cache-only]',
   '       node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]',
   '       node dist/cli.js show-cache [captures-dir] [--cache <cache-dir>]',
+  '       node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]',
 ].join('\n');
 
-const KNOWN_COMMANDS = ['ingest', 'eval-golden', 'show-cache', 'extract'] as const;
+const KNOWN_COMMANDS = ['ingest', 'eval-golden', 'show-cache', 'extract', 'fetch-weather'] as const;
 type KnownCommand = (typeof KNOWN_COMMANDS)[number];
 
 function isKnownCommand(value: string | undefined): value is KnownCommand {
@@ -187,14 +197,21 @@ export type ParsedArgs =
       cacheOnly: boolean;
     }
   | { command: 'show-cache'; capturesDir: string; cacheDir: string }
-  | { command: 'extract'; targets: readonly string[]; cacheDir: string };
+  | { command: 'extract'; targets: readonly string[]; cacheDir: string }
+  | { command: 'fetch-weather'; dataDir: string; range: WeatherDateRange | null };
 
 interface ScannedFlags {
   positional: readonly string[];
   /** --data has no shared default: ingest writes the live store (./data),
    * eval-golden reads the golden ground truth (./golden) - I8's split. */
   dataDirFlag: string | null;
-  cacheDir: string;
+  /** --cache has no shared default either: it follows the captures target
+   * (cacheDirFor). fetch-weather has no cache and refuses the flag. */
+  cacheDirFlag: string | null;
+  /** --from / --to: fetch-weather's explicit local date range, as typed (the
+   * archive client validates the dates). Every other command refuses them. */
+  fromFlag: string | null;
+  toFlag: string | null;
   /** --cache-only: eval-golden refuses cache misses instead of calling the
    * LLM. Scanned here command-agnostically; every other command refuses it. */
   cacheOnly: boolean;
@@ -206,19 +223,25 @@ interface ScannedFlags {
 function scanFlags(rest: readonly string[]): ScannedFlags {
   const positional: string[] = [];
   let dataDirFlag: string | null = null;
-  let cacheDir = path.resolve('.cache/extractions');
+  let cacheDirFlag: string | null = null;
   let cacheOnly = false;
+  let fromFlag: string | null = null;
+  let toFlag: string | null = null;
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
     if (arg === '--cache-only') {
       cacheOnly = true;
-    } else if (arg === '--data' || arg === '--cache') {
+    } else if (arg === '--data' || arg === '--cache' || arg === '--from' || arg === '--to') {
       const value = rest[index + 1];
       if (value === undefined || value.startsWith('--')) throw new Error(USAGE);
       if (arg === '--data') {
         dataDirFlag = path.resolve(value);
+      } else if (arg === '--cache') {
+        cacheDirFlag = path.resolve(value);
+      } else if (arg === '--from') {
+        fromFlag = value;
       } else {
-        cacheDir = path.resolve(value);
+        toFlag = value;
       }
       index += 1;
     } else if (arg !== undefined && arg.startsWith('--')) {
@@ -227,7 +250,39 @@ function scanFlags(rest: readonly string[]): ScannedFlags {
       positional.push(arg);
     }
   }
-  return { positional, dataDirFlag, cacheDir, cacheOnly };
+  return { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly };
+}
+
+/** The cache a set of capture targets belongs to (M3 D3): the committed
+ * golden cache when every target sits under the committed golden captures,
+ * the ignored live cache otherwise - so `show-cache <week>` after
+ * `ingest <week>` finds the same entries without a flag. An explicit --cache
+ * may point anywhere EXCEPT the golden cache for non-golden targets: that is
+ * the one path by which real earnings could land in a tracked directory, so
+ * it is refused by name rather than honored. */
+function cacheDirFor(captureTargets: readonly string[], cacheDirFlag: string | null): string {
+  const isAllGolden = captureTargets.every((target) => isSameOrInside(target, GOLDEN_CAPTURES_DIR));
+  if (cacheDirFlag === null) return isAllGolden ? GOLDEN_CACHE_DIR : LIVE_CACHE_DIR;
+  if (!isAllGolden && isSameOrInside(cacheDirFlag, GOLDEN_CACHE_DIR)) {
+    throw new Error(
+      `cache dir ${cacheDirFlag} is the committed golden cache, reserved for ${GOLDEN_CAPTURES_DIR} - ` +
+        `live captures use the live cache (${LIVE_CACHE_DIR}, the default) or a dir outside it`,
+    );
+  }
+  return cacheDirFlag;
+}
+
+/** fetch-weather takes flags only: an optional --from/--to pair and --data.
+ * Half a range is refused - a lone --from or --to has no honest default. */
+function parseFetchWeatherArgs(scanned: ScannedFlags): ParsedArgs {
+  const { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly } = scanned;
+  if (positional.length > 0 || cacheDirFlag !== null || cacheOnly) throw new Error(USAGE);
+  if ((fromFlag === null) !== (toFlag === null)) throw new Error(USAGE);
+  return {
+    command: 'fetch-weather',
+    dataDir: dataDirFlag ?? path.resolve('data'),
+    range: fromFlag !== null && toFlag !== null ? { from: fromFlag, to: toFlag } : null,
+  };
 }
 
 export function parseArgs(argv: readonly string[]): ParsedArgs {
@@ -235,7 +290,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   if (!isKnownCommand(command)) {
     throw new Error(USAGE);
   }
-  const { positional, dataDirFlag, cacheDir, cacheOnly } = scanFlags(rest);
+  const scanned = scanFlags(rest);
+  const { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly } = scanned;
+  if (command === 'fetch-weather') return parseFetchWeatherArgs(scanned);
+  if (fromFlag !== null || toFlag !== null) throw new Error(USAGE);
   const [capturesArg] = positional;
   // The committed golden fixtures are the default eval/show-cache target;
   // an explicit argument still resolves bare names under CAPTURE_ROOT.
@@ -244,17 +302,19 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   switch (command) {
     case 'extract': {
       if (positional.length === 0 || dataDirFlag !== null || cacheOnly) throw new Error(USAGE);
-      return { command, targets: positional.map(resolveCaptureTarget), cacheDir };
+      const targets = positional.map(resolveCaptureTarget);
+      return { command, targets, cacheDir: cacheDirFor(targets, cacheDirFlag) };
     }
     case 'ingest': {
       if (capturesArg === undefined || positional.length !== 1 || cacheOnly) {
         throw new Error(USAGE);
       }
+      const capturesDir = resolveCaptureTarget(capturesArg);
       return {
         command,
-        capturesDir: resolveCaptureTarget(capturesArg),
+        capturesDir,
         dataDir: dataDirFlag ?? path.resolve('data'),
-        cacheDir,
+        cacheDir: cacheDirFor([capturesDir], cacheDirFlag),
       };
     }
     case 'show-cache': {
@@ -262,7 +322,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       return {
         command,
         capturesDir: evalCapturesDir,
-        cacheDir,
+        cacheDir: cacheDirFor([evalCapturesDir], cacheDirFlag),
       };
     }
     case 'eval-golden': {
@@ -271,7 +331,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         command,
         capturesDir: evalCapturesDir,
         dataDir: dataDirFlag ?? GOLDEN_DATA_DIR,
-        cacheDir,
+        cacheDir: cacheDirFor([evalCapturesDir], cacheDirFlag),
         cacheOnly,
       };
     }
@@ -287,6 +347,11 @@ async function main(argv: readonly string[]): Promise<number> {
         cacheDir: args.cacheDir,
         model: LLM_MODEL,
       });
+      console.log(result.report);
+      return 0;
+    }
+    if (args.command === 'fetch-weather') {
+      const result = await fetchWeather({ dataDir: args.dataDir, range: args.range });
       console.log(result.report);
       return 0;
     }

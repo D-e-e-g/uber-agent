@@ -1,3 +1,4 @@
+import { errorMessageOf } from '../errors.js';
 import { LlmError, type AdapterMessage, type VisionAdapter } from './adapter.js';
 
 /** The slice of fetch's Response the adapter reads - injectable for tests. */
@@ -123,8 +124,7 @@ export class GrokAdapter implements VisionAdapter {
       if (error instanceof Error && error.name === 'TimeoutError') {
         throw new LlmError('api', `xAI request timed out after ${String(REQUEST_TIMEOUT_MS)}ms`);
       }
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new LlmError('api', `xAI request failed: ${detail}`);
+      throw new LlmError('api', `xAI request failed: ${errorMessageOf(error)}`);
     }
 
     if (!response.ok) {

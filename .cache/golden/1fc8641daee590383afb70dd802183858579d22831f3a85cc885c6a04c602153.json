@@ -1,0 +1,33 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "timeLabel": "1:34 PM",
+      "durationSec": 3780,
+      "merchant": "Stop and Shop (Farrington Street)",
+      "type": "Shop and pay",
+      "miles": 9.29,
+      "totalCents": 2464,
+      "tipCents": 254,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "15th Ave, College Point, NY, US"
+    },
+    {
+      "rowKind": "run",
+      "timeLabel": "1:05 PM",
+      "durationSec": 0,
+      "merchant": "63rd St, Woodside, NY, US",
+      "type": "EATS Delivery",
+      "miles": 0,
+      "totalCents": 0,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "driver_canceled",
+      "dropoffArea": "Unknown"
+    }
+  ],
+  "clippedRowCount": 0
+}

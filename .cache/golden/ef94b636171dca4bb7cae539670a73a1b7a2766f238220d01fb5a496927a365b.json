@@ -1,0 +1,35 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "dayLabel": "Wed, Jun 3",
+      "timeLabel": "1:27 AM",
+      "durationSec": 1193,
+      "merchant": "Papa Johns Pizza (Woodside)",
+      "type": "EATS Delivery",
+      "miles": 3.49,
+      "totalCents": 1005,
+      "tipCents": 189,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "Queens Plz N, Long Island City, NY, US"
+    },
+    {
+      "rowKind": "run",
+      "dayLabel": "Wed, Jun 3",
+      "timeLabel": "1:22 AM",
+      "durationSec": 0,
+      "merchant": "31st St, Astoria, NY, US",
+      "type": "EATS Delivery",
+      "miles": 0,
+      "totalCents": 0,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "driver_canceled",
+      "dropoffArea": "Unknown"
+    }
+  ],
+  "clippedRowCount": 0
+}

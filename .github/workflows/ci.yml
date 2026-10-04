@@ -18,7 +18,7 @@ jobs:
       - run: npx prettier --check .
       - run: npx vitest run
       # Golden eval, keyless: served entirely from the committed golden/captures
-      # fixtures + .cache/extractions; --cache-only fails loudly on any miss
+      # fixtures + .cache/golden; --cache-only fails loudly on any miss
       # (prompt or fixture drift) instead of attempting an LLM call.
       - run: npm run build
       - run: node dist/cli.js eval-golden --cache-only

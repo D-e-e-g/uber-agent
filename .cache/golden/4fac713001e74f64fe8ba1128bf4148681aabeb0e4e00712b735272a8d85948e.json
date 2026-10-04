@@ -1,0 +1,39 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "timeLabel": "9:19 PM",
+      "durationSec": 2951,
+      "merchant": "Target (College Point)",
+      "type": "Shop and pay",
+      "miles": 8.75,
+      "totalCents": 1218,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "41st St, Astoria, NY, US"
+    },
+    {
+      "rowKind": "run",
+      "timeLabel": "8:02 PM",
+      "durationSec": 4620,
+      "merchant": "Pacsun (Elmhurst)",
+      "type": "Shop and pay",
+      "miles": 15.21,
+      "totalCents": 1767,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "21st Rd, Whitestone, NY, US"
+    },
+    {
+      "rowKind": "other_earnings",
+      "timeLabel": "10:19 AM",
+      "label": "Earnings guarantee",
+      "amountCents": 636
+    }
+  ],
+  "clippedRowCount": 0
+}

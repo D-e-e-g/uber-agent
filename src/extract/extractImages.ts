@@ -1,3 +1,4 @@
+import { errorMessageOf } from '../errors.js';
 import type { AdapterMessage, VisionAdapter, VisionImage } from '../llm/adapter.js';
 import {
   NOT_IN_FRAME_PATTERN,
@@ -77,8 +78,7 @@ function parseAttempt(raw: string): ParseAttempt {
   try {
     candidate = JSON.parse(stripCodeFence(raw));
   } catch (error: unknown) {
-    const detail = error instanceof Error ? error.message : String(error);
-    return { ok: false, problems: [`response was not valid JSON: ${detail}`] };
+    return { ok: false, problems: [`response was not valid JSON: ${errorMessageOf(error)}`] };
   }
   const parsed = ScreenshotExtractionSchema.safeParse(dropClippedRows(candidate));
   if (parsed.success) {

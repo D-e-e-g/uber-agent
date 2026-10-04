@@ -1,18 +1,28 @@
 import path from 'node:path';
 import { type ScreenshotImage } from '../extract/extractImages.js';
 import type { VisionAdapter } from '../llm/adapter.js';
-import { formatCentsToDollars } from '../money.js';
+import { formatCentsToDisplayDollars } from '../money.js';
 import { isSameOrInside } from '../paths.js';
 import { assemble, sourceExtractions } from '../pipeline/assemble.js';
 import { reconcile } from '../pipeline/reconcile.js';
 import type { DaySummary, Run, WeekSummary } from '../schemas.js';
-import { loadDataStore } from '../store/csv.js';
+import { loadDataStore, type DataStore } from '../store/csv.js';
+import { loadWeather, WEATHER_FILE } from '../store/weather.js';
+import type { WeatherHour } from '../weather/schema.js';
 import { extractImagesWithCache, formatCacheStats } from '../extract/extractionCache.js';
+import {
+  compareWeather,
+  formatWeatherGaps,
+  formatWeatherSummary,
+  type WeatherComparison,
+} from './goldenWeather.js';
 
 // The M2 exit gate: run the full pipeline on the golden-week screenshots and
 // grade every produced field against the hand-verified CSVs. duration_min is
 // compared with ±1 tolerance (known rounding noise, PRD risk table); every
-// other field must match exactly. The eval never writes to the data dir.
+// other field must match exactly. M3 adds its exit test on top: every
+// assembled run joins the committed golden weather (goldenWeather.ts). The
+// eval never writes to the data dir.
 
 export type ComparedEntity = 'run' | 'day' | 'week';
 
@@ -61,7 +71,7 @@ interface FieldSpec<T> {
 }
 
 function dollars(cents: number): string {
-  return `$${formatCentsToDollars(cents)}`;
+  return `$${formatCentsToDisplayDollars(cents)}`;
 }
 
 const RUN_FIELDS: readonly FieldSpec<Run>[] = [
@@ -210,12 +220,13 @@ export interface GoldenReportInputs {
   clippedRowCount: number;
   gateOk: boolean;
   comparison: GoldenComparison;
+  weather: WeatherComparison;
 }
 
 /** Human-readable eval report: score, provenance (model, cache, retries),
- * and every graded difference by name. */
+ * the weather join, and every graded difference by name. */
 export function formatGoldenReport(inputs: GoldenReportInputs): string {
-  const { comparison } = inputs;
+  const { comparison, weather } = inputs;
   const cacheStats = formatCacheStats({
     hits: inputs.cacheHits,
     misses: inputs.cacheMisses,
@@ -225,7 +236,7 @@ export function formatGoldenReport(inputs: GoldenReportInputs): string {
     comparison.fieldsCompared === 0
       ? '100.0'
       : ((100 * comparison.fieldsMatched) / comparison.fieldsCompared).toFixed(1);
-  const pass = comparison.pass && inputs.gateOk;
+  const pass = comparison.pass && inputs.gateOk && weather.pass;
 
   const lines = [
     `Golden eval - model ${inputs.model}`,
@@ -233,6 +244,7 @@ export function formatGoldenReport(inputs: GoldenReportInputs): string {
     `Clipped rows dropped: ${String(inputs.clippedRowCount)}`,
     `Reconcile gate: ${inputs.gateOk ? 'PASS' : 'FAIL'}`,
     `Field accuracy: ${accuracy}% (${String(comparison.fieldsMatched)}/${String(comparison.fieldsCompared)} fields)`,
+    formatWeatherSummary(weather),
   ];
   if (comparison.mismatches.length > 0) {
     lines.push(
@@ -249,6 +261,7 @@ export function formatGoldenReport(inputs: GoldenReportInputs): string {
   if (comparison.extra.length > 0) {
     lines.push('Extra in output:', ...comparison.extra.map((item) => `  ${item}`));
   }
+  lines.push(...formatWeatherGaps(weather));
   lines.push(
     pass
       ? `VERDICT: PASS - 100% end-to-end match (model ${inputs.model})`
@@ -273,10 +286,36 @@ export interface EvalGoldenResult {
   report: string;
 }
 
+interface GoldenGroundTruth {
+  golden: DataStore;
+  weatherHours: WeatherHour[];
+}
+
+/** Both halves of the ground truth, each refused by name when absent - and
+ * refused BEFORE any extraction, so a misconfigured golden dir never spends
+ * an LLM call or a cache read. */
+async function loadGoldenGroundTruth(dataDir: string): Promise<GoldenGroundTruth> {
+  const golden = await loadDataStore(dataDir);
+  if (golden.runs.length === 0 && golden.days.length === 0 && golden.weeks.length === 0) {
+    throw new Error(
+      `no golden data in ${dataDir} - runs.csv/days.csv/weeks.csv are missing or empty`,
+    );
+  }
+  const weatherHours = await loadWeather(dataDir);
+  if (weatherHours.length === 0) {
+    throw new Error(
+      `no golden weather in ${path.join(dataDir, WEATHER_FILE)} - fetch it once with fetch-weather --data ${dataDir} over the golden range`,
+    );
+  }
+  return { golden, weatherHours };
+}
+
 /**
  * The full golden eval: extract (cache-aware) → assemble → reconcile →
- * compare against the golden CSVs → verdict. Read-only by design: the eval
- * proves the pipeline can reproduce the golden data, it never touches it.
+ * compare against the golden CSVs → join the golden weather → verdict.
+ * Read-only by design: the eval proves the pipeline can reproduce the golden
+ * data, it never touches it. A golden dir without weather refuses up front:
+ * the weather join is part of the verdict, so it can never silently skip.
  */
 export async function evalGolden(options: EvalGoldenOptions): Promise<EvalGoldenResult> {
   const dataRoot = path.resolve(options.dataDir);
@@ -287,12 +326,7 @@ export async function evalGolden(options: EvalGoldenOptions): Promise<EvalGolden
     );
   }
 
-  const golden = await loadDataStore(options.dataDir);
-  if (golden.runs.length === 0 && golden.days.length === 0 && golden.weeks.length === 0) {
-    throw new Error(
-      `no golden data in ${options.dataDir} - runs.csv/days.csv/weeks.csv are missing or empty`,
-    );
-  }
+  const { golden, weatherHours } = await loadGoldenGroundTruth(options.dataDir);
 
   const batch = await extractImagesWithCache(options.adapter, options.images, {
     cacheDir: options.cacheDir,
@@ -302,6 +336,7 @@ export async function evalGolden(options: EvalGoldenOptions): Promise<EvalGolden
   const dataset = assemble(sourceExtractions(options.images, batch.extractions));
   const gate = reconcile(dataset.runs, dataset.days, dataset.week);
   const comparison = compareDataset(golden, dataset);
+  const weather = compareWeather(dataset.runs, dataset.days, weatherHours);
   const clippedRowCount = batch.extractions.reduce(
     (total, extraction) =>
       extraction.screenType === 'trip_list' ? total + extraction.clippedRowCount : total,
@@ -309,7 +344,7 @@ export async function evalGolden(options: EvalGoldenOptions): Promise<EvalGolden
   );
 
   return {
-    pass: comparison.pass && gate.ok,
+    pass: comparison.pass && gate.ok && weather.pass,
     report: formatGoldenReport({
       model: options.model,
       screenshotCount: options.images.length,
@@ -319,6 +354,7 @@ export async function evalGolden(options: EvalGoldenOptions): Promise<EvalGolden
       clippedRowCount,
       gateOk: gate.ok,
       comparison,
+      weather,
     }),
   };
 }

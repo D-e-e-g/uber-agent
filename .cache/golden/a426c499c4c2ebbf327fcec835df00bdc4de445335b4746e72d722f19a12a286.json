@@ -1,0 +1,33 @@
+{
+  "screenType": "trip_list",
+  "rangeLabel": "6/1 - 6/8",
+  "rows": [
+    {
+      "rowKind": "run",
+      "timeLabel": "11:29 PM",
+      "durationSec": 2163,
+      "merchant": "Milk Bar - Williamsburg",
+      "type": "EATS Delivery",
+      "miles": 1.44,
+      "totalCents": 928,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "completed",
+      "dropoffArea": "Hope St, Brooklyn, NY, US"
+    },
+    {
+      "rowKind": "run",
+      "timeLabel": "11:23 PM",
+      "durationSec": 0,
+      "merchant": "Metropolitan Ave, Brooklyn, NY, US",
+      "type": "EATS Delivery",
+      "miles": 0,
+      "totalCents": 0,
+      "tipCents": 0,
+      "tollCents": 0,
+      "status": "driver_canceled",
+      "dropoffArea": "Unknown"
+    }
+  ],
+  "clippedRowCount": 0
+}
