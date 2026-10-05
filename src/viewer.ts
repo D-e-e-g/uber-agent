@@ -1,6 +1,6 @@
 import { loadCaptureTargets, loadScreenshots } from './captures.js';
 import { extractImagesWithCache, lookupCachedExtraction } from './extract/extractionCache.js';
-import type { VisionAdapter } from './llm/adapter.js';
+import type { LlmAdapter } from './llm/adapter.js';
 import { formatCentsToDisplayDollars } from './money.js';
 import type { ScreenshotExtraction, TripListRow } from './schemas.js';
 
@@ -99,7 +99,7 @@ export async function showCache(options: ShowCacheOptions): Promise<ShowCacheRes
 export interface ExtractAndShowOptions {
   targets: readonly string[];
   cacheDir: string;
-  adapter: VisionAdapter;
+  adapter: LlmAdapter;
   model: string;
 }
 

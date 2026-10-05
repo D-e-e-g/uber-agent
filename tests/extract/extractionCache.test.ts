@@ -2,7 +2,7 @@ import { mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { VisionAdapter } from '../../src/llm/adapter.js';
+import type { LlmAdapter } from '../../src/llm/adapter.js';
 import { extractImagesWithCache } from '../../src/extract/extractionCache.js';
 
 // The cache exists so repeated runs (ingest, extract, eval-golden) only pay
@@ -24,7 +24,7 @@ const VALID_REPLY = JSON.stringify({
 const IMAGE = { file: 'daily.png', mediaType: 'image/png' as const, base64Data: 'daily-bytes' };
 
 function countingAdapter(replies: readonly string[]): {
-  adapter: VisionAdapter;
+  adapter: LlmAdapter;
   calls: () => number;
 } {
   let calls = 0;

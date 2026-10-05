@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 
 import { errorMessageOf } from '../errors.js';
-import { LlmError, type AdapterMessage, type VisionAdapter } from './adapter.js';
+import { LlmError, type AdapterMessage, type LlmAdapter } from './adapter.js';
 
 /** The slice of the SDK client the adapter uses - injectable for tests. */
 export interface AnthropicClientLike {
@@ -43,7 +43,7 @@ function mapSdkError(error: unknown): LlmError {
   return new LlmError('api', `Anthropic request failed: ${errorMessageOf(error)}`);
 }
 
-export class AnthropicAdapter implements VisionAdapter {
+export class AnthropicAdapter implements LlmAdapter {
   private readonly client: AnthropicClientLike;
   private readonly model: string;
   private readonly maxOutputTokens: number;

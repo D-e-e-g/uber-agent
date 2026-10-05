@@ -1,4 +1,4 @@
-/** Provider-neutral vision-LLM boundary (PRD b2): the pipeline talks to this
+/** Provider-neutral LLM boundary (PRD b2): the pipeline talks to this
  * interface only - no provider SDK types may leak past src/llm/. */
 
 export interface VisionImage {
@@ -28,7 +28,7 @@ export class LlmError extends Error {
   }
 }
 
-export interface VisionAdapter {
+export interface LlmAdapter {
   /** System prompt + turn list in, the model's raw text out. */
   complete(system: string, messages: readonly AdapterMessage[]): Promise<string>;
 }

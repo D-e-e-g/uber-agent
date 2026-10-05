@@ -11,9 +11,8 @@ import {
 import { isSameOrInside } from './paths.js';
 import { extractImagesWithCache, formatCacheStats } from './extract/extractionCache.js';
 import { evalGolden } from './eval/golden.js';
-import type { VisionAdapter } from './llm/adapter.js';
-import { AnthropicAdapter } from './llm/anthropic.js';
-import { GrokAdapter } from './llm/grok.js';
+import type { LlmAdapter } from './llm/adapter.js';
+import { createAdapter } from './llm/createAdapter.js';
 import { assemble, sourceExtractions, type AssembledDataset } from './pipeline/assemble.js';
 import { reconcile, type ReconcileReport } from './pipeline/reconcile.js';
 import { formatCentsToDisplayDollars } from './money.js';
@@ -21,30 +20,10 @@ import { loadDataStore, mergeDataset, saveDataStore, type DataStore } from './st
 import { extractAndShow, showCache } from './viewer.js';
 import { fetchWeather, type WeatherDateRange } from './weather/fetchWeather.js';
 
-// Command-line surface: argument parsing, adapter selection, and dispatch.
+// Command-line surface: argument parsing and dispatch.
 // The ingest pipeline lives here too (screenshots -> extract -> assemble ->
 // reconcile gate -> CSVs); the viewer commands live in viewer.ts and the
 // capture-file concerns in captures.ts.
-
-/** Pick the provider from the model id alone (PRD b2: model is config, never
- * a code dependency): grok-* speaks the xAI API, everything else Anthropic. */
-export function createAdapter(
-  model: string,
-  env: Readonly<Record<string, string | undefined>>,
-): VisionAdapter {
-  if (model.startsWith('grok')) {
-    const apiKey = env.XAI_API_KEY;
-    if (apiKey === undefined || apiKey === '') {
-      throw new Error(`model "${model}" requires XAI_API_KEY to be set`);
-    }
-    return new GrokAdapter({ apiKey, model });
-  }
-  const apiKey = env.ANTHROPIC_API_KEY;
-  if (apiKey === undefined || apiKey === '') {
-    throw new Error(`model "${model}" requires ANTHROPIC_API_KEY to be set`);
-  }
-  return new AnthropicAdapter({ apiKey, model });
-}
 
 interface IngestOutcome {
   screenshotCount: number;
@@ -106,7 +85,7 @@ export interface IngestOptions {
   dataDir: string;
   cacheDir: string;
   model: string;
-  adapter: VisionAdapter;
+  adapter: LlmAdapter;
 }
 
 export interface IngestResult {
@@ -381,7 +360,7 @@ async function main(argv: readonly string[]): Promise<number> {
         // Cache-only never constructs a real adapter: a keyless CI machine
         // must serve entirely from the committed cache, and a miss refuses in
         // the cache layer before this stub could ever be reached.
-        const adapter: VisionAdapter = args.cacheOnly
+        const adapter: LlmAdapter = args.cacheOnly
           ? {
               complete: () => Promise.reject(new Error('cache-only mode never calls the LLM')),
             }

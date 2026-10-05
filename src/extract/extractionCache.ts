@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { extractImages, type ScreenshotImage } from './extractImages.js';
 import { EXTRACTION_SYSTEM_PROMPT, EXTRACTION_USER_PROMPT } from './prompts.js';
-import type { AdapterMessage, VisionAdapter } from '../llm/adapter.js';
+import type { AdapterMessage, LlmAdapter } from '../llm/adapter.js';
 import { ScreenshotExtractionSchema, type ScreenshotExtraction } from '../schemas.js';
 
 // Disk cache of validated extractions shared by ingest, extract, show-cache,
@@ -97,12 +97,12 @@ export async function lookupCachedExtraction(
 /** extractImages with a per-image disk cache. Same sequential order and same
  * failure behavior as the uncached path (an unextractable image still throws). */
 export async function extractImagesWithCache(
-  adapter: VisionAdapter,
+  adapter: LlmAdapter,
   images: readonly ScreenshotImage[],
   options: ExtractionCacheOptions,
 ): Promise<CachedExtractionBatch> {
   let llmCalls = 0;
-  const countingAdapter: VisionAdapter = {
+  const countingAdapter: LlmAdapter = {
     complete: (system: string, messages: readonly AdapterMessage[]) => {
       llmCalls += 1;
       return adapter.complete(system, messages);
