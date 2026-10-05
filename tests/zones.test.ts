@@ -6,7 +6,7 @@ import { deriveZone } from '../src/zones.js';
 
 // Zone derivation (M3 Task 7): the app renders a dropoff as
 // "<street>, <locality>, <state>, <country>" and the locality - a Queens
-// neighborhood, a borough, or "New York" for Manhattan - is the zone the
+// neighborhood, a borough, or "New York", which names no borough - is the zone the
 // driver's "which zones pay" questions group by. Derived at query time from
 // the stored address, never stored itself. Anything that is not that exact
 // shape is null: unknown is an honest answer, a guess is not.
