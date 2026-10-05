@@ -44,6 +44,12 @@ export function rainClassOfCode(wmoCode: number): RainClass {
 /** The wettest class among a span of weather hours, or null for no hours -
  * no weather is not dry weather. */
 export function wettestRainClass(hours: readonly WeatherHour[]): RainClass | null {
-  const ranks = hours.map((hour) => RAIN_CLASSES_BY_WETNESS.indexOf(rainClassOfCode(hour.wmoCode)));
-  return ranks.length === 0 ? null : (RAIN_CLASSES_BY_WETNESS[Math.max(...ranks)] ?? null);
+  if (hours.length === 0) return null;
+  return hours
+    .map((hour) => rainClassOfCode(hour.wmoCode))
+    .reduce((wettest, rainClass) => (isWetterThan(rainClass, wettest) ? rainClass : wettest));
+}
+
+function isWetterThan(a: RainClass, b: RainClass): boolean {
+  return RAIN_CLASSES_BY_WETNESS.indexOf(a) > RAIN_CLASSES_BY_WETNESS.indexOf(b);
 }

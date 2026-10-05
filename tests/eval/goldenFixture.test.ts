@@ -172,7 +172,7 @@ describe('rain over the hours a golden run drove', () => {
     expect(weather?.precipMm).toBe(1.5);
   });
 
-  it('Jun 7 11:28 AM (133 min) drove three hours and gets all their rain: 0.1 + 0 + 0.3 mm', () => {
+  it('Jun 7 11:28 AM (133 min) drove three hours and gets all their precipitation (drizzle): 0.1 + 0 + 0.3 mm', () => {
     expect(weatherForRun(goldenRun('2026-06-07', '11:28 AM'), index)?.precipMm).toBe(0.4);
   });
 });

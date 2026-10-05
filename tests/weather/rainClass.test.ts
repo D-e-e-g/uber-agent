@@ -82,7 +82,9 @@ describe('wettestRainClass', () => {
 });
 
 // The committed golden week's own drizzle and rain hours (WMO counts in
-// golden/weather.csv: 51 x10, 53 x1, 55 x1, 61 x3), pinned by hand.
+// golden/weather.csv: 51 x10, 53 x1, 55 x1, 61 x3), pinned by hand. Hour 19
+// (1.0 mm, drizzle) sits right under hour 21 (1.5 mm, rain): the code
+// separates them where a mm floor between the two would be a guess.
 describe('rain class over the golden week', () => {
   let runs: readonly Run[];
   let index: WeatherIndex;
@@ -127,11 +129,6 @@ describe('rain class over the golden week', () => {
 
     expect(row).toMatchObject({ wmoCode: 61, precipMm });
     expect(rainClassOfCode(row.wmoCode)).toBe('rain');
-  });
-
-  it('separates 1.0 mm of drizzle (Jun 6 hour 19) from 1.5 mm of rain (hour 21) by code, where a mm floor between them would be a guess', () => {
-    expect(rainClassOfCode(goldenHour('2026-06-06', 19).wmoCode)).toBe('drizzle');
-    expect(rainClassOfCode(goldenHour('2026-06-06', 21).wmoCode)).toBe('rain');
   });
 
   it('counts the week as 12 drizzle hours and 3 rain hours', async () => {

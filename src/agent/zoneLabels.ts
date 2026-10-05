@@ -56,6 +56,6 @@ export function zoneLabelOf(address: string): ZoneLabel {
 /** How many dropoffs are not the app's "Unknown" yet read as no zone. */
 export function countUnreadableDropoffs(dropoffs: readonly string[]): number {
   return dropoffs.filter(
-    (dropoff) => dropoff !== APP_UNKNOWN_DROPOFF && deriveZone(dropoff) === null,
+    (dropoff) => dropoff !== APP_UNKNOWN_DROPOFF && zoneLabelOf(dropoff).quality === 'none',
   ).length;
 }
