@@ -1,5 +1,5 @@
 import { errorMessageOf } from '../errors.js';
-import { LlmError, type AdapterMessage, type VisionAdapter } from './adapter.js';
+import { LlmError, type AdapterMessage, type LlmAdapter } from './adapter.js';
 
 /** The slice of fetch's Response the adapter reads - injectable for tests. */
 export interface GrokHttpResponseLike {
@@ -80,7 +80,7 @@ interface GrokChatCompletion {
   choices?: { message?: { content?: unknown }; finish_reason?: unknown }[];
 }
 
-export class GrokAdapter implements VisionAdapter {
+export class GrokAdapter implements LlmAdapter {
   private readonly fetchFn: GrokFetchLike;
   private readonly apiKey: string;
   private readonly model: string;

@@ -2,7 +2,7 @@
 // column, whenever it shows an address rather than a store name (most
 // canceled runs, some completed ones) - as "<street>, <locality>, <state>,
 // <country>", e.g. "110th St, South Richmond Hill, NY, US". The locality - a
-// neighborhood, a borough, or "New York" for Manhattan - is the zone the
+// neighborhood, a borough, or "New York", which names no borough - is the zone the
 // driver's "which zones pay" questions group by. Derived at query time from
 // the stored address, never stored: the address is the fact, the zone is a
 // reading of it.

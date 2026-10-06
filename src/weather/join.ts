@@ -36,8 +36,8 @@ const MINUTES_PER_HOUR = 60;
 const SPILLOVER_CUTOFF_HOUR = SPILLOVER_CUTOFF_MIN / MINUTES_PER_HOUR;
 /** A canceled run drove 0 minutes but still happened in its start minute. */
 const MIN_DRIVEN_MINUTES = 1;
-/** Rain is summed in hundredths of a mm so 0.1 + 0.2 stays 0.3 (the archive
- * reports tenths). */
+/** Precipitation is summed in hundredths of a mm so 0.1 + 0.2 stays 0.3 (the
+ * archive reports tenths). */
 const PRECIP_STEPS_PER_MM = 100;
 
 /** The two fields of a run that date it. */
@@ -53,7 +53,8 @@ export type WeatherIndex = ReadonlyMap<string, WeatherHour>;
 export interface RunWeather {
   /** The closing row of every clock hour the run drove in, in time order. */
   hours: readonly WeatherHour[];
-  /** Rain that fell over those hours, mm: the sum of their preceding-hour totals. */
+  /** Precipitation over those hours, mm (drizzle included - the class, not the
+   * amount, says whether it was rain): the sum of their preceding-hour totals. */
   precipMm: number;
 }
 

@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24.15"
+  },
   "description": "Personal Uber delivery-driver analytics: screenshot ingestion pipeline with reconciliation gating",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

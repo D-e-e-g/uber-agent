@@ -3,11 +3,13 @@ import { IsoDateSchema } from '../schemas.js';
 
 /** The condition classes the driver's questions reason about ("does rain
  * pay?"). Derived from the raw WMO code at read time, never stored. */
-export type WeatherCondition = 'clear' | 'cloudy' | 'fog' | 'rain' | 'snow' | 'storm';
+export type WeatherCondition = 'clear' | 'cloudy' | 'fog' | 'drizzle' | 'rain' | 'snow' | 'storm';
 
 /** Every WMO weather code Open-Meteo's archive emits, mapped to its class.
- * Freezing drizzle/rain count as rain (wet road either way); snow grains and
- * snow showers count as snow; thunderstorm with or without hail is storm.
+ * Drizzle (51-57, freezing included) is its own class, never rain: the
+ * archive's drizzle hours are model output that stations have measured dry.
+ * Freezing rain counts as rain (wet road either way); snow grains and snow
+ * showers count as snow; thunderstorm with or without hail is storm.
  * The schema below admits exactly these keys, so `classifyWmoCode` is total
  * over validated rows and loud on anything else. */
 const WMO_CONDITIONS: ReadonlyMap<number, WeatherCondition> = new Map<number, WeatherCondition>([
@@ -17,11 +19,11 @@ const WMO_CONDITIONS: ReadonlyMap<number, WeatherCondition> = new Map<number, We
   [3, 'cloudy'], // overcast
   [45, 'fog'],
   [48, 'fog'], // depositing rime fog
-  [51, 'rain'], // drizzle: light
-  [53, 'rain'], // drizzle: moderate
-  [55, 'rain'], // drizzle: dense
-  [56, 'rain'], // freezing drizzle: light
-  [57, 'rain'], // freezing drizzle: dense
+  [51, 'drizzle'], // drizzle: light
+  [53, 'drizzle'], // drizzle: moderate
+  [55, 'drizzle'], // drizzle: dense
+  [56, 'drizzle'], // freezing drizzle: light
+  [57, 'drizzle'], // freezing drizzle: dense
   [61, 'rain'], // rain: slight
   [63, 'rain'], // rain: moderate
   [65, 'rain'], // rain: heavy

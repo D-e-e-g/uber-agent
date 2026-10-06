@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { AdapterMessage, VisionAdapter } from '../../src/llm/adapter.js';
+import type { AdapterMessage, LlmAdapter } from '../../src/llm/adapter.js';
 import { EXTRACTION_SYSTEM_PROMPT } from '../../src/extract/prompts.js';
 import {
   ExtractionError,
@@ -9,7 +9,7 @@ import {
 } from '../../src/extract/extractImages.js';
 
 // Adapter double: replays a script of responses and records every call.
-class ScriptedAdapter implements VisionAdapter {
+class ScriptedAdapter implements LlmAdapter {
   readonly calls: { system: string; messages: readonly AdapterMessage[] }[] = [];
 
   constructor(private readonly responses: readonly string[]) {}

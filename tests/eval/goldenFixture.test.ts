@@ -156,7 +156,7 @@ describe('rain over the hours a golden run drove', () => {
     expect(classifyWmoCode(weather?.hours[0]?.wmoCode ?? -1)).toBe('clear');
   });
 
-  it('Jun 6 5:52 PM (49 min) drove into the rain: 0.5 + 1.0 mm over 5-7 PM, though 4-5 PM was dry', () => {
+  it('Jun 6 5:52 PM (49 min) drove into the drizzle: 0.5 + 1.0 mm over 5-7 PM, though 4-5 PM was dry', () => {
     const run = goldenRun('2026-06-06', '5:52 PM');
     const weather = weatherForRun(run, index);
 
@@ -172,7 +172,7 @@ describe('rain over the hours a golden run drove', () => {
     expect(weather?.precipMm).toBe(1.5);
   });
 
-  it('Jun 7 11:28 AM (133 min) drove three hours and gets all their rain: 0.1 + 0 + 0.3 mm', () => {
+  it('Jun 7 11:28 AM (133 min) drove three hours and gets all their precipitation (drizzle): 0.1 + 0 + 0.3 mm', () => {
     expect(weatherForRun(goldenRun('2026-06-07', '11:28 AM'), index)?.precipMm).toBe(0.4);
   });
 });

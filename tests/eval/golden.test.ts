@@ -2,7 +2,7 @@ import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { VisionAdapter } from '../../src/llm/adapter.js';
+import type { LlmAdapter } from '../../src/llm/adapter.js';
 import type { DaySummary, Run, WeekSummary } from '../../src/schemas.js';
 import { compareDataset, evalGolden, formatGoldenReport } from '../../src/eval/golden.js';
 import { compareWeather } from '../../src/eval/goldenWeather.js';
@@ -380,7 +380,7 @@ const GOLDEN_WEEKS_CSV =
   'week_start,week_end,online_min,active_min,uber_trip_count,net_fare,other_earnings,tip,total,points\n' +
   '2026-06-01,2026-06-08,200,150,2,25.5,0.0,5.0,30.5,10\n';
 
-function cannedAdapter(replies: readonly string[]): VisionAdapter {
+function cannedAdapter(replies: readonly string[]): LlmAdapter {
   let calls = 0;
   return {
     complete: () => {

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { type ScreenshotImage } from '../extract/extractImages.js';
-import type { VisionAdapter } from '../llm/adapter.js';
+import type { LlmAdapter } from '../llm/adapter.js';
 import { formatCentsToDisplayDollars } from '../money.js';
 import { isSameOrInside } from '../paths.js';
 import { assemble, sourceExtractions } from '../pipeline/assemble.js';
@@ -275,7 +275,7 @@ export interface EvalGoldenOptions {
   /** Directory of the golden CSVs (read-only ground truth; never written). */
   dataDir: string;
   cacheDir: string;
-  adapter: VisionAdapter;
+  adapter: LlmAdapter;
   model: string;
   /** Refuse any cache miss instead of calling the LLM (CI's keyless mode). */
   cacheOnly?: boolean;

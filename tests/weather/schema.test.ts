@@ -74,8 +74,10 @@ describe('WeatherHourSchema', () => {
 
 describe('classifyWmoCode', () => {
   // Every code Open-Meteo's archive can emit, with the condition class the
-  // driver's questions reason about. Freezing drizzle/rain count as rain (it
-  // is wet on the road); snow grains and snow showers count as snow.
+  // driver's questions reason about. Drizzle (51-57, freezing included) is its
+  // own class, never rain: the archive's drizzle hours are model output that
+  // stations have measured dry. Freezing rain counts as rain (it is wet on the
+  // road); snow grains and snow showers count as snow.
   it.each([
     [0, 'clear'],
     [1, 'clear'],
@@ -83,11 +85,11 @@ describe('classifyWmoCode', () => {
     [3, 'cloudy'],
     [45, 'fog'],
     [48, 'fog'],
-    [51, 'rain'],
-    [53, 'rain'],
-    [55, 'rain'],
-    [56, 'rain'],
-    [57, 'rain'],
+    [51, 'drizzle'],
+    [53, 'drizzle'],
+    [55, 'drizzle'],
+    [56, 'drizzle'],
+    [57, 'drizzle'],
     [61, 'rain'],
     [63, 'rain'],
     [65, 'rain'],

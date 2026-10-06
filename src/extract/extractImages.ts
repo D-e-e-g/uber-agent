@@ -1,5 +1,5 @@
 import { errorMessageOf } from '../errors.js';
-import type { AdapterMessage, VisionAdapter, VisionImage } from '../llm/adapter.js';
+import type { AdapterMessage, LlmAdapter, VisionImage } from '../llm/adapter.js';
 import {
   NOT_IN_FRAME_PATTERN,
   ScreenshotExtractionSchema,
@@ -94,7 +94,7 @@ function parseAttempt(raw: string): ParseAttempt {
 }
 
 async function extractOne(
-  adapter: VisionAdapter,
+  adapter: LlmAdapter,
   image: ScreenshotImage,
   maxAttempts: number,
 ): Promise<ScreenshotExtraction> {
@@ -127,7 +127,7 @@ async function extractOne(
 /** Extract every screenshot sequentially (one fresh conversation each);
  * parse -> zod validate -> bounded retry feeding field errors back. */
 export async function extractImages(
-  adapter: VisionAdapter,
+  adapter: LlmAdapter,
   images: readonly ScreenshotImage[],
   options?: ExtractOptions,
 ): Promise<ScreenshotExtraction[]> {

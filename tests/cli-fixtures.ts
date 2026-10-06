@@ -1,11 +1,11 @@
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { VisionAdapter } from '../src/llm/adapter.js';
+import type { LlmAdapter } from '../src/llm/adapter.js';
 
 // A stub adapter replaying canned raw model replies in image order. It throws
 // on over-consumption, so a stray non-image file reaching the model is caught.
-export function cannedAdapter(replies: readonly string[]): VisionAdapter {
+export function cannedAdapter(replies: readonly string[]): LlmAdapter {
   let calls = 0;
   return {
     complete: () => {

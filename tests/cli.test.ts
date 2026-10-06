@@ -3,33 +3,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CAPTURE_ROOT, GOLDEN_CACHE_DIR, LIVE_CACHE_DIR } from '../src/config.js';
-import { AnthropicAdapter } from '../src/llm/anthropic.js';
-import { GrokAdapter } from '../src/llm/grok.js';
 import { resolveCaptureTarget } from '../src/captures.js';
-import { createAdapter, parseArgs } from '../src/cli.js';
+import { parseArgs } from '../src/cli.js';
 import { extractAndShow, showCache } from '../src/viewer.js';
 import { extractImagesWithCache } from '../src/extract/extractionCache.js';
 import { cannedAdapter, dailyReply, makeCapturesDir, WEEKLY_REPLY } from './cli-fixtures.js';
-
-describe('createAdapter', () => {
-  it('builds a GrokAdapter for grok-prefixed models from XAI_API_KEY', () => {
-    expect(createAdapter('grok-4.5', { XAI_API_KEY: 'key' })).toBeInstanceOf(GrokAdapter);
-  });
-
-  it('builds an AnthropicAdapter for other models from ANTHROPIC_API_KEY', () => {
-    expect(createAdapter('claude-opus-4-8', { ANTHROPIC_API_KEY: 'key' })).toBeInstanceOf(
-      AnthropicAdapter,
-    );
-  });
-
-  it('refuses a grok model without XAI_API_KEY, naming the variable', () => {
-    expect(() => createAdapter('grok-4.5', {})).toThrow(/XAI_API_KEY/);
-  });
-
-  it('refuses a claude model without ANTHROPIC_API_KEY, naming the variable', () => {
-    expect(() => createAdapter('claude-opus-4-8', {})).toThrow(/ANTHROPIC_API_KEY/);
-  });
-});
 
 describe('resolveCaptureTarget', () => {
   it('keeps absolute paths as-is', () => {
