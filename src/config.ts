@@ -37,7 +37,7 @@ export const LIVE_CACHE_DIR = path.resolve('.cache/live');
 // newer); the Anthropic adapter always requests adaptive thinking, which
 // older tiers (e.g. Haiku 4.5) reject.
 // || (not ??): an empty UBER_AGENT_LLM_MODEL means "unset", never an empty
-// model id (which would mis-dispatch with a confusing key error).
+// model id (which createAdapter would refuse as an unknown model).
 export const LLM_MODEL = process.env.UBER_AGENT_LLM_MODEL || 'grok-4.6';
 
 // The market-level weather point (M3 D2): ONE coordinate for the whole
