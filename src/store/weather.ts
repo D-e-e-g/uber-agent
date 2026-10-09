@@ -89,7 +89,7 @@ export async function loadWeather(dataDir: string): Promise<WeatherHour[]> {
   return hours;
 }
 
-function byDateThenHour(a: WeatherHour, b: WeatherHour): number {
+export function byDateThenHour(a: WeatherHour, b: WeatherHour): number {
   if (a.date !== b.date) return a.date < b.date ? -1 : 1;
   return a.hour - b.hour;
 }

@@ -97,7 +97,8 @@ export function weatherAddressesOf(run: RunSpan): LocalDateHour[] {
   );
 }
 
-function totalPrecipMm(hours: readonly WeatherHour[]): number {
+/** Precipitation over a span of rows, mm, summed in hundredths (see PRECIP_STEPS_PER_MM). */
+export function totalPrecipMm(hours: readonly WeatherHour[]): number {
   const steps = hours.reduce(
     (sum, hour) => sum + Math.round(hour.precipMm * PRECIP_STEPS_PER_MM),
     0,

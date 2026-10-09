@@ -134,8 +134,8 @@ function pad2(value: number): string {
   return String(value).padStart(2, '0');
 }
 
-/** Weekday of an ISO date, computed in UTC so the host timezone never matters. */
-function weekdayOf(isoDate: string): string {
+/** Weekday of an ISO date, computed in UTC so the host timezone never matters. Exported for the read model: one rule names a day. */
+export function weekdayOf(isoDate: string): string {
   const dayIndex = new Date(`${isoDate}T00:00:00Z`).getUTCDay();
   return WEEKDAYS[dayIndex] ?? 'invalid-date';
 }
