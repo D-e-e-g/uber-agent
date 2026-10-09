@@ -50,6 +50,8 @@ export type QueryRow = Readonly<Record<string, SqlValue>>;
 export type QueryResult =
   | {
       readonly ok: true;
+      /** The result's column names, in order, known even when no row matched. */
+      readonly columns: readonly string[];
       readonly rows: readonly QueryRow[];
       readonly truncated: boolean;
       readonly note: string | null;
@@ -149,13 +151,15 @@ function toQueryRow(row: Readonly<Record<string, SQLOutputValue>>): QueryRow {
 
 /** Up to one row past the cap, so "more rows exist" is known without
  * materializing an unbounded result. */
-function readRows(db: DatabaseSync, sql: string): QueryRow[] {
+function readRows(db: DatabaseSync, sql: string): { columns: string[]; rows: QueryRow[] } {
+  const statement = db.prepare(sql);
+  const columns = statement.columns().map((column) => column.name);
   const rows: QueryRow[] = [];
-  for (const row of db.prepare(sql).iterate()) {
+  for (const row of statement.iterate()) {
     rows.push(toQueryRow(row));
     if (rows.length > MAX_RESULT_ROWS) break;
   }
-  return rows;
+  return { columns, rows };
 }
 
 function isAuthorizerDenial(error: unknown): boolean {
@@ -178,10 +182,11 @@ function runQueryOn(db: DatabaseSync, sql: string): QueryResult {
     };
   }
   try {
-    const rows = readRows(db, sql);
+    const { columns, rows } = readRows(db, sql);
     const truncated = rows.length > MAX_RESULT_ROWS;
     return {
       ok: true,
+      columns,
       rows: truncated ? rows.slice(0, MAX_RESULT_ROWS) : rows,
       truncated,
       note: truncated ? TRUNCATION_NOTE : null,

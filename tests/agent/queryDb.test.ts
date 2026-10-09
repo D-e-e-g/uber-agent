@@ -251,6 +251,14 @@ describe('reading the golden dataset', () => {
     expect(result).toMatchObject({ ok: false, kind: 'not-authorized' });
   });
 
+  it('names the result columns even when no row matched', () => {
+    const result = db.runQuery(
+      "SELECT dropoff_zone, COUNT(*) AS n FROM runs WHERE dropoff_zone = 'Nowhere' GROUP BY dropoff_zone",
+    );
+
+    expect(result).toMatchObject({ ok: true, columns: ['dropoff_zone', 'n'], rows: [] });
+  });
+
   it('a second statement after the first is refused and nothing runs', () => {
     expect(db.runQuery('SELECT 1; SELECT 2')).toMatchObject({
       ok: false,
