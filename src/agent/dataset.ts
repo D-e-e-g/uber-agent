@@ -1,9 +1,11 @@
-import { daySortMinutes, MINUTES_PER_DAY, weekdayOf } from '../pipeline/assemble.js';
+import { daySortMinutes, weekdayOf } from '../pipeline/assemble.js';
 import type { DaySummary, Run, WeekSummary } from '../schemas.js';
-import { byDateThenStartTime, type DataStore } from '../store/csv.js';
+import { byDate, byDateThenStartTime, byWeekStart, type DataStore } from '../store/csv.js';
 import { byDateThenHour } from '../store/weather.js';
 import {
   calendarDateOf,
+  clockHourOf,
+  clockMinuteOf,
   indexWeatherHours,
   isSpilloverRun,
   totalPrecipMm,
@@ -38,8 +40,6 @@ import { zoneLabelOf, type ZoneQuality } from './zoneLabels.js';
 //   stable key across sessions.
 // - shift window: the 24 weather rows closing an earnings day's clock hours
 //   from the cutoff to the next cutoff (weatherForDay).
-
-const MINUTES_PER_HOUR = 60;
 
 /** One --data dir already loaded. */
 export interface DatasetSource {
@@ -139,7 +139,8 @@ export interface Dataset {
   readonly runs: readonly RunRow[];
   readonly days: readonly DayRow[];
   readonly weeks: readonly WeekRow[];
-  /** The merged weather hours, sorted by date then hour. */
+  /** The merged weather hours, sorted by date then hour: the merge witness;
+   * no table is built from it. */
   readonly weather: readonly WeatherHour[];
 }
 
@@ -252,15 +253,14 @@ function gapToNext(run: Run, next: Run | undefined): number | null {
 }
 
 function runRowOf(run: Run, runId: number, next: Run | undefined, index: WeatherIndex): RunRow {
-  const startMinute = daySortMinutes(run.startTime) % MINUTES_PER_DAY;
   return {
     run_id: runId,
     earnings_date: run.earningsDate,
     day_of_week: weekdayOf(run.earningsDate),
     calendar_date: calendarDateOf(run),
     start_time: run.startTime,
-    start_minute: startMinute,
-    start_hour: Math.floor(startMinute / MINUTES_PER_HOUR),
+    start_minute: clockMinuteOf(run),
+    start_hour: clockHourOf(run),
     is_spillover: isSpilloverRun(run) ? 1 : 0,
     merchant: run.merchant,
     type: run.type,
@@ -339,14 +339,6 @@ function weekRowOf(week: WeekSummary): WeekRow {
     total_cents: week.totalCents,
     points: week.points,
   };
-}
-
-function byDate(a: DaySummary, b: DaySummary): number {
-  return a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
-}
-
-function byWeekStart(a: WeekSummary, b: WeekSummary): number {
-  return a.weekStart < b.weekStart ? -1 : a.weekStart > b.weekStart ? 1 : 0;
 }
 
 // --- entry point ---

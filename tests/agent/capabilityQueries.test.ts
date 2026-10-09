@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { loadGoldenSource } from './goldenSource.js';
 import { buildDataset } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
 import {
@@ -7,9 +8,6 @@ import {
   MIN_RUNS_PER_SLICE,
   type GuardedResult,
 } from '../../src/agent/sampleSize.js';
-import { GOLDEN_DATA_DIR } from '../../src/config.js';
-import { loadDataStore } from '../../src/store/csv.js';
-import { loadWeather } from '../../src/store/weather.js';
 
 // Reference queries for the ten capability questions (M4 Task 10,
 // ../uber-agent-workspace/prds/capability-test.md), keyless: one hand-written
@@ -42,9 +40,7 @@ type GuardedOk = Extract<GuardedResult, { ok: true }>;
 let db: QueryDb;
 
 beforeAll(async () => {
-  const store = await loadDataStore(GOLDEN_DATA_DIR);
-  const weather = await loadWeather(GOLDEN_DATA_DIR);
-  db = openQueryDb(buildDataset([{ label: 'golden', store, weather }]));
+  db = openQueryDb(buildDataset([await loadGoldenSource()]));
 });
 
 afterAll(() => {

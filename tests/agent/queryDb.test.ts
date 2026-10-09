@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { loadGoldenSource } from './goldenSource.js';
 import { buildDataset, type Dataset } from '../../src/agent/dataset.js';
 import {
   MAX_RESULT_ROWS,
@@ -15,9 +16,6 @@ import {
   TABLES,
   type TableSpec,
 } from '../../src/agent/tables.js';
-import { GOLDEN_DATA_DIR } from '../../src/config.js';
-import { loadDataStore } from '../../src/store/csv.js';
-import { loadWeather } from '../../src/store/weather.js';
 
 // The read-only query database (M4 Task 5): the dataset's run, day, and week
 // rows in an in-memory SQLite the model may only read. One declaration
@@ -33,9 +31,7 @@ const GOLDEN_RUN_COUNT = 61;
 let golden: Dataset;
 
 beforeAll(async () => {
-  const store = await loadDataStore(GOLDEN_DATA_DIR);
-  const weather = await loadWeather(GOLDEN_DATA_DIR);
-  golden = buildDataset([{ label: 'golden', store, weather }]);
+  golden = buildDataset([await loadGoldenSource()]);
 });
 
 /** The rows of a query that must succeed. */
@@ -78,7 +74,7 @@ function schemaBlockOf(text: string, table: TableSpec<unknown>): string {
     line.includes(spec.name) && line.includes(spec.grain);
   const start = lines.findIndex((line) => isHeaderOf(table, line));
   if (start === -1) throw new Error(`no header line naming ${table.name} and its grain`);
-  const others = TABLES.filter((spec) => spec.name !== table.name) as TableSpec<unknown>[];
+  const others = TABLES.filter((spec) => spec.name !== table.name);
   const rest = lines.slice(start + 1);
   const end = rest.findIndex((line) => others.some((spec) => isHeaderOf(spec, line)));
   return (end === -1 ? rest : rest.slice(0, end)).join('\n');
@@ -323,13 +319,13 @@ describe('tables', () => {
     'DDL and prompt schema list the same columns (%s)',
     (_, table) => {
       // Arrange
-      const spec = table as TableSpec<unknown>;
+      const spec = table;
       const columns = columnNamesOf(spec);
       const declared = spec.columns as Readonly<Record<string, { type: string; meaning: string }>>;
 
       // Act
       const ddl = ddlOf(spec);
-      const block = schemaBlockOf(schemaTextOf(TABLES as readonly TableSpec<unknown>[]), spec);
+      const block = schemaBlockOf(schemaTextOf(TABLES), spec);
 
       // Assert: the DDL creates the table with every column, in order, typed
       // as declared
@@ -351,7 +347,7 @@ describe('tables', () => {
   );
 
   it('gives every column a one-line meaning for the model', () => {
-    for (const table of TABLES as readonly TableSpec<unknown>[]) {
+    for (const table of TABLES) {
       const declared = table.columns as Readonly<Record<string, { meaning: string }>>;
       for (const [name, { meaning }] of Object.entries(declared)) {
         expect(meaning.trim(), `${table.name}.${name}`).not.toBe('');
@@ -390,7 +386,7 @@ describe('tables', () => {
   });
 
   it('the schema text carries the NULL rule, cents, and dead time as MAX(gap, 0)', () => {
-    const text = schemaTextOf(TABLES as readonly TableSpec<unknown>[]);
+    const text = schemaTextOf(TABLES);
 
     // Not known is NULL; only IS NULL / IS NOT NULL test it; = and != never match it
     expect(text).toMatch(/not known is NULL/i);

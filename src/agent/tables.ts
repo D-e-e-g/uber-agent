@@ -1,3 +1,4 @@
+import { SPILLOVER_CUTOFF_MIN } from '../pipeline/assemble.js';
 import type { DayRow, RunRow, WeekRow } from './dataset.js';
 
 // The single column declaration of the read model: name, SQL type, and a
@@ -24,6 +25,15 @@ export interface TableSpec<Row> {
   readonly columns: TableColumns<Row>;
 }
 
+const MINUTES_PER_HOUR = 60;
+/** The shift cutoff as the model reads it, from the one constant that cuts
+ * the day (assemble's daySortMinutes), so the description cannot drift. */
+const CUTOFF_LABEL = `${String(SPILLOVER_CUTOFF_MIN / MINUTES_PER_HOUR)} AM`;
+
+/** The count column an aggregate query must return (sample-size guard). */
+export const RUN_COUNT_COLUMN = 'n';
+export const DAY_COUNT_COLUMN = 'n_days';
+
 const text = (meaning: string): ColumnSpec => ({ type: 'TEXT', meaning });
 const integer = (meaning: string): ColumnSpec => ({ type: 'INTEGER', meaning });
 const real = (meaning: string): ColumnSpec => ({ type: 'REAL', meaning });
@@ -36,7 +46,7 @@ export const RUNS_TABLE: TableSpec<RunRow> = {
       'position in this dataset (by earnings day, then start); a handle for this session only',
     ),
     earnings_date: text(
-      'YYYY-MM-DD, the day the app files the run under (its shift day, cut 6 AM to 6 AM by this dataset)',
+      `YYYY-MM-DD, the day the app files the run under (its shift day, cut ${CUTOFF_LABEL} to ${CUTOFF_LABEL} by this dataset)`,
     ),
     day_of_week: text('Mon..Sun of earnings_date'),
     calendar_date: text(
@@ -46,7 +56,7 @@ export const RUNS_TABLE: TableSpec<RunRow> = {
     start_minute: integer('minutes after midnight of calendar_date, 0-1439'),
     start_hour: integer('clock hour of the start, 0-23'),
     is_spillover: integer(
-      "1 when the start is after midnight but before 6 AM, so the run is filed under the prior evening's earnings day (the app's own boundary is seen around 4-5 AM; 6 AM is the cutoff this dataset applies)",
+      `1 when the start is after midnight but before ${CUTOFF_LABEL}, so the run is filed under the prior evening's earnings day (the app's own boundary is seen around 4-5 AM; ${CUTOFF_LABEL} is the cutoff this dataset applies)`,
     ),
     merchant: text(
       'store name, or the pickup address when the app printed one (most canceled runs)',
@@ -99,7 +109,7 @@ export const DAYS_TABLE: TableSpec<DayRow> = {
     tip_cents: integer('tips'),
     total_cents: integer('net_fare_cents + other_earnings_cents + tip_cents'),
     shift_precip_mm: real(
-      'precipitation over the 24 hours of the shift window (6 AM to 6 AM), mm; NULL unless every hour is stored',
+      `precipitation over the 24 hours of the shift window (${CUTOFF_LABEL} to ${CUTOFF_LABEL}), mm; NULL unless every hour is stored`,
     ),
     shift_rain_hours: integer(
       'hours of the shift window classed rain; NULL unless every hour is stored',
@@ -136,6 +146,7 @@ const SCHEMA_RULES = [
   'gap_to_next_min is negative when the next offer was accepted before this run ended (stacked offers); dead time between runs is MAX(gap_to_next_min, 0), never the raw sum.',
   'Keep queries bounded: no unbounded recursive CTE and no many-way cross join; a query that never finishes cannot be interrupted.',
   'String literals take single quotes (\'EATS Delivery\'); double quotes name a column, so "evening" is an unknown column, not a label.',
+  `Every aggregate or GROUP BY query returns its sample size: COUNT(*) AS ${RUN_COUNT_COLUMN} per group (runs) or COUNT(*) AS ${DAY_COUNT_COLUMN} (days); a row-level listing that uses an aggregate or window adds COUNT(*) OVER () AS ${RUN_COUNT_COLUMN}. Groups under the minimum are reported, never ranked.`,
 ];
 
 export function columnNamesOf(table: TableSpec<unknown>): readonly string[] {

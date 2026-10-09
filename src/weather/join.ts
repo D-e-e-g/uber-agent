@@ -74,6 +74,16 @@ export function calendarDateOf(run: RunClock): string {
   return isSpilloverRun(run) ? shiftIsoDate(run.earningsDate, 1) : run.earningsDate;
 }
 
+/** Minutes after midnight of the run's calendar date, 0-1439. */
+export function clockMinuteOf(run: RunClock): number {
+  return daySortMinutes(run.startTime) % MINUTES_PER_DAY;
+}
+
+/** The clock hour of the run's start, 0-23. */
+export function clockHourOf(run: RunClock): number {
+  return Math.floor(clockMinuteOf(run) / MINUTES_PER_HOUR);
+}
+
 /** The row closing clock hour `clockHour` counted from `date`'s midnight
  * (24 and up run into the following dates). */
 function closingRowOf(date: string, clockHour: number): LocalDateHour {
@@ -87,9 +97,9 @@ function closingRowOf(date: string, clockHour: number): LocalDateHour {
 /** The (date, hour) addresses of the rows closing every clock hour a run
  * drove in, in time order. */
 export function weatherAddressesOf(run: RunSpan): LocalDateHour[] {
-  const startMinute = daySortMinutes(run.startTime) % MINUTES_PER_DAY;
+  const startMinute = clockMinuteOf(run);
   const lastMinute = startMinute + Math.max(run.durationMin, MIN_DRIVEN_MINUTES) - 1;
-  const firstHour = Math.floor(startMinute / MINUTES_PER_HOUR);
+  const firstHour = clockHourOf(run);
   const lastHour = Math.floor(lastMinute / MINUTES_PER_HOUR);
   const date = calendarDateOf(run);
   return Array.from({ length: lastHour - firstHour + 1 }, (_, offset) =>

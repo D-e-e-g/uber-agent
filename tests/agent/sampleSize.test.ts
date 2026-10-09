@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { loadGoldenSource } from './goldenSource.js';
 import { buildDataset, type Dataset } from '../../src/agent/dataset.js';
 import {
   openQueryDb,
@@ -13,9 +14,6 @@ import {
   MIN_RUNS_PER_SLICE,
   type GuardedResult,
 } from '../../src/agent/sampleSize.js';
-import { GOLDEN_DATA_DIR } from '../../src/config.js';
-import { loadDataStore } from '../../src/store/csv.js';
-import { loadWeather } from '../../src/store/weather.js';
 
 // The sample-size guard (M4 Task 6, plan D5): the model proposes, the harness
 // decides. An aggregate query must carry its own count - `n` (runs) or
@@ -256,9 +254,7 @@ describe('golden: the guard over real queries', () => {
   let db: QueryDb;
 
   beforeAll(async () => {
-    const store = await loadDataStore(GOLDEN_DATA_DIR);
-    const weather = await loadWeather(GOLDEN_DATA_DIR);
-    golden = buildDataset([{ label: 'golden', store, weather }]);
+    golden = buildDataset([await loadGoldenSource()]);
     db = openQueryDb(golden);
   });
 

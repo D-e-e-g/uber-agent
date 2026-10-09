@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import { loadGoldenSource } from './goldenSource.js';
 import {
   buildDataset,
   type Dataset,
@@ -6,9 +7,7 @@ import {
   type DayRow,
   type RunRow,
 } from '../../src/agent/dataset.js';
-import { GOLDEN_DATA_DIR } from '../../src/config.js';
-import { loadDataStore, type DataStore } from '../../src/store/csv.js';
-import { loadWeather } from '../../src/store/weather.js';
+import type { DataStore } from '../../src/store/csv.js';
 import { hourKey, type WeatherHour } from '../../src/weather/schema.js';
 import {
   fullDayHours,
@@ -120,9 +119,10 @@ describe('the dataset of golden/', () => {
   let dataset: Dataset;
 
   beforeAll(async () => {
-    store = await loadDataStore(GOLDEN_DATA_DIR);
-    hours = await loadWeather(GOLDEN_DATA_DIR);
-    dataset = buildDataset([{ label: 'golden', store, weather: hours }]);
+    const golden = await loadGoldenSource();
+    store = golden.store;
+    hours = golden.weather;
+    dataset = buildDataset([golden]);
   });
 
   it('has one row per golden run numbered 1-61 in store order, 6 day rows, and 1 week row', () => {

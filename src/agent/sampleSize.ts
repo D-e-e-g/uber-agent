@@ -1,4 +1,5 @@
 import type { QueryResult, QueryRow } from './queryDb.js';
+import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from './tables.js';
 
 // The sample-size guard (D5): the model proposes an aggregate, the harness
 // decides whether its groups are big enough to rank.
@@ -19,14 +20,17 @@ import type { QueryResult, QueryRow } from './queryDb.js';
 /** Driver-picked starting values (D5), tuned only on evidence. */
 export const MIN_RUNS_PER_SLICE = 5;
 export const MIN_DAYS_PER_SLICE = 3;
-export const RUN_COUNT_COLUMN = 'n';
-export const DAY_COUNT_COLUMN = 'n_days';
 
 export type CountColumn = typeof RUN_COUNT_COLUMN | typeof DAY_COUNT_COLUMN;
 
-const MINIMUM_BY_COLUMN: Readonly<Record<CountColumn, number>> = {
-  [RUN_COUNT_COLUMN]: MIN_RUNS_PER_SLICE,
-  [DAY_COUNT_COLUMN]: MIN_DAYS_PER_SLICE,
+interface SliceRule {
+  readonly minimum: number;
+  readonly unit: 'runs' | 'days';
+}
+
+const SLICE_RULE_BY_COLUMN: Readonly<Record<CountColumn, SliceRule>> = {
+  [RUN_COUNT_COLUMN]: { minimum: MIN_RUNS_PER_SLICE, unit: 'runs' },
+  [DAY_COUNT_COLUMN]: { minimum: MIN_DAYS_PER_SLICE, unit: 'days' },
 };
 
 /** The aggregate calls the model is expected to write, matched as `name(`
@@ -61,7 +65,7 @@ function countColumnOf(columns: readonly string[]): CountColumn | null {
 
 function isThin(row: QueryRow, column: CountColumn): boolean {
   const count = row[column];
-  return !Number.isInteger(count) || (count as number) < MINIMUM_BY_COLUMN[column];
+  return !Number.isInteger(count) || (count as number) < SLICE_RULE_BY_COLUMN[column].minimum;
 }
 
 /** Names the thin rows by 1-based position so the note stands on its own. */
@@ -70,9 +74,9 @@ function noRankingNoteFor(
   thinRows: readonly number[],
   rowCount: number,
 ): string {
-  const unit = column === RUN_COUNT_COLUMN ? 'runs' : 'days';
+  const { minimum, unit } = SLICE_RULE_BY_COLUMN[column];
   const positions = thinRows.map((index) => String(index + 1)).join(', ');
-  return `Thin groups (under ${String(MINIMUM_BY_COLUMN[column])} ${unit}; rows ${positions} of ${String(rowCount)}): they may be reported, but not ranked and not called best or worst.`;
+  return `Thin groups (under ${String(minimum)} ${unit}; rows ${positions} of ${String(rowCount)}): they may be reported, but not ranked and not called best or worst.`;
 }
 
 function joinNotes(notes: readonly (string | null)[]): string | null {

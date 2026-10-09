@@ -174,6 +174,9 @@ function failureOf(error: unknown): QueryResult {
 
 function runQueryOn(db: DatabaseSync, sql: string): QueryResult {
   const statements = statementsOf(sql);
+  if (statements.length === 0) {
+    return { ok: false, kind: 'sql-error', message: 'empty query: nothing to run' };
+  }
   if (statements.length > 1) {
     return {
       ok: false,
