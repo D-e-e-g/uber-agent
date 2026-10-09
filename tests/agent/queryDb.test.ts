@@ -403,6 +403,8 @@ describe('tables', () => {
     // A stacked offer makes the gap negative, so dead time is MAX(gap, 0)
     expect(text).toMatch(/gap_to_next_min[^\n]*negative|negative[^\n]*gap_to_next_min/i);
     expect(text).toMatch(/MAX\(\s*gap_to_next_min\s*,\s*0\s*\)/i);
+    // Double-quoted strings are identifiers in this build (DQS off)
+    expect(text).toMatch(/single quotes/i);
   });
 });
 

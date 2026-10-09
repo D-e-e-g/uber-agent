@@ -135,6 +135,7 @@ const SCHEMA_RULES = [
   'Not known is NULL in every column (an unreadable zone, missing weather, the last run of a day): test it with IS NULL / IS NOT NULL, because = and != never match NULL, so a != filter neither matches nor counts the unknown rows.',
   'gap_to_next_min is negative when the next offer was accepted before this run ended (stacked offers); dead time between runs is MAX(gap_to_next_min, 0), never the raw sum.',
   'Keep queries bounded: no unbounded recursive CTE and no many-way cross join; a query that never finishes cannot be interrupted.',
+  'String literals take single quotes (\'EATS Delivery\'); double quotes name a column, so "evening" is an unknown column, not a label.',
 ];
 
 export function columnNamesOf(table: TableSpec<unknown>): readonly string[] {
