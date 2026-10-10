@@ -1,6 +1,7 @@
 import { errorMessageOf } from '../errors.js';
 import type { AdapterMessage, LlmAdapter, VisionImage } from '../llm/adapter.js';
 import {
+  listZodIssues,
   NOT_IN_FRAME_PATTERN,
   ScreenshotExtractionSchema,
   type ScreenshotExtraction,
@@ -86,10 +87,7 @@ function parseAttempt(raw: string): ParseAttempt {
   }
   return {
     ok: false,
-    problems: parsed.error.issues.map((issue) => {
-      const path = issue.path.map(String).join('.');
-      return path === '' ? issue.message : `${path}: ${issue.message}`;
-    }),
+    problems: listZodIssues(parsed.error),
   };
 }
 

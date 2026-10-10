@@ -1,0 +1,706 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { loadGoldenSource } from './goldenSource.js';
+import { LlmError, type AdapterMessage, type LlmAdapter } from '../../src/llm/adapter.js';
+import { buildDataset } from '../../src/agent/dataset.js';
+import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
+import type { GuardedResult } from '../../src/agent/sampleSize.js';
+import {
+  buildRetryFeedback,
+  checkAnswer,
+  parseReply,
+  renderToolResult,
+  type AnswerEnvelope,
+  type ExecutedQuery,
+} from '../../src/agent/protocol.js';
+import { runTurn, TurnError, type TurnOptions } from '../../src/agent/chatLoop.js';
+
+// The tool protocol (M4 Task 7, plan D2): the model proposes, the harness
+// decides. Every model reply is one JSON envelope - a `query` (one SQL
+// statement for the read-only database) or an `answer` (the reply to the
+// driver, with its sample size, caveats, the query ids it rests on, and the
+// groups it ranks). The harness runs queries itself and refuses an answer
+// that cites a query it never ran or a query that failed, or that ranks a
+// group the cited results do not show or the guard marked thin. A refusal
+// goes back to the model as feedback, like the extraction retry loop; at the
+// attempt limit the turn fails loudly.
+
+// Adapter double: replays a script of responses and records every call.
+class ScriptedAdapter implements LlmAdapter {
+  readonly calls: { system: string; messages: readonly AdapterMessage[] }[] = [];
+
+  constructor(private readonly responses: readonly string[]) {}
+
+  complete(system: string, messages: readonly AdapterMessage[]): Promise<string> {
+    this.calls.push({ system, messages: [...messages] });
+    const reply = this.responses[this.calls.length - 1];
+    if (reply === undefined) {
+      return Promise.reject(new Error('scripted adapter ran out of replies'));
+    }
+    return Promise.resolve(reply);
+  }
+}
+
+const ZONE_SQL =
+  'SELECT dropoff_zone, COUNT(*) AS n FROM runs GROUP BY dropoff_zone ORDER BY n DESC';
+const COUNT_SQL = 'SELECT COUNT(*) AS n FROM runs';
+const FAILING_SQL = 'SELECT nope FROM runs';
+
+const BASE_ANSWER: AnswerEnvelope = {
+  action: 'answer',
+  answer: 'Brooklyn is where your runs end most often.',
+  sampleSize: '61 runs',
+  caveats: ['one week'],
+  evidence: [],
+  ranked: [],
+};
+
+function answerOf(overrides: Partial<AnswerEnvelope>): AnswerEnvelope {
+  return { ...BASE_ANSWER, ...overrides };
+}
+
+function queryReply(sql: string): string {
+  return JSON.stringify({ action: 'query', sql });
+}
+
+function answerReply(overrides: Partial<AnswerEnvelope>): string {
+  return JSON.stringify(answerOf(overrides));
+}
+
+/** An ok guarded result; columns default to the first row's keys. */
+function okGuarded(
+  rows: readonly QueryRow[],
+  countColumn: 'n' | 'n_days' | null,
+  thinRows: readonly number[] = [],
+  columns: readonly string[] = Object.keys(rows[0] ?? {}),
+): GuardedResult {
+  return { ok: true, columns, rows, truncated: false, note: null, countColumn, thinRows };
+}
+
+function executed(id: string, result: GuardedResult, sql = ZONE_SQL): ExecutedQuery {
+  return { id, sql, result };
+}
+
+/** q1: a zone aggregate with one thick group (Brooklyn, 15) and one thin (Astoria, 4). */
+const ZONE_Q1 = executed(
+  'q1',
+  okGuarded(
+    [
+      { dropoff_zone: 'Brooklyn', n: 15, avg_cents: 1450 },
+      { dropoff_zone: 'Astoria', n: 4, avg_cents: 1900 },
+    ],
+    'n',
+    [1],
+  ),
+);
+
+const FAILED_Q2 = executed(
+  'q2',
+  { ok: false, kind: 'sql-error', message: 'no such column: nope' },
+  FAILING_SQL,
+);
+
+function problemsOf(check: ReturnType<typeof checkAnswer>): readonly string[] {
+  return check.ok ? [] : check.problems;
+}
+
+/** Whether some single problem contains every needle, so each assertion
+ * pins one line of feedback rather than the whole list. */
+function hasProblem(problems: readonly string[], ...needles: (string | RegExp)[]): boolean {
+  return problems.some((problem) =>
+    needles.every((needle) =>
+      typeof needle === 'string' ? problem.includes(needle) : needle.test(problem),
+    ),
+  );
+}
+
+describe('parseReply', () => {
+  it('refuses a reply holding two JSON objects rather than taking the first', () => {
+    const parsed = parseReply(`${queryReply(COUNT_SQL)}\n${queryReply(ZONE_SQL)}`);
+
+    expect(parsed.ok).toBe(false);
+  });
+
+  it('accepts a bare envelope whose answer text mentions a code fence', () => {
+    const parsed = parseReply(answerReply({ answer: 'I ran it in a ```sql fence``` for you.' }));
+
+    expect(parsed.ok).toBe(true);
+  });
+
+  const QUERY = { action: 'query', sql: COUNT_SQL };
+
+  it('reads a bare JSON query envelope', () => {
+    // Act
+    const parsed = parseReply(JSON.stringify(QUERY));
+
+    // Assert
+    expect(parsed).toEqual({ ok: true, reply: QUERY });
+  });
+
+  it('reads a query envelope inside a ```json fence', () => {
+    // Arrange
+    const text = ['```json', JSON.stringify(QUERY, null, 2), '```'].join('\n');
+
+    // Act
+    const parsed = parseReply(text);
+
+    // Assert
+    expect(parsed).toEqual({ ok: true, reply: QUERY });
+  });
+
+  it('reads the one JSON object out of surrounding prose', () => {
+    // Arrange
+    const text = `Sure, here is my query:\n${JSON.stringify(QUERY)}\nI will answer once it runs.`;
+
+    // Act
+    const parsed = parseReply(text);
+
+    // Assert
+    expect(parsed).toEqual({ ok: true, reply: QUERY });
+  });
+
+  it('reads a full answer envelope', () => {
+    // Arrange
+    const answer = answerOf({ evidence: ['q1'], ranked: [{ group: 'Brooklyn', n: 17 }] });
+
+    // Act
+    const parsed = parseReply(JSON.stringify(answer));
+
+    // Assert
+    expect(parsed).toEqual({ ok: true, reply: answer });
+  });
+
+  it('refuses text that is not JSON with a problem naming JSON', () => {
+    // Act
+    const parsed = parseReply('not json at all');
+
+    // Assert
+    expect(parsed.ok).toBe(false);
+    expect(parsed.ok ? [] : parsed.problems).toEqual([expect.stringMatching(/JSON/)]);
+  });
+
+  it('refuses an answer missing its fields, naming each missing field', () => {
+    // Act
+    const parsed = parseReply('{"action":"answer","answer":"x"}');
+
+    // Assert
+    expect(parsed.ok).toBe(false);
+    const problems = parsed.ok ? [] : parsed.problems;
+    for (const field of ['sampleSize', 'caveats', 'evidence', 'ranked']) {
+      expect(problems.some((problem) => problem.includes(field))).toBe(true);
+    }
+  });
+
+  it('refuses an envelope with an unknown action', () => {
+    // Act
+    const parsed = parseReply('{"action":"dance"}');
+
+    // Assert
+    expect(parsed.ok).toBe(false);
+    expect(parsed.ok ? [] : parsed.problems).not.toHaveLength(0);
+  });
+
+  it('refuses a query envelope with empty SQL', () => {
+    // Act
+    const parsed = parseReply('{"action":"query","sql":""}');
+
+    // Assert
+    expect(parsed.ok).toBe(false);
+    expect(hasProblem(parsed.ok ? [] : parsed.problems, 'sql')).toBe(true);
+  });
+
+  it('refuses a ranked entry with a negative n', () => {
+    // Arrange
+    const text = answerReply({ ranked: [{ group: 'Brooklyn', n: -1 }] });
+
+    // Act
+    const parsed = parseReply(text);
+
+    // Assert
+    expect(parsed.ok).toBe(false);
+    expect(hasProblem(parsed.ok ? [] : parsed.problems, 'ranked')).toBe(true);
+  });
+});
+
+describe('checkAnswer: evidence must name queries run this turn', () => {
+  it('refuses a ranked entry when the answer cites nothing: nothing backs it', () => {
+    const check = checkAnswer(answerOf({ evidence: [], ranked: [{ group: 'Brooklyn', n: 15 }] }), [
+      ZONE_Q1,
+    ]);
+
+    expect(check.ok).toBe(false);
+    expect(hasProblem(problemsOf(check), 'Brooklyn', /not in the cited results/)).toBe(true);
+  });
+
+  it('lets thin win when the same group and count are thin in one cited result and thick in another', () => {
+    // Arrange: 4 is thin as a run count and thick as a day count
+    const byRuns = executed('q1', okGuarded([{ day_of_week: 'Fri', n: 4 }], 'n', [0]));
+    const byDays = executed(
+      'q2',
+      okGuarded([{ day_of_week: 'Fri', n_days: 4 }], 'n_days'),
+      'SELECT day_of_week, COUNT(*) AS n_days FROM days GROUP BY day_of_week',
+    );
+
+    // Act
+    const check = checkAnswer(
+      answerOf({ evidence: ['q2', 'q1'], ranked: [{ group: 'Fri', n: 4 }] }),
+      [byRuns, byDays],
+    );
+
+    // Assert
+    expect(check.ok).toBe(false);
+    expect(hasProblem(problemsOf(check), 'Fri', /thin/)).toBe(true);
+  });
+
+  it('unit: an answer citing a query id that never ran is refused back to the model', () => {
+    // Act
+    const check = checkAnswer(answerOf({ evidence: ['q1', 'q9'] }), [ZONE_Q1]);
+
+    // Assert
+    expect(check.ok).toBe(false);
+    expect(hasProblem(problemsOf(check), 'q9', /not run/)).toBe(true);
+    expect(hasProblem(problemsOf(check), 'q1')).toBe(false);
+  });
+
+  it('refuses an answer citing a query that failed', () => {
+    // Act
+    const check = checkAnswer(answerOf({ evidence: ['q2'] }), [ZONE_Q1, FAILED_Q2]);
+
+    // Assert
+    expect(check.ok).toBe(false);
+    expect(hasProblem(problemsOf(check), 'q2', /failed/)).toBe(true);
+  });
+
+  it('accepts an answer with no evidence (ungrounded is flagged by the chat, not refused)', () => {
+    // Act
+    const check = checkAnswer(answerOf({ evidence: [] }), [ZONE_Q1]);
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('accepts an answer citing only a query that ran and succeeded', () => {
+    // Act
+    const check = checkAnswer(answerOf({ evidence: ['q1'] }), [ZONE_Q1, FAILED_Q2]);
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+});
+
+describe('checkAnswer: ranked groups must be thick rows of the cited results', () => {
+  it('unit: an answer ranking a group the tool marked thin is refused back to the model', () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({ evidence: ['q1'], ranked: [{ group: 'Astoria', n: 4 }] }),
+      [ZONE_Q1],
+    );
+
+    // Assert
+    expect(check.ok).toBe(false);
+    expect(hasProblem(problemsOf(check), 'Astoria', /thin/)).toBe(true);
+  });
+
+  it('accepts ranking a thick group whose label and n match a cited row', () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({ evidence: ['q1'], ranked: [{ group: 'Brooklyn', n: 15 }] }),
+      [ZONE_Q1],
+    );
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('unit: a ranked entry whose group or n is not in the cited results is refused', () => {
+    // Act
+    const unknownGroup = checkAnswer(
+      answerOf({ evidence: ['q1'], ranked: [{ group: 'Queens', n: 15 }] }),
+      [ZONE_Q1],
+    );
+    const wrongN = checkAnswer(
+      answerOf({ evidence: ['q1'], ranked: [{ group: 'Brooklyn', n: 14 }] }),
+      [ZONE_Q1],
+    );
+
+    // Assert
+    expect(hasProblem(problemsOf(unknownGroup), 'Queens', /not in the cited results/)).toBe(true);
+    expect(wrongN.ok).toBe(false);
+    expect(hasProblem(problemsOf(wrongN), 'Brooklyn', /not in the cited results/)).toBe(true);
+  });
+
+  it('refuses a ranked entry backed only by a query that ran but is not cited', () => {
+    // Arrange: q1 holds the Brooklyn row, but the answer cites only q3
+    const q3 = executed('q3', okGuarded([{ n: 61 }], 'n'), COUNT_SQL);
+
+    // Act
+    const check = checkAnswer(
+      answerOf({ evidence: ['q3'], ranked: [{ group: 'Brooklyn', n: 15 }] }),
+      [ZONE_Q1, q3],
+    );
+
+    // Assert
+    expect(check.ok).toBe(false);
+    expect(hasProblem(problemsOf(check), 'Brooklyn', /not in the cited results/)).toBe(true);
+  });
+
+  it('refuses ranking from a plain row listing, which carries no count column', () => {
+    // Arrange: a non-aggregate result - the guard set countColumn null
+    const listing = executed(
+      'q1',
+      okGuarded(
+        [
+          { dropoff_zone: 'Brooklyn', n: 15 },
+          { dropoff_zone: 'Astoria', n: 9 },
+        ],
+        null,
+      ),
+      'SELECT dropoff_zone, run_id AS n FROM runs',
+    );
+
+    // Act
+    const check = checkAnswer(
+      answerOf({ evidence: ['q1'], ranked: [{ group: 'Brooklyn', n: 15 }] }),
+      [listing],
+    );
+
+    // Assert
+    expect(check.ok).toBe(false);
+    expect(hasProblem(problemsOf(check), 'Brooklyn')).toBe(true);
+  });
+
+  it('accepts ranking the NULL zone as the unknown group when it is thick', () => {
+    // Arrange
+    const zones = executed(
+      'q1',
+      okGuarded(
+        [
+          { dropoff_zone: 'Brooklyn', n: 17 },
+          { dropoff_zone: null, n: 10 },
+        ],
+        'n',
+      ),
+    );
+
+    // Act
+    const check = checkAnswer(answerOf({ evidence: ['q1'], ranked: [{ group: null, n: 10 }] }), [
+      zones,
+    ]);
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('matches a numeric group label, such as an hour of day', () => {
+    // Arrange
+    const hours = executed(
+      'q1',
+      okGuarded([{ start_hour: 17, n: 6, avg_cents: 1500 }], 'n'),
+      'SELECT start_hour, COUNT(*) AS n, AVG(total_cents) AS avg_cents FROM runs GROUP BY start_hour',
+    );
+
+    // Act
+    const check = checkAnswer(answerOf({ evidence: ['q1'], ranked: [{ group: 17, n: 6 }] }), [
+      hours,
+    ]);
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('reads the group from the first column that is not the count column', () => {
+    // Arrange: the count column comes first, the zone second
+    const zones = executed(
+      'q1',
+      okGuarded([{ n: 12, dropoff_zone: 'Brooklyn' }], 'n', [], ['n', 'dropoff_zone']),
+      'SELECT COUNT(*) AS n, dropoff_zone FROM runs GROUP BY dropoff_zone',
+    );
+
+    // Act
+    const check = checkAnswer(
+      answerOf({ evidence: ['q1'], ranked: [{ group: 'Brooklyn', n: 12 }] }),
+      [zones],
+    );
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('reports every problem at once', () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({
+        evidence: ['q1', 'q9'],
+        ranked: [
+          { group: 'Astoria', n: 4 },
+          { group: 'Queens', n: 15 },
+        ],
+      }),
+      [ZONE_Q1],
+    );
+
+    // Assert
+    const problems = problemsOf(check);
+    expect(hasProblem(problems, 'q9', /not run/)).toBe(true);
+    expect(hasProblem(problems, 'Astoria', /thin/)).toBe(true);
+    expect(hasProblem(problems, 'Queens', /not in the cited results/)).toBe(true);
+  });
+});
+
+describe('buildRetryFeedback and renderToolResult', () => {
+  it('feedback lists every problem and restates both envelope actions', () => {
+    // Arrange
+    const problems = ['evidence q9 was not run this turn', 'ranked Astoria is thin'];
+
+    // Act
+    const feedback = buildRetryFeedback(problems);
+
+    // Assert
+    for (const problem of problems) expect(feedback).toContain(problem);
+    expect(feedback).toMatch(/query/);
+    expect(feedback).toMatch(/answer/);
+  });
+
+  it('renders an ok result as JSON with its id, rows and guard verdict', () => {
+    // Act
+    const rendered: unknown = JSON.parse(renderToolResult(ZONE_Q1));
+
+    // Assert
+    expect(rendered).toMatchObject({
+      id: 'q1',
+      columns: ['dropoff_zone', 'n', 'avg_cents'],
+      rows: [
+        { dropoff_zone: 'Brooklyn', n: 15, avg_cents: 1450 },
+        { dropoff_zone: 'Astoria', n: 4, avg_cents: 1900 },
+      ],
+      truncated: false,
+      note: null,
+      countColumn: 'n',
+      thinRows: [1],
+    });
+  });
+
+  it('renders a failed result as JSON with its id, kind and message', () => {
+    // Act
+    const rendered: unknown = JSON.parse(renderToolResult(FAILED_Q2));
+
+    // Assert
+    expect(rendered).toMatchObject({
+      id: 'q2',
+      kind: 'sql-error',
+      message: 'no such column: nope',
+    });
+  });
+});
+
+describe('runTurn', () => {
+  it('lets a provider error propagate unchanged and uncounted', async () => {
+    // Arrange: an adapter that fails the way the xAI client does
+    const failing: LlmAdapter = {
+      complete: () => Promise.reject(new LlmError('api', 'xAI is down')),
+    };
+
+    // Act + Assert
+    await expect(runTurn(turn(failing))).rejects.toThrow(LlmError);
+    await expect(runTurn(turn(failing))).rejects.toThrow('xAI is down');
+  });
+
+  const SYSTEM = 'You answer the driver from his own data.';
+  const QUESTION = 'Where do my runs end most often?';
+  let db: QueryDb;
+
+  beforeAll(async () => {
+    db = openQueryDb(buildDataset([await loadGoldenSource()]));
+  });
+
+  afterAll(() => {
+    db.close();
+  });
+
+  function turn(adapter: LlmAdapter, overrides: Partial<TurnOptions> = {}): TurnOptions {
+    return { adapter, db, system: SYSTEM, history: [], question: QUESTION, ...overrides };
+  }
+
+  async function turnErrorOf(promise: Promise<unknown>): Promise<TurnError> {
+    const error: unknown = await promise.then(
+      () => new Error('expected the turn to fail'),
+      (rejection: unknown) => rejection,
+    );
+    expect(error).toBeInstanceOf(TurnError);
+    return error as TurnError;
+  }
+
+  function callMessages(adapter: ScriptedAdapter, index: number): readonly AdapterMessage[] {
+    const call = adapter.calls[index];
+    if (call === undefined) throw new Error(`no adapter call ${String(index)}`);
+    return call.messages;
+  }
+
+  function lastText(messages: readonly AdapterMessage[]): string {
+    return messages.at(-1)?.text ?? '';
+  }
+
+  it('unit: a malformed reply is retried with the field errors, then fails loudly at the attempt limit', async () => {
+    // Arrange
+    const replies = ['not json 1', 'not json 2', 'not json 3'];
+    const adapter = new ScriptedAdapter(replies);
+
+    // Act
+    const error = await turnErrorOf(runTurn(turn(adapter)));
+
+    // Assert
+    expect(error.attempts).toBe(3);
+    expect(error.message).toMatch(/3 attempts/);
+    expect(error.message).toMatch(/JSON/);
+    expect(error.problems.some((problem) => /JSON/.test(problem))).toBe(true);
+    expect(adapter.calls).toHaveLength(3);
+    expect(adapter.calls.every((call) => call.system === SYSTEM)).toBe(true);
+    const third = callMessages(adapter, 2);
+    expect(third[0]).toEqual({ role: 'user', text: QUESTION });
+    expect(third).toHaveLength(5);
+    expect(third.at(-2)).toEqual({ role: 'assistant', text: 'not json 2' });
+    expect(third.at(-1)?.role).toBe('user');
+    expect(lastText(third)).toMatch(/JSON/);
+  });
+
+  it('fails after one call when maxAttempts is 1', async () => {
+    // Arrange
+    const adapter = new ScriptedAdapter(['not json 1', 'not json 2']);
+
+    // Act
+    const error = await turnErrorOf(runTurn(turn(adapter, { maxAttempts: 1 })));
+
+    // Assert
+    expect(error.attempts).toBe(1);
+    expect(adapter.calls).toHaveLength(1);
+  });
+
+  it('runs the queries, feeds each result back, and returns the grounded answer', async () => {
+    // Arrange
+    const history: AdapterMessage[] = [
+      { role: 'user', text: 'earlier question' },
+      { role: 'assistant', text: 'earlier answer' },
+    ];
+    const answer = answerOf({
+      evidence: ['q1', 'q2'],
+      ranked: [{ group: 'Brooklyn', n: 17 }],
+      sampleSize: '61 runs',
+      caveats: ['one week'],
+    });
+    const replies = [queryReply(ZONE_SQL), queryReply(COUNT_SQL), JSON.stringify(answer)];
+    const adapter = new ScriptedAdapter(replies);
+
+    // Act
+    const outcome = await runTurn(turn(adapter, { history }));
+
+    // Assert: the outcome
+    expect(outcome.answer).toEqual(answer);
+    expect(outcome.rejectedReplies).toBe(0);
+    expect(outcome.queries.map((query) => query.id)).toEqual(['q1', 'q2']);
+    expect(outcome.queries.map((query) => query.sql)).toEqual([ZONE_SQL, COUNT_SQL]);
+    expect(outcome.queries.every((query) => query.result.ok)).toBe(true);
+
+    // Assert: the conversation the model saw
+    expect(adapter.calls).toHaveLength(3);
+    for (const call of adapter.calls) expect(call.messages.slice(0, 2)).toEqual(history);
+    const third = callMessages(adapter, 2).slice(2);
+    expect(third.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'user',
+      'assistant',
+      'user',
+    ]);
+    expect(third[0]?.text).toBe(QUESTION);
+    expect(third[1]?.text).toBe(replies[0]);
+    expect(third[3]?.text).toBe(replies[1]);
+    const [q1, q2] = outcome.queries;
+    if (q1 === undefined || q2 === undefined) throw new Error('two queries expected');
+    expect(third[2]?.text).toBe(renderToolResult(q1));
+    expect(third[4]?.text).toBe(renderToolResult(q2));
+    const q1Result: unknown = JSON.parse(third[2]?.text ?? '');
+    expect(q1Result).toMatchObject({ id: 'q1' });
+    expect((q1Result as { rows: unknown[] }).rows).toContainEqual({
+      dropoff_zone: 'Brooklyn',
+      n: 17,
+    });
+    expect(JSON.parse(third[4]?.text ?? '')).toMatchObject({ id: 'q2', rows: [{ n: 61 }] });
+  });
+
+  it('numbers query ids from firstQueryNumber, so ids stay unique across the session', async () => {
+    // Arrange
+    const adapter = new ScriptedAdapter([
+      queryReply(ZONE_SQL),
+      queryReply(COUNT_SQL),
+      answerReply({ evidence: ['q5', 'q6'], ranked: [{ group: 'Brooklyn', n: 17 }] }),
+    ]);
+
+    // Act
+    const outcome = await runTurn(turn(adapter, { firstQueryNumber: 5 }));
+
+    // Assert
+    expect(outcome.queries.map((query) => query.id)).toEqual(['q5', 'q6']);
+    expect(outcome.rejectedReplies).toBe(0);
+  });
+
+  it('refuses an answer ranking a thin golden zone, then accepts the corrected answer', async () => {
+    // Arrange: in golden, Flushing has 4 runs (thin), Astoria 5 (not thin)
+    const thinAnswer = answerReply({ evidence: ['q1'], ranked: [{ group: 'Flushing', n: 4 }] });
+    const corrected = answerReply({ evidence: ['q1'], ranked: [] });
+    const adapter = new ScriptedAdapter([queryReply(ZONE_SQL), thinAnswer, corrected]);
+
+    // Act
+    const outcome = await runTurn(turn(adapter));
+
+    // Assert
+    expect(outcome.rejectedReplies).toBe(1);
+    expect(outcome.answer.ranked).toEqual([]);
+    expect(adapter.calls).toHaveLength(3);
+    const third = callMessages(adapter, 2);
+    expect(third.at(-2)).toEqual({ role: 'assistant', text: thinAnswer });
+    expect(lastText(third)).toContain('Flushing');
+    expect(lastText(third)).toMatch(/thin/);
+  });
+
+  it('feeds a failed query back as its result without counting it as a rejected reply', async () => {
+    // Arrange: maxAttempts 2 - had the failed query counted, the refused
+    // answer would exhaust the attempts and the turn would throw
+    const adapter = new ScriptedAdapter([
+      queryReply(FAILING_SQL),
+      answerReply({ evidence: ['q1'] }),
+      answerReply({ evidence: [] }),
+    ]);
+
+    // Act
+    const outcome = await runTurn(turn(adapter, { maxAttempts: 2 }));
+
+    // Assert
+    expect(outcome.rejectedReplies).toBe(1);
+    expect(outcome.answer.evidence).toEqual([]);
+    expect(outcome.queries).toHaveLength(1);
+    expect(outcome.queries[0]?.result.ok).toBe(false);
+    const second = callMessages(adapter, 1);
+    expect(second.at(-1)?.role).toBe('user');
+    expect(lastText(second)).toContain('sql-error');
+    expect(lastText(second)).toContain('nope');
+    expect(lastText(callMessages(adapter, 2))).toMatch(/failed/);
+  });
+
+  it('refuses a query past the per-turn budget, then accepts the answer', async () => {
+    // Arrange
+    const adapter = new ScriptedAdapter([
+      queryReply(ZONE_SQL),
+      queryReply(COUNT_SQL),
+      queryReply('SELECT COUNT(*) AS n_days FROM days'),
+      answerReply({ evidence: ['q1', 'q2'] }),
+    ]);
+
+    // Act
+    const outcome = await runTurn(turn(adapter, { maxQueries: 2 }));
+
+    // Assert
+    expect(outcome.queries.map((query) => query.id)).toEqual(['q1', 'q2']);
+    expect(outcome.rejectedReplies).toBe(1);
+    expect(adapter.calls).toHaveLength(4);
+    expect(lastText(callMessages(adapter, 3))).toMatch(/budget|2 queries/i);
+  });
+});
