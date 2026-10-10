@@ -69,7 +69,7 @@ export const ENVELOPE_CONTRACT = [
   'Reply with exactly one JSON object and nothing else.',
   'To run a query: {"action":"query","sql":"<one SELECT statement>"}.',
   'To answer: {"action":"answer","answer":"<text for the driver>","sampleSize":"<how many runs or days the answer rests on>","caveats":["<each caveat>"],"evidence":["<id of every query of THIS turn the answer rests on, e.g. q1>"],"ranked":[{"group":<the value in a cited result\'s first column that is not n or n_days, exactly as shown: numbers unquoted, null for NULL>,"n":<that row\'s n or n_days>}]}.',
-  'ranked lists the groups you call best, worst, or in order, in rank order; leave it empty when you rank nothing. A group the tool marked thin may be reported but never ranked.',
+  "ranked lists the groups you call best, worst, or in order, in rank order; leave it empty when you rank nothing. group is the value of the FIRST non-count column of a row in a cited aggregate result, with its type kept (a number stays a number), and n is that row's n or n_days; put the group column first in your SELECT. A group the tool marked thin may be reported but never ranked.",
 ].join(' ');
 
 // --- parsing ---
