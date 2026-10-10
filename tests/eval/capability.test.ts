@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ScriptedAdapter } from '../agent/scriptedAdapter.js';
 import { loadGoldenSource } from '../agent/goldenSource.js';
-import { LlmError, type AdapterMessage, type LlmAdapter } from '../../src/llm/adapter.js';
+import { LlmError, type LlmAdapter } from '../../src/llm/adapter.js';
 import { buildDataset } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
 import type { GuardedResult } from '../../src/agent/sampleSize.js';
@@ -27,23 +28,6 @@ import {
 // is a markdown report the driver grades by hand (the verdict starts
 // pending). Here the model is a scripted double and the data is golden -
 // never ./data, never the network.
-
-// Adapter double: replays a script of replies (an Error entry rejects that
-// call) and records every call.
-class ScriptedAdapter implements LlmAdapter {
-  readonly calls: { system: string; messages: readonly AdapterMessage[] }[] = [];
-
-  constructor(private readonly responses: readonly (string | Error)[]) {}
-
-  complete(system: string, messages: readonly AdapterMessage[]): Promise<string> {
-    this.calls.push({ system, messages: [...messages] });
-    const reply = this.responses[this.calls.length - 1];
-    if (reply === undefined) {
-      return Promise.reject(new Error('scripted adapter ran out of replies'));
-    }
-    return reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply);
-  }
-}
 
 const SYSTEM = 'You answer the driver from his own data.';
 const MODEL = 'grok-4.6';

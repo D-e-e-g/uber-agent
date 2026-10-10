@@ -8,10 +8,13 @@ import { buildDataset, type Dataset, type DatasetSource } from './dataset.js';
 import { buildSystemPrompt } from './prompts.js';
 import { openQueryDb, type QueryDb } from './queryDb.js';
 
-// The chat command: load every --data dir, build the read model, open the
-// read-only database, print the startup banner, run the session, close.
-// cli.ts only parses the arguments and builds the adapter (first, so a
-// missing key refuses before any file is read).
+// The read-model entry shared by the commands that query it (chat here,
+// eval-capability in src/eval/capabilityCommand.ts, the golden loader in
+// tests): a --data dir as a dataset source, and the sequence every command
+// repeats - load every dir, build the read model, open the read-only
+// database, close it whatever happens. The chat command itself is the last
+// function. cli.ts only parses the arguments and builds the adapter (first,
+// so a missing key refuses before any file is read).
 
 /** One --data dir: the label is the path as typed, for the banner and
  * refusals; the dir is where it is loaded from. */

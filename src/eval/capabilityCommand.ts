@@ -3,7 +3,7 @@ import path from 'node:path';
 import { withDatasetDb, type DataDirArg } from '../agent/chatCommand.js';
 import { buildSystemPrompt } from '../agent/prompts.js';
 import type { LlmAdapter } from '../llm/adapter.js';
-import { renderCapabilityReport, runCapabilityEval, type QuestionRun } from './capability.js';
+import { renderCapabilityReport, runCapabilityEval, verdictOf } from './capability.js';
 
 // The eval-capability command: the real run of the 10 questions through the
 // configured model, the transcript to the agent workspace. cli.ts parses the
@@ -17,11 +17,6 @@ export interface CapabilityCommandOptions {
   readonly adapter: LlmAdapter;
   readonly model: string;
   readonly print: (line: string) => void;
-}
-
-function verdictOf(question: QuestionRun): string {
-  if (question.outcome === null) return `ERROR (${question.error?.kind ?? 'harness'})`;
-  return question.checks.every((check) => check.pass) ? 'PASS' : 'FAIL';
 }
 
 /** Returns whether every question answered and every mechanical check passed. */

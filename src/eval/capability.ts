@@ -298,6 +298,12 @@ async function askQuestion(
   }
 }
 
+/** One word per question for the console and the transcript header. */
+export function verdictOf(run: QuestionRun): string {
+  if (run.outcome === null) return `ERROR (${run.error?.kind ?? 'harness'})`;
+  return questionPassed(run) ? 'PASS' : 'FAIL';
+}
+
 function questionPassed(run: QuestionRun): boolean {
   return run.outcome !== null && run.checks.every((check) => check.pass);
 }

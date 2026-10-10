@@ -160,7 +160,7 @@ const USAGE = [
   '       node dist/cli.js show-cache [captures-dir] [--cache <cache-dir>]',
   '       node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]',
   '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data and golden)',
-  '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]',
+  '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (same --data default as chat)',
 ].join('\n');
 
 const KNOWN_COMMANDS = [
@@ -248,6 +248,8 @@ function parseEvalCapabilityArgs(rest: readonly string[]): ParsedArgs {
   const [report] = reports;
   const reportPath = report === undefined ? DEFAULT_CAPABILITY_REPORT : path.resolve(report);
   // The transcript holds the driver's real numbers: never inside the repo.
+  // Anchored on the working directory like every other dir default here;
+  // the commands are run from the repo root.
   if (isSameOrInside(reportPath, path.resolve('.'))) {
     throw new Error(
       `--report ${reportPath} is inside the repo; the transcript belongs in the agent workspace`,

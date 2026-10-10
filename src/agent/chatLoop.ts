@@ -171,7 +171,7 @@ export const UNGROUNDED_LINE = 'UNGROUNDED: no query backs this answer';
 const PROMPT = '> ';
 const EXIT_COMMAND = 'exit';
 
-export function oneLine(sql: string): string {
+function oneLine(sql: string): string {
   return stripControlCharacters(sql.replace(/\s+/g, ' ')).trim();
 }
 

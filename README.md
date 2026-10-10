@@ -32,8 +32,8 @@ node dist/cli.js eval-golden [captures-dir] [--data <data-dir>] [--cache <cache-
 node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]
 node dist/cli.js show-cache [captures-dir] [--cache <cache-dir>]
 node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]
-node dist/cli.js chat [--data <data-dir>]...
-node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]
+node dist/cli.js chat [--data <data-dir>]...   (default: ./data and golden)
+node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (same --data default as chat)
 ```
 
 - `ingest`: extract a week of screenshots, assemble runs, days and the week,
@@ -52,9 +52,10 @@ node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]
   groups, and prints each answer with its sample size, caveats and the
   queries it rests on. `exit` or end of input ends the session. Nothing is
   remembered across sessions.
-- `eval-capability`: the 10 questions of `prds/capability-test.md`, each in a
-  fresh session, with the harness's mechanical checks per answer and a
-  transcript for the driver to grade. The transcript defaults to the agent
+- `eval-capability`: the 10 questions of
+  `../uber-agent-workspace/prds/capability-test.md`, each in a fresh session
+  over the same `--data` dirs as `chat`, with the harness's mechanical checks
+  per answer and a transcript for the driver to grade. The transcript defaults to the agent
   workspace (`../uber-agent-workspace/reports/m4-capability-run.md`) because
   it holds real earnings numbers; it never belongs in this repo. This is a
   paid run: about one model call per query plus one per answer.
@@ -65,7 +66,8 @@ Screenshots and model output are untrusted. The reconcile gate decides what
 lands in the store; the CSVs on the far side are trusted. In chat, the model
 proposes queries and answers; the harness runs the SQL read-only, refuses an
 answer that cites a query it never ran or ranks a group the data cannot
-support, and prints what it refused.
+support, and sends the refusal back to the model; when the model never
+produces an accepted answer, the turn fails and the reasons are printed.
 
 ## Development
 
