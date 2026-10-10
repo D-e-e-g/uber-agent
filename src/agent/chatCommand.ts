@@ -4,9 +4,9 @@ import { loadDataStore } from '../store/csv.js';
 import { loadWeather } from '../store/weather.js';
 import { buildBanner } from './banner.js';
 import { runChat } from './chatLoop.js';
-import { buildDataset, type DatasetSource } from './dataset.js';
+import { buildDataset, type Dataset, type DatasetSource } from './dataset.js';
 import { buildSystemPrompt } from './prompts.js';
-import { openQueryDb } from './queryDb.js';
+import { openQueryDb, type QueryDb } from './queryDb.js';
 
 // The chat command: load every --data dir, build the read model, open the
 // read-only database, print the startup banner, run the session, close.
@@ -38,20 +38,31 @@ function loadSource(arg: DataDirArg): Promise<DatasetSource> {
   return loadDatasetSource(arg.label, arg.dir);
 }
 
-export async function runChatCommand(options: ChatCommandOptions): Promise<void> {
-  const sources = await Promise.all(options.dataDirs.map(loadSource));
+/** Load every --data dir, build the read model, open the read-only
+ * database for `use`, and close it whatever happens. */
+export async function withDatasetDb<T>(
+  dataDirs: readonly DataDirArg[],
+  use: (db: QueryDb, dataset: Dataset) => Promise<T>,
+): Promise<T> {
+  const sources = await Promise.all(dataDirs.map(loadSource));
   const dataset = buildDataset(sources);
   const db = openQueryDb(dataset);
   try {
-    await runChat({
+    return await use(db, dataset);
+  } finally {
+    db.close();
+  }
+}
+
+export function runChatCommand(options: ChatCommandOptions): Promise<void> {
+  return withDatasetDb(options.dataDirs, (db, dataset) =>
+    runChat({
       adapter: options.adapter,
       db,
       system: buildSystemPrompt(),
       input: options.input,
       output: options.output,
       startupBanner: buildBanner({ labels: options.dataDirs.map((arg) => arg.label), dataset }),
-    });
-  } finally {
-    db.close();
-  }
+    }),
+  );
 }
