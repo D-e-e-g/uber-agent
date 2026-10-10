@@ -24,13 +24,18 @@ interface CliResult {
   stderr: string;
 }
 
-/** Spawn the built CLI and capture its exit code instead of throwing on it. */
-async function runCli(args: readonly string[], env: NodeJS.ProcessEnv): Promise<CliResult> {
+/** Spawn the built CLI and capture its exit code instead of throwing on it.
+ * stdin receives stdinText and is then closed, so a command that reads it
+ * (chat) sees EOF instead of waiting forever. */
+async function runCli(
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  stdinText = '',
+): Promise<CliResult> {
   try {
-    const { stdout, stderr } = await execFileAsync('node', [CLI_PATH, ...args], {
-      cwd: REPO_ROOT,
-      env,
-    });
+    const running = execFileAsync('node', [CLI_PATH, ...args], { cwd: REPO_ROOT, env });
+    running.child.stdin?.end(stdinText);
+    const { stdout, stderr } = await running;
     return { code: 0, stdout, stderr };
   } catch (error: unknown) {
     const failure = error as { code?: number | string; stdout?: string; stderr?: string };
@@ -55,12 +60,13 @@ function keylessEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-describe('cli subprocess E2E', () => {
-  beforeAll(async () => {
-    // Build the real artifact under test; dist/ may be stale or absent.
-    await execFileAsync('npx', ['tsc', '-p', 'tsconfig.build.json'], { cwd: REPO_ROOT });
-  }, BUILD_TIMEOUT_MS);
+// Build the real artifact under test once for every describe below; dist/
+// may be stale or absent.
+beforeAll(async () => {
+  await execFileAsync('npx', ['tsc', '-p', 'tsconfig.build.json'], { cwd: REPO_ROOT });
+}, BUILD_TIMEOUT_MS);
 
+describe('cli subprocess E2E', () => {
   it('exits 1 and prints usage on stderr for an unknown command', async () => {
     // Act
     const result = await runCli(['frobnicate'], keylessEnv());
@@ -180,5 +186,88 @@ describe('cli subprocess E2E', () => {
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
     expect(result.stdout).toContain('0/1 files have cache entries.');
+  });
+});
+
+describe('chat command', () => {
+  /** A key that is present but never used: stdin closes before any turn, so
+   * no request is ever sent. */
+  function placeholderKeyEnv(): NodeJS.ProcessEnv {
+    return { ...keylessEnv(), XAI_API_KEY: 'placeholder' };
+  }
+
+  it('a missing API key refuses with the env var named', async () => {
+    // Act - the default model is grok-4.6, so the key is XAI_API_KEY
+    const result = await runCli(['chat', '--data', 'golden'], keylessEnv());
+
+    // Assert - refused before any store is loaded
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('XAI_API_KEY');
+    expect(result.stdout).not.toContain('Loaded:');
+  });
+
+  it('chat over golden prints the startup banner and ends cleanly at EOF', async () => {
+    // Act
+    const result = await runCli(['chat', '--data', 'golden'], placeholderKeyEnv());
+
+    // Assert
+    expect(result.stderr).toBe('');
+    expect(result.code).toBe(0);
+    expect(result.stdout).toMatch(/^Loaded: .*golden/m);
+    expect(result.stdout).toContain('Runs: 61 (48 completed, 13 cancels)');
+    expect(result.stdout).toContain('Worked days: 6, 2026-06-02 to 2026-06-07');
+    expect(result.stdout).toContain('> ');
+    expect(result.stdout.indexOf('Loaded:')).toBeLessThan(result.stdout.indexOf('> '));
+  });
+
+  it('chat exits on the exit line', async () => {
+    // Act
+    const result = await runCli(['chat', '--data', 'golden'], placeholderKeyEnv(), 'exit\n');
+
+    // Assert
+    expect(result.code).toBe(0);
+    expect(result.stdout).not.toContain('error:');
+    expect(result.stderr).not.toContain('error:');
+  });
+
+  it('chat reads every --data dir, in the order given', async () => {
+    // Arrange - an empty dir holds no store files: an empty source
+    const emptyDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-chat-empty-'));
+
+    // Act
+    const result = await runCli(
+      ['chat', '--data', 'golden', '--data', emptyDir],
+      placeholderKeyEnv(),
+    );
+
+    // Assert
+    expect(result.code).toBe(0);
+    const loaded = result.stdout.split('\n').find((line) => line.startsWith('Loaded:')) ?? '';
+    expect(loaded).toMatch(/golden, .*uber-agent-e2e-chat-empty-/);
+    expect(result.stdout).toContain('Runs: 61 (48 completed, 13 cancels)');
+  });
+
+  it('chat refuses a --data dir given twice, before any turn', async () => {
+    // Act
+    const result = await runCli(
+      ['chat', '--data', 'golden', '--data', 'golden'],
+      placeholderKeyEnv(),
+    );
+
+    // Assert - buildDataset refuses an earnings day held by two sources
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('is in both');
+    expect(result.stdout).not.toContain('Loaded:');
+  });
+
+  it('chat with an unknown flag exits 1 with usage, and usage names the chat command', async () => {
+    // Act
+    const bogus = await runCli(['chat', '--bogus'], keylessEnv());
+    const unknown = await runCli(['frobnicate'], keylessEnv());
+
+    // Assert
+    expect(bogus.code).toBe(1);
+    expect(bogus.stderr).toContain('usage');
+    expect(unknown.stderr).toContain('node dist/cli.js chat [--data <data-dir>]');
   });
 });

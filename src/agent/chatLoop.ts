@@ -1,4 +1,6 @@
-import type { AdapterMessage, LlmAdapter } from '../llm/adapter.js';
+import { createInterface } from 'node:readline';
+import type { Readable, Writable } from 'node:stream';
+import { LlmError, type AdapterMessage, type LlmAdapter } from '../llm/adapter.js';
 import {
   MAX_QUERIES_PER_TURN,
   MAX_REPLY_ATTEMPTS,
@@ -6,14 +8,16 @@ import {
   checkAnswer,
   parseReply,
   renderToolResult,
+  stripControlCharacters,
   type AnswerEnvelope,
   type ExecutedQuery,
 } from './protocol.js';
 import type { QueryDb } from './queryDb.js';
 import { guardSampleSize } from './sampleSize.js';
 
-// One turn of the chat: the model and the query tool go back and forth until
-// the model answers or the turn runs out of patience. Mirrors the extraction
+// The chat: a session of turns over one read-only database. One turn is the
+// model and the query tool going back and forth until the model answers or
+// the turn runs out of patience. Mirrors the extraction
 // retry loop: every reply is replayed as an assistant turn, and what the
 // harness has to say about it (a tool result or a refusal) follows as a
 // user turn, so the model sees its own history.
@@ -27,7 +31,19 @@ import { guardSampleSize } from './sampleSize.js';
 //   its failure goes back as the tool result and costs no attempt.
 // - query budget: the most queries one turn may run (MAX_QUERIES_PER_TURN).
 // - query id: `q<number>`, numbered from firstQueryNumber so ids stay unique
-//   across a session (an answer may cite only its own turn's queries).
+//   across a session (an answer may cite only its own turn's queries). A
+//   provider error loses its turn's queries, so the next turn may reuse
+//   their numbers; harmless, since evidence never reaches across turns.
+// - session memory: each finished turn is carried forward as the question
+//   and the answer envelope plus the SQL of the queries it cited - never
+//   result rows - so follow-ups resolve and each carried turn is small (the
+//   session itself is unbounded; MVP). Nothing is written to disk; a new
+//   process starts empty.
+// - ungrounded line: the line an answer citing no query is printed under.
+// - startup banner: what was loaded, printed once before the first prompt.
+// Every model-written string is stripped of control characters before it
+// reaches the terminal: the model proposes text, the harness decides what
+// the terminal sees.
 
 export interface TurnOptions {
   readonly adapter: LlmAdapter;
@@ -51,12 +67,15 @@ export interface TurnOutcome {
 export class TurnError extends Error {
   readonly attempts: number;
   readonly problems: readonly string[];
+  /** The queries the turn ran before giving up, so their ids stay spent. */
+  readonly queries: readonly ExecutedQuery[];
 
-  constructor(attempts: number, problems: readonly string[]) {
+  constructor(attempts: number, problems: readonly string[], queries: readonly ExecutedQuery[]) {
     super(`no accepted answer after ${String(attempts)} attempts: ${problems.join('; ')}`);
     this.name = 'TurnError';
     this.attempts = attempts;
     this.problems = problems;
+    this.queries = queries;
   }
 }
 
@@ -143,5 +162,155 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
     }
     state = advance(state, reply, verdict);
   }
-  throw new TurnError(state.rejected, state.lastProblems);
+  throw new TurnError(state.rejected, state.lastProblems, state.queries);
+}
+
+// --- rendering ---
+
+export const UNGROUNDED_LINE = 'UNGROUNDED: no query backs this answer';
+const PROMPT = '> ';
+const EXIT_COMMAND = 'exit';
+
+function oneLine(sql: string): string {
+  return stripControlCharacters(sql.replace(/\s+/g, ' ')).trim();
+}
+
+function rowCountOf(count: number): string {
+  return `${String(count)} ${count === 1 ? 'row' : 'rows'}`;
+}
+
+/** The evidence footer line of one cited query: id, row count, the guard's
+ * verdicts (truncated, thin rows by 1-based position), and the SQL. */
+function evidenceLineOf(query: ExecutedQuery): string {
+  const { id, result } = query;
+  if (!result.ok) return `${id} failed: ${stripControlCharacters(result.message)}`;
+  const notes = [rowCountOf(result.rows.length)];
+  if (result.truncated) notes.push('truncated');
+  if (result.thinRows.length > 0) {
+    notes.push(`thin: ${result.thinRows.map((index) => String(index + 1)).join(', ')}`);
+  }
+  return `${id} (${notes.join(', ')}): ${oneLine(query.sql)}`;
+}
+
+function citedQueriesOf(outcome: TurnOutcome): ExecutedQuery[] {
+  return outcome.answer.evidence.flatMap((id) => {
+    const query = outcome.queries.find((candidate) => candidate.id === id);
+    return query === undefined ? [] : [query];
+  });
+}
+
+function rankedLabelOf(group: string | number | null): string {
+  return group === null ? 'not known (NULL)' : stripControlCharacters(String(group));
+}
+
+/** The answer as the driver reads it: banner line when ungrounded, the
+ * text, the sample size, the caveats, the evidence footer, the ranking. */
+export function renderAnswer(outcome: TurnOutcome): string {
+  const { answer } = outcome;
+  const cited = citedQueriesOf(outcome);
+  const caveats =
+    answer.caveats.length === 0
+      ? ['Caveats: none']
+      : ['Caveats:', ...answer.caveats.map((caveat) => `- ${stripControlCharacters(caveat)}`)];
+  const evidence =
+    cited.length === 0 ? ['Evidence: none'] : ['Evidence:', ...cited.map(evidenceLineOf)];
+  const ranked =
+    answer.ranked.length === 0
+      ? []
+      : [
+          'Ranked:',
+          ...answer.ranked.map((entry) => `- ${rankedLabelOf(entry.group)} (n ${String(entry.n)})`),
+        ];
+  return [
+    ...(answer.evidence.length === 0 ? [UNGROUNDED_LINE] : []),
+    stripControlCharacters(answer.answer, true),
+    `Sample size: ${stripControlCharacters(answer.sampleSize)}`,
+    ...caveats,
+    ...evidence,
+    ...ranked,
+  ].join('\n');
+}
+
+/** What one finished turn adds to the session history: the question, then
+ * the answer envelope and the SQL it cited - never the result rows. */
+export function carryForward(question: string, outcome: TurnOutcome): readonly AdapterMessage[] {
+  const citedSql = citedQueriesOf(outcome).map((query) => `${query.id}: ${oneLine(query.sql)}`);
+  const envelope = JSON.stringify(outcome.answer);
+  const text = citedSql.length === 0 ? envelope : `${envelope}\n\n${citedSql.join('\n')}`;
+  return [
+    { role: 'user', text: question },
+    { role: 'assistant', text },
+  ];
+}
+
+// --- the session ---
+
+export interface ChatOptions {
+  readonly adapter: LlmAdapter;
+  readonly db: QueryDb;
+  readonly system: string;
+  /** Lines; 'exit' or the end of the stream ends the session. */
+  readonly input: Readable;
+  /** Everything the session prints. */
+  readonly output: Writable;
+  readonly startupBanner?: string;
+}
+
+interface SessionState {
+  readonly history: readonly AdapterMessage[];
+  readonly nextQueryNumber: number;
+}
+
+/** The errors a turn reports and survives; anything else propagates. */
+function isReportedError(error: unknown): error is TurnError | LlmError {
+  return error instanceof TurnError || error instanceof LlmError;
+}
+
+async function askOnce(
+  question: string,
+  state: SessionState,
+  options: ChatOptions,
+): Promise<SessionState> {
+  try {
+    const outcome = await runTurn({
+      adapter: options.adapter,
+      db: options.db,
+      system: options.system,
+      history: state.history,
+      question,
+      firstQueryNumber: state.nextQueryNumber,
+    });
+    options.output.write(`${renderAnswer(outcome)}\n`);
+    return {
+      history: [...state.history, ...carryForward(question, outcome)],
+      nextQueryNumber: state.nextQueryNumber + outcome.queries.length,
+    };
+  } catch (error: unknown) {
+    if (!isReportedError(error)) throw error;
+    options.output.write(`error: ${error.message}\n`);
+    const spent = error instanceof TurnError ? error.queries.length : 0;
+    return { ...state, nextQueryNumber: state.nextQueryNumber + spent };
+  }
+}
+
+/** Run the session to completion: a prompt, a line, a turn, until 'exit' or
+ * the end of input. Provider and turn errors are printed and the loop goes
+ * on; anything else propagates with the input released, never a hang. */
+export async function runChat(options: ChatOptions): Promise<void> {
+  const { input, output } = options;
+  if (options.startupBanner !== undefined) output.write(`${options.startupBanner}\n`);
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  try {
+    let state: SessionState = { history: [], nextQueryNumber: 1 };
+    output.write(PROMPT);
+    for await (const raw of lines) {
+      const line = raw.trim();
+      if (line === EXIT_COMMAND) return;
+      if (line !== '') state = await askOnce(line, state, options);
+      output.write(PROMPT);
+    }
+    output.write('\n');
+  } finally {
+    lines.close();
+  }
 }

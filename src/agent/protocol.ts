@@ -131,11 +131,18 @@ const MAX_QUOTED_MODEL_TEXT = 80;
 // eslint-disable-next-line no-control-regex -- the point is to strip control characters
 const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001f\u007f]/g;
 
-/** Model-written text quoted back into a message: control characters
- * stripped, length bounded, so a hostile value cannot flood or restyle the
- * terminal. */
+/** Model-written text made safe to print: control characters stripped
+ * (ANSI escapes included), newlines kept only when asked, so a hostile
+ * value cannot restyle the terminal. */
+export function stripControlCharacters(text: string, keepNewlines = false): string {
+  const kept = keepNewlines ? text.split('\n') : [text];
+  return kept.map((part) => part.replace(CONTROL_CHARACTER_PATTERN, '')).join('\n');
+}
+
+/** Model-written text quoted back into a message: cleaned and bounded, so
+ * a hostile value cannot flood the feedback either. */
 function quoteModelText(text: string): string {
-  const clean = text.replace(CONTROL_CHARACTER_PATTERN, '');
+  const clean = stripControlCharacters(text);
   return clean.length > MAX_QUOTED_MODEL_TEXT
     ? `${clean.slice(0, MAX_QUOTED_MODEL_TEXT)}...`
     : clean;
