@@ -146,7 +146,7 @@ const SCHEMA_RULES = [
   'gap_to_next_min is negative when the next offer was accepted before this run ended (stacked offers); dead time between runs is MAX(gap_to_next_min, 0), never the raw sum.',
   'Keep queries bounded: no unbounded recursive CTE and no many-way cross join; a query that never finishes cannot be interrupted.',
   'String literals take single quotes (\'EATS Delivery\'); double quotes name a column, so "evening" is an unknown column, not a label.',
-  `Every aggregate or GROUP BY query returns its sample size: COUNT(*) AS ${RUN_COUNT_COLUMN} per group (runs) or COUNT(*) AS ${DAY_COUNT_COLUMN} (days); a row-level listing that uses an aggregate or window adds COUNT(*) OVER () AS ${RUN_COUNT_COLUMN}. Groups under the minimum are reported, never ranked.`,
+  `Every aggregate or GROUP BY query returns its sample size: COUNT(*) AS ${RUN_COUNT_COLUMN} per group (runs) or COUNT(*) AS ${DAY_COUNT_COLUMN} (days); a row-level listing that uses an aggregate or window adds COUNT(*) OVER () AS ${RUN_COUNT_COLUMN}; the tool reads any MAX( or MIN( as an aggregate, the two-argument scalar form included, so a listing using MAX(gap_to_next_min, 0) needs it too. Groups under the minimum are reported, never ranked.`,
 ];
 
 export function columnNamesOf(table: TableSpec<unknown>): readonly string[] {

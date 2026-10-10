@@ -273,9 +273,12 @@ export type ScreenshotExtraction = z.infer<typeof ScreenshotExtractionSchema>;
  * raw multi-line issue dump. Shared by every boundary that rewraps a ZodError
  * with its own context (store row errors, assembly refusals). */
 export function describeZodIssues(error: ZodError): string {
-  return error.issues
-    .map((issue) =>
-      issue.path.length ? `${issue.path.join('.')}: ${issue.message}` : issue.message,
-    )
-    .join('; ');
+  return listZodIssues(error).join('; ');
+}
+
+/** One line per issue, "path: message" (the message alone at the root). */
+export function listZodIssues(error: ZodError): string[] {
+  return error.issues.map((issue) =>
+    issue.path.length ? `${issue.path.join('.')}: ${issue.message}` : issue.message,
+  );
 }

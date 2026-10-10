@@ -1,0 +1,57 @@
+import type { Readable, Writable } from 'node:stream';
+import type { LlmAdapter } from '../llm/adapter.js';
+import { loadDataStore } from '../store/csv.js';
+import { loadWeather } from '../store/weather.js';
+import { buildBanner } from './banner.js';
+import { runChat } from './chatLoop.js';
+import { buildDataset, type DatasetSource } from './dataset.js';
+import { buildSystemPrompt } from './prompts.js';
+import { openQueryDb } from './queryDb.js';
+
+// The chat command: load every --data dir, build the read model, open the
+// read-only database, print the startup banner, run the session, close.
+// cli.ts only parses the arguments and builds the adapter (first, so a
+// missing key refuses before any file is read).
+
+/** One --data dir: the label is the path as typed, for the banner and
+ * refusals; the dir is where it is loaded from. */
+export interface DataDirArg {
+  readonly label: string;
+  readonly dir: string;
+}
+
+export interface ChatCommandOptions {
+  readonly dataDirs: readonly DataDirArg[];
+  readonly adapter: LlmAdapter;
+  readonly input: Readable;
+  readonly output: Writable;
+}
+
+/** One --data dir as a dataset source: its three store CSVs plus its
+ * weather.csv; a missing file is an empty store. */
+export async function loadDatasetSource(label: string, dir: string): Promise<DatasetSource> {
+  const [store, weather] = await Promise.all([loadDataStore(dir), loadWeather(dir)]);
+  return { label, store, weather };
+}
+
+function loadSource(arg: DataDirArg): Promise<DatasetSource> {
+  return loadDatasetSource(arg.label, arg.dir);
+}
+
+export async function runChatCommand(options: ChatCommandOptions): Promise<void> {
+  const sources = await Promise.all(options.dataDirs.map(loadSource));
+  const dataset = buildDataset(sources);
+  const db = openQueryDb(dataset);
+  try {
+    await runChat({
+      adapter: options.adapter,
+      db,
+      system: buildSystemPrompt(),
+      input: options.input,
+      output: options.output,
+      startupBanner: buildBanner({ labels: options.dataDirs.map((arg) => arg.label), dataset }),
+    });
+  } finally {
+    db.close();
+  }
+}

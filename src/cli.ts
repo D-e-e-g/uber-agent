@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { runChatCommand, type DataDirArg } from './agent/chatCommand.js';
 import { loadScreenshots, resolveCaptureTarget } from './captures.js';
 import {
   GOLDEN_CACHE_DIR,
@@ -157,9 +158,17 @@ const USAGE = [
   '       node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]',
   '       node dist/cli.js show-cache [captures-dir] [--cache <cache-dir>]',
   '       node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]',
+  '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data and golden)',
 ].join('\n');
 
-const KNOWN_COMMANDS = ['ingest', 'eval-golden', 'show-cache', 'extract', 'fetch-weather'] as const;
+const KNOWN_COMMANDS = [
+  'ingest',
+  'eval-golden',
+  'show-cache',
+  'extract',
+  'fetch-weather',
+  'chat',
+] as const;
 type KnownCommand = (typeof KNOWN_COMMANDS)[number];
 
 function isKnownCommand(value: string | undefined): value is KnownCommand {
@@ -177,7 +186,26 @@ export type ParsedArgs =
     }
   | { command: 'show-cache'; capturesDir: string; cacheDir: string }
   | { command: 'extract'; targets: readonly string[]; cacheDir: string }
-  | { command: 'fetch-weather'; dataDir: string; range: WeatherDateRange | null };
+  | { command: 'fetch-weather'; dataDir: string; range: WeatherDateRange | null }
+  | { command: 'chat'; dataDirs: readonly DataDirArg[] };
+
+/** chat accepts only repeated --data; with none it reads the live store and
+ * the golden week, in that order (D4). A dir given twice is passed twice
+ * and refused by buildDataset. */
+function parseChatArgs(rest: readonly string[]): ParsedArgs {
+  const dataDirs: DataDirArg[] = [];
+  for (let index = 0; index < rest.length; index += 2) {
+    const flag = rest[index];
+    const value = rest[index + 1];
+    if (flag !== '--data' || value === undefined || value.startsWith('--')) throw new Error(USAGE);
+    dataDirs.push({ label: value, dir: path.resolve(value) });
+  }
+  const defaults: DataDirArg[] = [
+    { label: 'data', dir: path.resolve('data') },
+    { label: 'golden', dir: GOLDEN_DATA_DIR },
+  ];
+  return { command: 'chat', dataDirs: dataDirs.length === 0 ? defaults : dataDirs };
+}
 
 interface ScannedFlags {
   positional: readonly string[];
@@ -269,6 +297,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   if (!isKnownCommand(command)) {
     throw new Error(USAGE);
   }
+  if (command === 'chat') return parseChatArgs(rest);
   const scanned = scanFlags(rest);
   const { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly } = scanned;
   if (command === 'fetch-weather') return parseFetchWeatherArgs(scanned);
@@ -320,6 +349,15 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
 async function main(argv: readonly string[]): Promise<number> {
   try {
     const args = parseArgs(argv);
+    if (args.command === 'chat') {
+      await runChatCommand({
+        dataDirs: args.dataDirs,
+        adapter: createAdapter(LLM_MODEL, process.env),
+        input: process.stdin,
+        output: process.stdout,
+      });
+      return 0;
+    }
     if (args.command === 'show-cache') {
       const result = await showCache({
         capturesDir: args.capturesDir,
