@@ -12,6 +12,7 @@ import {
   runChat,
   type ChatOptions,
   type TurnOutcome,
+  UNGROUNDED_LINE,
 } from '../../src/agent/chatLoop.js';
 import { buildBanner } from '../../src/agent/banner.js';
 
@@ -45,7 +46,6 @@ const SYSTEM = 'You answer the driver from his own data.';
 const ZONE_SQL =
   'SELECT dropoff_zone, COUNT(*) AS n FROM runs GROUP BY dropoff_zone ORDER BY n DESC';
 const COUNT_SQL = 'SELECT COUNT(*) AS n FROM runs';
-const UNGROUNDED_LINE = 'UNGROUNDED: no query backs this answer';
 
 const BASE_ANSWER: AnswerEnvelope = {
   action: 'answer',

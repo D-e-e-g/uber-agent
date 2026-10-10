@@ -475,7 +475,7 @@ describe('buildRetryFeedback and renderToolResult', () => {
       truncated: false,
       note: null,
       countColumn: 'n',
-      thinRows: [1],
+      thinRowPositions: [2],
     });
   });
 

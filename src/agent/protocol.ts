@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { listZodIssues } from '../schemas.js';
 import type { SqlValue } from './queryDb.js';
 import type { GuardedResult } from './sampleSize.js';
+import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from './tables.js';
 
 // The tool protocol (D2): the model replies with one JSON envelope per turn,
 // either a query for the harness to run or an answer for the driver, and the
@@ -30,17 +31,17 @@ export const MAX_REPLY_ATTEMPTS = 3;
 const nonemptyText = z.string().trim().min(1);
 const groupLabel = z.union([z.string(), z.number(), z.null()]);
 
-export const QueryEnvelopeSchema = z.object({
+const QueryEnvelopeSchema = z.object({
   action: z.literal('query'),
   sql: nonemptyText,
 });
 
-export const RankedEntrySchema = z.object({
+const RankedEntrySchema = z.object({
   group: groupLabel,
   n: z.number().int().nonnegative(),
 });
 
-export const AnswerEnvelopeSchema = z.object({
+const AnswerEnvelopeSchema = z.object({
   action: z.literal('answer'),
   answer: nonemptyText,
   sampleSize: nonemptyText,
@@ -49,12 +50,11 @@ export const AnswerEnvelopeSchema = z.object({
   ranked: z.array(RankedEntrySchema),
 });
 
-export const ModelReplySchema = z.discriminatedUnion('action', [
+const ModelReplySchema = z.discriminatedUnion('action', [
   QueryEnvelopeSchema,
   AnswerEnvelopeSchema,
 ]);
 
-export type QueryEnvelope = z.infer<typeof QueryEnvelopeSchema>;
 export type AnswerEnvelope = z.infer<typeof AnswerEnvelopeSchema>;
 export type RankedEntry = z.infer<typeof RankedEntrySchema>;
 export type ModelReply = z.infer<typeof ModelReplySchema>;
@@ -69,7 +69,7 @@ export const ENVELOPE_CONTRACT = [
   'Reply with exactly one JSON object and nothing else.',
   'To run a query: {"action":"query","sql":"<one SELECT statement>"}.',
   'To answer: {"action":"answer","answer":"<text for the driver>","sampleSize":"<how many runs or days the answer rests on>","caveats":["<each caveat>"],"evidence":["<id of every query of THIS turn the answer rests on, e.g. q1>"],"ranked":[{"group":<the value in a cited result\'s first column that is not n or n_days, exactly as shown: numbers unquoted, null for NULL>,"n":<that row\'s n or n_days>}]}.',
-  "ranked lists the groups you call best, worst, or in order, in rank order; leave it empty when you rank nothing. group is the value of the FIRST non-count column of a row in a cited aggregate result, with its type kept (a number stays a number), and n is that row's n or n_days; put the group column first in your SELECT. A group the tool marked thin may be reported but never ranked.",
+  "A tool result names its thin groups by 1-based row position (thinRowPositions) and in its note. ranked lists the groups you call best, worst, or in order, in rank order; leave it empty when you rank nothing. group is the value of the FIRST non-count column of a row in a cited aggregate result, with its type kept (a number stays a number), and n is that row's n or n_days; put the group column first in your SELECT. A group the tool marked thin may be reported but never ranked.",
 ].join(' ');
 
 // --- parsing ---
@@ -155,16 +155,20 @@ function groupLabelOf(value: SqlValue): string {
 
 /** The column a result's groups are read from: its first column that is
  * not the count column; null when the result has no count column. */
-export function groupColumnOf(result: OkResult): string | null {
+function groupColumnOf(result: OkResult): string | null {
   if (result.countColumn === null) return null;
-  return result.columns.find((name) => name !== result.countColumn) ?? null;
+  return (
+    result.columns.find((name) => name !== RUN_COUNT_COLUMN && name !== DAY_COUNT_COLUMN) ?? null
+  );
 }
 
 function evidenceProblems(answer: AnswerEnvelope, executed: readonly ExecutedQuery[]): string[] {
   return answer.evidence.flatMap((id) => {
     const query = executed.find((candidate) => candidate.id === id);
     if (query === undefined) return [`evidence "${quoteModelText(id)}" was not run in this turn`];
-    if (!query.result.ok) return [`evidence "${id}" failed: ${query.result.message}`];
+    if (!query.result.ok) {
+      return [`evidence "${id}" failed: ${quoteModelText(query.result.message)}`];
+    }
     return [];
   });
 }
@@ -247,6 +251,6 @@ export function renderToolResult(query: ExecutedQuery): string {
     note: result.note,
     countColumn: result.countColumn,
     groupColumn: groupColumnOf(result),
-    thinRows: result.thinRows,
+    thinRowPositions: result.thinRows.map((index) => index + 1),
   });
 }

@@ -17,8 +17,8 @@ import { guardSampleSize } from './sampleSize.js';
 
 // The chat: a session of turns over one read-only database. One turn is the
 // model and the query tool going back and forth until the model answers or
-// the turn runs out of patience. Mirrors the extraction
-// retry loop: every reply is replayed as an assistant turn, and what the
+// the turn runs out of patience. Mirrors the extraction retry
+// loop: every reply is replayed as an assistant turn, and what the
 // harness has to say about it (a tool result or a refusal) follows as a
 // user turn, so the model sees its own history.
 //
@@ -193,7 +193,7 @@ function evidenceLineOf(query: ExecutedQuery): string {
 }
 
 function citedQueriesOf(outcome: TurnOutcome): ExecutedQuery[] {
-  return outcome.answer.evidence.flatMap((id) => {
+  return [...new Set(outcome.answer.evidence)].flatMap((id) => {
     const query = outcome.queries.find((candidate) => candidate.id === id);
     return query === undefined ? [] : [query];
   });
@@ -287,7 +287,7 @@ async function askOnce(
     };
   } catch (error: unknown) {
     if (!isReportedError(error)) throw error;
-    options.output.write(`error: ${error.message}\n`);
+    options.output.write(`error: ${stripControlCharacters(error.message)}\n`);
     const spent = error instanceof TurnError ? error.queries.length : 0;
     return { ...state, nextQueryNumber: state.nextQueryNumber + spent };
   }

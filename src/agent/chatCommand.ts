@@ -27,9 +27,15 @@ export interface ChatCommandOptions {
   readonly output: Writable;
 }
 
-async function loadSource(arg: DataDirArg): Promise<DatasetSource> {
-  const [store, weather] = await Promise.all([loadDataStore(arg.dir), loadWeather(arg.dir)]);
-  return { label: arg.label, store, weather };
+/** One --data dir as a dataset source: its three store CSVs plus its
+ * weather.csv; a missing file is an empty store. */
+export async function loadDatasetSource(label: string, dir: string): Promise<DatasetSource> {
+  const [store, weather] = await Promise.all([loadDataStore(dir), loadWeather(dir)]);
+  return { label, store, weather };
+}
+
+function loadSource(arg: DataDirArg): Promise<DatasetSource> {
+  return loadDatasetSource(arg.label, arg.dir);
 }
 
 export async function runChatCommand(options: ChatCommandOptions): Promise<void> {
