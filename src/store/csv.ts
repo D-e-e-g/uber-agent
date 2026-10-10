@@ -201,16 +201,19 @@ export async function loadDataStore(dataDir: string): Promise<DataStore> {
   };
 }
 
-function byDateThenStartTime(a: Run, b: Run): number {
+/** Store order: earnings day, then the day-sort clock (spillover after the evening). */
+export function byDateThenStartTime(a: Run, b: Run): number {
   if (a.earningsDate !== b.earningsDate) return a.earningsDate < b.earningsDate ? -1 : 1;
   return daySortMinutes(a.startTime) - daySortMinutes(b.startTime);
 }
 
-function byDate(a: DaySummary, b: DaySummary): number {
+/** Store order for day summaries. */
+export function byDate(a: DaySummary, b: DaySummary): number {
   return a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
 }
 
-function byWeekStart(a: WeekSummary, b: WeekSummary): number {
+/** Store order for pay weeks. */
+export function byWeekStart(a: WeekSummary, b: WeekSummary): number {
   return a.weekStart < b.weekStart ? -1 : a.weekStart > b.weekStart ? 1 : 0;
 }
 
