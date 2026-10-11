@@ -473,3 +473,20 @@ describe('extractAndShow', () => {
     ).rejects.toThrow(/not an image/i);
   });
 });
+
+describe('parseArgs: eval-capability', () => {
+  it('defaults the transcript to the agent workspace beside the repo', () => {
+    const args = parseArgs(['eval-capability']);
+
+    expect(args.command).toBe('eval-capability');
+    expect(args.command === 'eval-capability' ? args.reportPath : '').toMatch(
+      /uber-agent-workspace\/reports\/m4-capability-run\.md$/,
+    );
+  });
+
+  it('refuses a second --report with usage', () => {
+    expect(() =>
+      parseArgs(['eval-capability', '--report', '/tmp/a.md', '--report', '/tmp/b.md']),
+    ).toThrow(/usage/);
+  });
+});

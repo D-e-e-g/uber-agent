@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runChatCommand, type DataDirArg } from './agent/chatCommand.js';
+import { runCapabilityCommand } from './eval/capabilityCommand.js';
 import { loadScreenshots, resolveCaptureTarget } from './captures.js';
 import {
   GOLDEN_CACHE_DIR,
@@ -159,6 +160,7 @@ const USAGE = [
   '       node dist/cli.js show-cache [captures-dir] [--cache <cache-dir>]',
   '       node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]',
   '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data and golden)',
+  '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (same --data default as chat)',
 ].join('\n');
 
 const KNOWN_COMMANDS = [
@@ -168,6 +170,7 @@ const KNOWN_COMMANDS = [
   'extract',
   'fetch-weather',
   'chat',
+  'eval-capability',
 ] as const;
 type KnownCommand = (typeof KNOWN_COMMANDS)[number];
 
@@ -187,24 +190,76 @@ export type ParsedArgs =
   | { command: 'show-cache'; capturesDir: string; cacheDir: string }
   | { command: 'extract'; targets: readonly string[]; cacheDir: string }
   | { command: 'fetch-weather'; dataDir: string; range: WeatherDateRange | null }
-  | { command: 'chat'; dataDirs: readonly DataDirArg[] };
+  | { command: 'chat'; dataDirs: readonly DataDirArg[] }
+  | { command: 'eval-capability'; dataDirs: readonly DataDirArg[]; reportPath: string };
 
-/** chat accepts only repeated --data; with none it reads the live store and
- * the golden week, in that order (D4). A dir given twice is passed twice
- * and refused by buildDataset. */
-function parseChatArgs(rest: readonly string[]): ParsedArgs {
-  const dataDirs: DataDirArg[] = [];
+/** The transcript lands in the agent workspace beside the repo, never in
+ * the repo: it holds the driver's real numbers. */
+const DEFAULT_CAPABILITY_REPORT = path.resolve(
+  '..',
+  'uber-agent-workspace',
+  'reports',
+  'm4-capability-run.md',
+);
+
+/** The --data dirs of a read-model command; with none, the live store and
+ * the golden week, in that order (D4). A dir given twice is passed twice and
+ * refused by buildDataset. */
+function dataDirsOf(values: readonly string[]): readonly DataDirArg[] {
+  if (values.length === 0) {
+    return [
+      { label: 'data', dir: path.resolve('data') },
+      { label: 'golden', dir: GOLDEN_DATA_DIR },
+    ];
+  }
+  return values.map((value) => ({ label: value, dir: path.resolve(value) }));
+}
+
+/** Flag/value pairs only; `allowed` names the flags the command takes. */
+function pairsOf(rest: readonly string[], allowed: readonly string[]): Map<string, string[]> {
+  const values = new Map<string, string[]>();
   for (let index = 0; index < rest.length; index += 2) {
     const flag = rest[index];
     const value = rest[index + 1];
-    if (flag !== '--data' || value === undefined || value.startsWith('--')) throw new Error(USAGE);
-    dataDirs.push({ label: value, dir: path.resolve(value) });
+    if (
+      flag === undefined ||
+      !allowed.includes(flag) ||
+      value === undefined ||
+      value.startsWith('--')
+    ) {
+      throw new Error(USAGE);
+    }
+    values.set(flag, [...(values.get(flag) ?? []), value]);
   }
-  const defaults: DataDirArg[] = [
-    { label: 'data', dir: path.resolve('data') },
-    { label: 'golden', dir: GOLDEN_DATA_DIR },
-  ];
-  return { command: 'chat', dataDirs: dataDirs.length === 0 ? defaults : dataDirs };
+  return values;
+}
+
+/** chat accepts only repeated --data. */
+function parseChatArgs(rest: readonly string[]): ParsedArgs {
+  const pairs = pairsOf(rest, ['--data']);
+  return { command: 'chat', dataDirs: dataDirsOf(pairs.get('--data') ?? []) };
+}
+
+/** eval-capability accepts repeated --data and one --report. */
+function parseEvalCapabilityArgs(rest: readonly string[]): ParsedArgs {
+  const pairs = pairsOf(rest, ['--data', '--report']);
+  const reports = pairs.get('--report') ?? [];
+  if (reports.length > 1) throw new Error(USAGE);
+  const [report] = reports;
+  const reportPath = report === undefined ? DEFAULT_CAPABILITY_REPORT : path.resolve(report);
+  // The transcript holds the driver's real numbers: never inside the repo.
+  // Anchored on the working directory like every other dir default here;
+  // the commands are run from the repo root.
+  if (isSameOrInside(reportPath, path.resolve('.'))) {
+    throw new Error(
+      `--report ${reportPath} is inside the repo; the transcript belongs in the agent workspace`,
+    );
+  }
+  return {
+    command: 'eval-capability',
+    dataDirs: dataDirsOf(pairs.get('--data') ?? []),
+    reportPath,
+  };
 }
 
 interface ScannedFlags {
@@ -298,6 +353,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     throw new Error(USAGE);
   }
   if (command === 'chat') return parseChatArgs(rest);
+  if (command === 'eval-capability') return parseEvalCapabilityArgs(rest);
   const scanned = scanFlags(rest);
   const { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly } = scanned;
   if (command === 'fetch-weather') return parseFetchWeatherArgs(scanned);
@@ -349,6 +405,18 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
 async function main(argv: readonly string[]): Promise<number> {
   try {
     const args = parseArgs(argv);
+    if (args.command === 'eval-capability') {
+      const pass = await runCapabilityCommand({
+        dataDirs: args.dataDirs,
+        reportPath: args.reportPath,
+        adapter: createAdapter(LLM_MODEL, process.env),
+        model: LLM_MODEL,
+        print: (line) => {
+          console.log(line);
+        },
+      });
+      return pass ? 0 : 1;
+    }
     if (args.command === 'chat') {
       await runChatCommand({
         dataDirs: args.dataDirs,

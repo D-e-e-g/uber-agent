@@ -181,7 +181,7 @@ function rowCountOf(count: number): string {
 
 /** The evidence footer line of one cited query: id, row count, the guard's
  * verdicts (truncated, thin rows by 1-based position), and the SQL. */
-function evidenceLineOf(query: ExecutedQuery): string {
+export function evidenceLineOf(query: ExecutedQuery): string {
   const { id, result } = query;
   if (!result.ok) return `${id} failed: ${stripControlCharacters(result.message)}`;
   const notes = [rowCountOf(result.rows.length)];

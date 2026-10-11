@@ -8,10 +8,12 @@ import { beforeAll, describe, expect, it } from 'vitest';
 // The one E2E that runs the shipped artifact exactly the way the driver does:
 // `node dist/cli.js <command>` as a real subprocess - real argv, real exit
 // codes, real stdio (I10). Everything else in tests/ imports src/ directly;
-// only this file proves the built entry point wires together and that its two
-// observable contracts hold: the exit-code mapping and show-cache's
-// no-API-key-needed guarantee (which otherwise exists only as statement
-// ordering inside main()).
+// only this file proves the built entry point wires together and that its
+// observable contracts hold: the exit-code mapping, the keyless guarantee of
+// show-cache, eval-golden --cache-only and fetch-weather, and the key-first
+// refusal of every model command (chat, eval-capability) before any file is
+// read or written - contracts that otherwise exist only as statement
+// ordering inside main().
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve('.');
@@ -269,5 +271,57 @@ describe('chat command', () => {
     expect(bogus.code).toBe(1);
     expect(bogus.stderr).toContain('usage');
     expect(unknown.stderr).toContain('node dist/cli.js chat [--data <data-dir>]');
+  });
+});
+
+describe('eval-capability command', () => {
+  it('a --report path inside the repo is refused, before the key is checked', async () => {
+    const result = await runCli(['eval-capability', '--report', 'notes/run.md'], keylessEnv());
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('inside the repo');
+    expect(result.stderr).not.toContain('XAI_API_KEY');
+  });
+
+  it('a missing API key refuses with the env var named, before any file is read or written', async () => {
+    // Arrange - the report would land in a directory that does not exist yet
+    const outDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-capability-'));
+    const reportPath = path.join(outDir, 'reports', 'm4-capability-run.md');
+
+    // Act - the default model is grok-4.6, so the key is XAI_API_KEY
+    const result = await runCli(
+      ['eval-capability', '--data', 'golden', '--report', reportPath],
+      keylessEnv(),
+    );
+
+    // Assert - refused before any question ran and before the report (or
+    // its directory) was written
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('XAI_API_KEY');
+    expect(result.stdout).not.toContain('Q1');
+    expect(await readdir(outDir)).toEqual([]);
+  });
+
+  it('eval-capability with an unknown flag or a valueless --report exits 1 with usage', async () => {
+    // Act
+    const bogus = await runCli(['eval-capability', '--bogus'], keylessEnv());
+    const valueless = await runCli(['eval-capability', '--report'], keylessEnv());
+
+    // Assert
+    expect(bogus.code).toBe(1);
+    expect(bogus.stderr).toContain('usage');
+    expect(valueless.code).toBe(1);
+    expect(valueless.stderr).toContain('usage');
+  });
+
+  it('usage names the eval-capability command', async () => {
+    // Act
+    const unknown = await runCli(['frobnicate'], keylessEnv());
+
+    // Assert
+    expect(unknown.code).toBe(1);
+    expect(unknown.stderr).toContain(
+      'node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]',
+    );
   });
 });

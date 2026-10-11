@@ -4,14 +4,17 @@ import { loadDataStore } from '../store/csv.js';
 import { loadWeather } from '../store/weather.js';
 import { buildBanner } from './banner.js';
 import { runChat } from './chatLoop.js';
-import { buildDataset, type DatasetSource } from './dataset.js';
+import { buildDataset, type Dataset, type DatasetSource } from './dataset.js';
 import { buildSystemPrompt } from './prompts.js';
-import { openQueryDb } from './queryDb.js';
+import { openQueryDb, type QueryDb } from './queryDb.js';
 
-// The chat command: load every --data dir, build the read model, open the
-// read-only database, print the startup banner, run the session, close.
-// cli.ts only parses the arguments and builds the adapter (first, so a
-// missing key refuses before any file is read).
+// The read-model entry shared by the commands that query it (chat here,
+// eval-capability in src/eval/capabilityCommand.ts, the golden loader in
+// tests): a --data dir as a dataset source, and the sequence every command
+// repeats - load every dir, build the read model, open the read-only
+// database, close it whatever happens. The chat command itself is the last
+// function. cli.ts only parses the arguments and builds the adapter (first,
+// so a missing key refuses before any file is read).
 
 /** One --data dir: the label is the path as typed, for the banner and
  * refusals; the dir is where it is loaded from. */
@@ -38,20 +41,31 @@ function loadSource(arg: DataDirArg): Promise<DatasetSource> {
   return loadDatasetSource(arg.label, arg.dir);
 }
 
-export async function runChatCommand(options: ChatCommandOptions): Promise<void> {
-  const sources = await Promise.all(options.dataDirs.map(loadSource));
+/** Load every --data dir, build the read model, open the read-only
+ * database for `use`, and close it whatever happens. */
+export async function withDatasetDb<T>(
+  dataDirs: readonly DataDirArg[],
+  use: (db: QueryDb, dataset: Dataset) => Promise<T>,
+): Promise<T> {
+  const sources = await Promise.all(dataDirs.map(loadSource));
   const dataset = buildDataset(sources);
   const db = openQueryDb(dataset);
   try {
-    await runChat({
+    return await use(db, dataset);
+  } finally {
+    db.close();
+  }
+}
+
+export function runChatCommand(options: ChatCommandOptions): Promise<void> {
+  return withDatasetDb(options.dataDirs, (db, dataset) =>
+    runChat({
       adapter: options.adapter,
       db,
       system: buildSystemPrompt(),
       input: options.input,
       output: options.output,
       startupBanner: buildBanner({ labels: options.dataDirs.map((arg) => arg.label), dataset }),
-    });
-  } finally {
-    db.close();
-  }
+    }),
+  );
 }
