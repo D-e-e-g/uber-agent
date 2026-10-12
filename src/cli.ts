@@ -10,7 +10,7 @@ import {
   LIVE_CACHE_DIR,
   LLM_MODEL,
 } from './config.js';
-import { isSameOrInside } from './paths.js';
+import { assertOutsideGoldenDir, isSameOrInside } from './paths.js';
 import { extractImagesWithCache, formatCacheStats } from './extract/extractionCache.js';
 import { evalGolden } from './eval/golden.js';
 import type { LlmAdapter } from './llm/adapter.js';
@@ -19,8 +19,11 @@ import { assemble, sourceExtractions, type AssembledDataset } from './pipeline/a
 import { reconcile, type ReconcileReport } from './pipeline/reconcile.js';
 import { formatCentsToDisplayDollars } from './money.js';
 import { loadDataStore, mergeDataset, saveDataStore, type DataStore } from './store/csv.js';
+import { parseWholeNumber } from './store/csvFormat.js';
 import { extractAndShow, showCache } from './viewer.js';
+import { IsoDateSchema } from './schemas.js';
 import { fetchWeather, type WeatherDateRange } from './weather/fetchWeather.js';
+import { setDayMinutes } from './web/setDayMinutes.js';
 
 // Command-line surface: argument parsing and dispatch.
 // The ingest pipeline lives here too (screenshots -> extract -> assemble ->
@@ -102,13 +105,7 @@ export interface IngestResult {
  */
 export async function ingest(options: IngestOptions): Promise<IngestResult> {
   const dataRoot = path.resolve(options.dataDir);
-  if (isSameOrInside(dataRoot, GOLDEN_DATA_DIR)) {
-    throw new Error(
-      `data dir ${dataRoot} is at or inside the golden dir ${GOLDEN_DATA_DIR}, which is ` +
-        'hand-verified read-only ground truth - ingest into the live store ' +
-        '(default ./data) or pass --data with a directory outside it',
-    );
-  }
+  assertOutsideGoldenDir(dataRoot, 'ingest');
   const cacheRoot = path.resolve(options.cacheDir);
   if (isSameOrInside(cacheRoot, dataRoot)) {
     throw new Error(
@@ -159,6 +156,7 @@ const USAGE = [
   '       node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]',
   '       node dist/cli.js show-cache [captures-dir] [--cache <cache-dir>]',
   '       node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]',
+  '       node dist/cli.js set-day-minutes <YYYY-MM-DD> <online-min> <active-min> [--data <data-dir>]',
   '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data and golden)',
   '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (same --data default as chat)',
 ].join('\n');
@@ -169,6 +167,7 @@ const KNOWN_COMMANDS = [
   'show-cache',
   'extract',
   'fetch-weather',
+  'set-day-minutes',
   'chat',
   'eval-capability',
 ] as const;
@@ -190,6 +189,13 @@ export type ParsedArgs =
   | { command: 'show-cache'; capturesDir: string; cacheDir: string }
   | { command: 'extract'; targets: readonly string[]; cacheDir: string }
   | { command: 'fetch-weather'; dataDir: string; range: WeatherDateRange | null }
+  | {
+      command: 'set-day-minutes';
+      dataDir: string;
+      date: string;
+      onlineMin: number;
+      activeMin: number;
+    }
   | { command: 'chat'; dataDirs: readonly DataDirArg[] }
   | { command: 'eval-capability'; dataDirs: readonly DataDirArg[]; reportPath: string };
 
@@ -347,6 +353,33 @@ function parseFetchWeatherArgs(scanned: ScannedFlags): ParsedArgs {
   };
 }
 
+/** set-day-minutes takes exactly three positionals and --data; every value
+ * is refused by name here, before any file is touched. */
+function parseSetDayMinutesArgs(scanned: ScannedFlags): ParsedArgs {
+  const { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly } = scanned;
+  if (positional.length !== 3 || cacheDirFlag !== null || cacheOnly) throw new Error(USAGE);
+  if (fromFlag !== null || toFlag !== null) throw new Error(USAGE);
+  const [dateArg = '', onlineArg = '', activeArg = ''] = positional;
+  const date = IsoDateSchema.safeParse(dateArg);
+  if (!date.success) {
+    throw new Error(`date must be a real YYYY-MM-DD calendar date, got ${JSON.stringify(dateArg)}`);
+  }
+  const onlineMin = parseWholeNumber(onlineArg, 'online minutes');
+  const activeMin = parseWholeNumber(activeArg, 'active minutes');
+  if (activeMin > onlineMin) {
+    throw new Error(
+      `active minutes (${String(activeMin)}) cannot exceed online minutes (${String(onlineMin)})`,
+    );
+  }
+  return {
+    command: 'set-day-minutes',
+    dataDir: dataDirFlag ?? path.resolve('data'),
+    date: date.data,
+    onlineMin,
+    activeMin,
+  };
+}
+
 export function parseArgs(argv: readonly string[]): ParsedArgs {
   const [command, ...rest] = argv;
   if (!isKnownCommand(command)) {
@@ -357,6 +390,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   const scanned = scanFlags(rest);
   const { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly } = scanned;
   if (command === 'fetch-weather') return parseFetchWeatherArgs(scanned);
+  if (command === 'set-day-minutes') return parseSetDayMinutesArgs(scanned);
   if (fromFlag !== null || toFlag !== null) throw new Error(USAGE);
   const [capturesArg] = positional;
   // The committed golden fixtures are the default eval/show-cache target;
@@ -437,6 +471,11 @@ async function main(argv: readonly string[]): Promise<number> {
     }
     if (args.command === 'fetch-weather') {
       const result = await fetchWeather({ dataDir: args.dataDir, range: args.range });
+      console.log(result.report);
+      return 0;
+    }
+    if (args.command === 'set-day-minutes') {
+      const result = await setDayMinutes(args);
       console.log(result.report);
       return 0;
     }

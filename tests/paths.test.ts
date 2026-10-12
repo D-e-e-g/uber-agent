@@ -1,5 +1,7 @@
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { isSameOrInside } from '../src/paths.js';
+import { GOLDEN_DATA_DIR } from '../src/config.js';
+import { assertOutsideGoldenDir, isSameOrInside } from '../src/paths.js';
 
 // The predicate behind all three refusal guards (ingest data-in-golden,
 // ingest cache-in-data/golden, eval cache-in-data). Its acceptance direction
@@ -38,4 +40,20 @@ describe('isSameOrInside', () => {
       expect(isSameOrInside('/a/Golden/sub', '/a/golden')).toBe(true);
     },
   );
+});
+
+describe('assertOutsideGoldenDir', () => {
+  it('refuses the golden dir and anything inside it, naming the action', () => {
+    expect(() => assertOutsideGoldenDir(GOLDEN_DATA_DIR, 'type minutes')).toThrow(
+      /golden.*type minutes into the live store/,
+    );
+    expect(() => assertOutsideGoldenDir(path.join(GOLDEN_DATA_DIR, 'sub'), 'ingest')).toThrow(
+      /ingest into the live store/,
+    );
+  });
+
+  it('lets golden-web through: a sibling fixture the web commands build themselves (M5 Task 10)', () => {
+    expect(() => assertOutsideGoldenDir(path.resolve('golden-web'), 'type minutes')).not.toThrow();
+    expect(() => assertOutsideGoldenDir(path.resolve('data'), 'ingest')).not.toThrow();
+  });
 });

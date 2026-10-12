@@ -32,6 +32,7 @@ node dist/cli.js eval-golden [captures-dir] [--data <data-dir>] [--cache <cache-
 node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]
 node dist/cli.js show-cache [captures-dir] [--cache <cache-dir>]
 node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]
+node dist/cli.js set-day-minutes <YYYY-MM-DD> <online-min> <active-min> [--data <data-dir>]
 node dist/cli.js chat [--data <data-dir>]...   (default: ./data and golden)
 node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (same --data default as chat)
 ```
@@ -46,6 +47,11 @@ node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (sam
   it without a key.
 - `fetch-weather`: hourly weather from the Open-Meteo archive for the days in
   the store, written to `weather.csv` beside the other CSVs.
+- `set-day-minutes`: the day's Online and Active minutes as the app shows
+  them, typed once per worked day into `minutes.csv` beside the other CSVs
+  (replace by date). The web capture path (the next PR) needs them: the
+  earnings site serves the runs and the statement but no per-day minutes.
+  Keyless; refuses `golden/`.
 - `chat`: a session over the read model built from every `--data` dir
   (default: `./data` and `golden`). The model writes one SQL query at a time
   against a read-only in-memory database; the harness runs it, marks thin

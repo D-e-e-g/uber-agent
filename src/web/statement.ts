@@ -9,6 +9,7 @@ import {
   type DaySummary,
   type WeekSummary,
 } from '../schemas.js';
+import type { DayMinutes } from '../store/minutes.js';
 import type { NormalizedOtherEarning, NormalizedRun } from './normalize.js';
 
 // The weekly statement -> the week's money, and the day rows the web path
@@ -225,11 +226,6 @@ export async function extractStatementLines(pdfBase64: string): Promise<string[]
 }
 
 // --- the week's rows ---
-
-export interface DayMinutes {
-  onlineMin: number;
-  activeMin: number;
-}
 
 export interface DeriveWeekInput {
   weekStart: string;

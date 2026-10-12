@@ -28,7 +28,9 @@ export const IsoDateSchema = z
   .refine(isRealCalendarDate, { message: 'not a real calendar date' });
 const clockTime = z.string().regex(CLOCK_TIME_PATTERN, 'expected h:MM AM/PM');
 const cents = z.number().int().nonnegative();
-const wholeMinutes = z.number().int().nonnegative();
+/** Exported for the typed-minutes store, which shares the day summary's rule. */
+export const WholeMinutesSchema = z.number().int().nonnegative();
+const wholeMinutes = WholeMinutesSchema;
 const wholeCount = z.number().int().nonnegative();
 
 /** Extraction sentinel: the model writes this for a field cut off at the
@@ -105,8 +107,8 @@ const breakdownSumsToTotal = (s: MoneyBreakdown) =>
 const BREAKDOWN_MESSAGE = 'net fare + other earnings + tip must equal total';
 
 type MinuteFields = { onlineMin: number; activeMin: number };
-const activeWithinOnline = (s: MinuteFields) => s.activeMin <= s.onlineMin;
-const ACTIVE_WITHIN_ONLINE_MESSAGE = 'active minutes cannot exceed online minutes';
+export const activeWithinOnline = (s: MinuteFields) => s.activeMin <= s.onlineMin;
+export const ACTIVE_WITHIN_ONLINE_MESSAGE = 'active minutes cannot exceed online minutes';
 
 // Shared by the storage AND extraction weekly schemas: a swapped-dates misread
 // must be refused at extraction time (so it is retried, not cached as good),
