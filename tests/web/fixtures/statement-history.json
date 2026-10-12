@@ -1,0 +1,24 @@
+{
+  "status": "success",
+  "data": {
+    "statementSummary": [
+      {
+        "startAt": "1780300800",
+        "endAt": "1780905600",
+        "token": "c3ludGhldGljLXN0YXRlbWVudC10b2tlbi0x",
+        "formattedStartAt": "Jun 1",
+        "formattedEndAt": "Jun 8",
+        "requiresAsync": false
+      },
+      {
+        "startAt": "1780905600",
+        "endAt": "1781510400",
+        "token": "c3ludGhldGljLXN0YXRlbWVudC10b2tlbi0y",
+        "formattedStartAt": "Jun 8",
+        "formattedEndAt": "Jun 15",
+        "requiresAsync": false
+      }
+    ],
+    "isBeforeCutoff": false
+  }
+}
