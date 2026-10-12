@@ -55,7 +55,10 @@ node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (sam
 - `eval-capability`: the 10 questions of
   `../uber-agent-workspace/prds/capability-test.md`, each in a fresh session
   over the same `--data` dirs as `chat`, with the harness's mechanical checks
-  per answer and a transcript for the driver to grade. The transcript defaults to the agent
+  per answer (grounded; every number in the answer is a cell of a cited
+  result or a number from the question; the trust word is honest against the
+  cited rows; caveats present; zone quality labelled) and a transcript for
+  the driver to grade. The transcript defaults to the agent
   workspace (`../uber-agent-workspace/reports/m4-capability-run.md`) because
   it holds real earnings numbers; it never belongs in this repo. This is a
   paid run: about one model call per query plus one per answer.
