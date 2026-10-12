@@ -11,8 +11,10 @@ import type { ExecutedQuery, Trust } from '../agent/protocol.js';
 //   as evidence and whose result was ok. A failed or uncited query backs
 //   nothing.
 // - honest word: solid needs cited results that all have rows and no thin
-//   row in any of them; thin and too-thin need a thin row or an empty cited
-//   result (nothing to count is as thin as it gets); not-in-data needs the
+//   row in any of them; thin needs a thin row or an empty cited result
+//   (nothing to count is as thin as it gets); too-thin only needs something
+//   cited (the model may judge rows the guard let through too few for the
+//   claim, as rain on one day is); not-in-data needs the
 //   answer text to name a measurement the system prompt lists as never
 //   captured AND to say it is missing (a claim about dead sessions is not a
 //   not-in-data answer), and may cite nothing (the one honest ungrounded
@@ -21,7 +23,7 @@ import type { ExecutedQuery, Trust } from '../agent/protocol.js';
 //   word is structural (dead sessions can only be not-in-data). Absent, any
 //   honest word passes.
 
-export type OkQuery = ExecutedQuery & { readonly result: { readonly ok: true } };
+type OkQuery = ExecutedQuery & { readonly result: { readonly ok: true } };
 
 /** The measurements the system prompt names as never captured (prompts.ts
  * NOT_CAPTURED), as the words an answer may use for them. */
@@ -64,14 +66,18 @@ function solidProblems(cited: readonly OkQuery[]): readonly string[] {
   ];
 }
 
-function thinProblems(trust: Trust, cited: readonly OkQuery[]): readonly string[] {
-  if (cited.length === 0) return [`trust ${trust} cites no successful query`];
+function thinProblems(cited: readonly OkQuery[]): readonly string[] {
+  if (cited.length === 0) return ['trust thin cites no successful query'];
   const hasThinOrEmpty = cited.some(
     (query) => query.result.thinRows.length > 0 || query.result.rows.length === 0,
   );
   return hasThinOrEmpty
     ? []
-    : [`trust ${trust} with no thin row and no empty result among the cited queries`];
+    : ['trust thin with no thin row and no empty result among the cited queries'];
+}
+
+function tooThinProblems(cited: readonly OkQuery[]): readonly string[] {
+  return cited.length === 0 ? ['trust too-thin cites no successful query'] : [];
 }
 
 function notInDataProblems(answerText: string): readonly string[] {
@@ -95,8 +101,9 @@ function rowProblems(outcome: TurnOutcome): readonly string[] {
     case 'solid':
       return solidProblems(cited);
     case 'thin':
+      return thinProblems(cited);
     case 'too-thin':
-      return thinProblems(trust, cited);
+      return tooThinProblems(cited);
     case 'not-in-data':
       return notInDataProblems(answer);
   }

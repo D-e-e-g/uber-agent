@@ -5,12 +5,13 @@ import type { AnswerEnvelope, ExecutedQuery, Trust } from '../../src/agent/proto
 import type { TurnOutcome } from '../../src/agent/chatLoop.js';
 import { trustProblems } from '../../src/eval/trustCheck.js';
 
-// The trust word against the cited rows (M5 Task 2, D4): the loop only
+// The trust word against the cited rows (M5 Task 2, D3): the loop only
 // checks that the word is one of four; here the capability eval checks it
-// is honest. solid needs thick cited rows only; thin and too-thin need a
-// thin row or an empty cited result; not-in-data needs the answer to name a
-// never-captured measurement; a question may expect certain words. Pure
-// function over one finished turn, no database.
+// is honest. solid needs thick cited rows only; thin needs a thin row or an
+// empty cited result; too-thin needs something cited (the model may judge
+// guard-passed rows too few for the claim); not-in-data needs the answer to
+// name a never-captured measurement and say it is missing; a question may
+// expect certain words. Pure function over one finished turn, no database.
 
 const ZONE_SQL =
   'SELECT dropoff_zone, COUNT(*) AS n FROM runs GROUP BY dropoff_zone ORDER BY n DESC';
@@ -138,7 +139,7 @@ describe('trustProblems: solid rests on thick cited rows only', () => {
   });
 });
 
-describe('trustProblems: thin and too-thin need a thin row or an empty cited result', () => {
+describe('trustProblems: thin needs a thin row or an empty cited result, too-thin needs a citation', () => {
   const WORDS: readonly Trust[] = ['thin', 'too-thin'];
 
   it('unit: pass when a cited result has a thin row', () => {
@@ -155,13 +156,18 @@ describe('trustProblems: thin and too-thin need a thin row or an empty cited res
     }
   });
 
-  it('unit: fail, naming the word, when every cited row is thick', () => {
+  it('unit: thin fails, naming the word, when every cited row is thick', () => {
+    // Act
+    const problems = problemsOf('thin', [THICK_Q1]);
+
     // Assert
-    for (const trust of WORDS) {
-      const problems = problemsOf(trust, [THICK_Q1]);
-      expect(problems).toHaveLength(1);
-      expect(problems[0]).toContain(trust);
-    }
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('thin');
+  });
+
+  it('unit: too-thin passes over thick rows the model judges too few for its claim', () => {
+    // Assert: rain on one day passes the guard (n 5) yet carries no claim
+    expect(problemsOf('too-thin', [THICK_Q1])).toEqual([]);
   });
 
   it('unit: fail when nothing is cited', () => {

@@ -168,6 +168,13 @@ describe('numbersInText: every number printed in a text', () => {
       expect(valuesOf('In 2026 you started.')).toEqual([]);
     });
 
+    it('unit: en dashes and the minus sign read as the plain dash', () => {
+      // Assert: "Jun 1–8", "5–9 PM", "Hours 17–19" are exempt; "−14" and "(-14 min)" are negative
+      expect(valuesOf('Over Jun 1–8 you logged 61 runs.')).toEqual([61]);
+      expect(valuesOf('Between 5–9 PM and Hours 17—19 nothing.')).toEqual([]);
+      expect(valuesOf('The gap was −14 min (-14 min).')).toEqual([-14, -14]);
+    });
+
     it('unit: a comma between two small numbers separates them, it is not a thousands mark', () => {
       // Assert
       expect(valuesOf('Rows 1,4 and 2,3 are thin.')).toEqual([1, 4, 2, 3]);
@@ -218,6 +225,13 @@ describe('matchesCell: a printed number against one cell, as shown or cents-to-d
     expect(matchesCell(printed('12', 12, 0), 1234)).toBe(false);
     expect(matchesCell(printed('$6', 6, 0), 620)).toBe(true);
     expect(matchesCell(printed('6.2', 6.2, 1), 620)).toBe(true);
+  });
+
+  it('unit: a percentage also matches a share cell shown in percent', () => {
+    // Assert: 3 of 48 runs is 0.0625, printed "6%" or "6.3%"
+    expect(matchesCell(printed('6%', 6, 0), 0.0625)).toBe(true);
+    expect(matchesCell(printed('6.3%', 6.3, 1), 0.0625)).toBe(true);
+    expect(matchesCell(printed('6%', 6, 0), 0.08)).toBe(false);
   });
 
   it('unit: a half-unit tie at the printed precision is still a match, either way', () => {
@@ -293,6 +307,17 @@ describe('ungroundedNumbers: the printed numbers of an answer that no cell and n
 
     // Assert
     expect(ungrounded).toEqual([]);
+  });
+
+  it('unit: a percentage is never grounded by a count cell, only by a value cell', () => {
+    // Assert: n_days 6 does not ground "6%"; a share cell 0.06 does
+    expect(
+      ungroundedNumbers('About 6% were cancels over 6 days.', 'How many?', [], [6]).map(
+        (number) => number.raw,
+      ),
+    ).toEqual(['6%']);
+    expect(ungroundedNumbers('About 6% were cancels.', 'How many?', [0.06], [6])).toEqual([]);
+    expect(ungroundedNumbers('About 6% were cancels.', 'How many?', [6], [])).toEqual([]);
   });
 
   it('unit: one invented number is named, the grounded ones are not', () => {

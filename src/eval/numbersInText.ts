@@ -24,9 +24,13 @@ import type { SqlValue } from '../agent/queryDb.js';
 //   of the value (34.6 grounds "35", 47 does not ground "48"); a number
 //   printed as money or with decimals also matches the cell read as cents
 //   shown in dollars (3460 grounds "$35" and "34.60"; a bare count or
-//   percentage never reads as dollars, so 620 does not ground "6%").
+//   percentage never reads as dollars, so 620 does not ground "6%"); a
+//   percentage also matches a share cell shown in percent (0.0625 grounds
+//   "6%") but never a count cell (n_days 6 does not ground "6%").
 // - ungrounded number: a printed number of the answer that no numeric cell
 //   of a cited result matches and that the question text does not print.
+// En, em and figure dashes and the minus sign read as the plain dash, so
+// "Jun 1–8" is a date and "−14" is negative.
 
 export interface PrintedNumber {
   readonly raw: string;
@@ -71,17 +75,21 @@ const EXEMPT_PATTERNS: readonly RegExp[] = [
   /\b\d+(?:st|nd|rd|th)\b/gi,
 ];
 
-/** A number as printed: a minus only at a word start, an optional dollar
- * sign, digits with thousands separators or plain, optional decimals, an
- * optional percent sign. */
+/** A number as printed: a minus only at a word start (or after an opening
+ * parenthesis), an optional dollar sign, digits with thousands separators or
+ * plain, optional decimals, an optional percent sign. */
 const NUMBER_PATTERN =
-  /(?<![\w.$])((?<![^\s])-)?(\$?)(\d+(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(%?)/g;
+  /(?<![\w.$])((?<![^\s(])-)?(\$?)(\d+(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(%?)/g;
+/** Figure dash, en dash, em dash, minus sign: all read as the plain dash. */
+const UNICODE_DASH_PATTERN = /[‒–—−]/g;
 
 const HALF_UNIT_EPSILON = 1e-9;
 const CENTS_PER_DOLLAR = 100;
+const PERCENT_PER_UNIT = 100;
 
 function withoutExemptSpans(text: string): string {
-  return EXEMPT_PATTERNS.reduce((kept, pattern) => kept.replace(pattern, ' '), text);
+  const plainDashes = text.replace(UNICODE_DASH_PATTERN, '-');
+  return EXEMPT_PATTERNS.reduce((kept, pattern) => kept.replace(pattern, ' '), plainDashes);
 }
 
 function decimalsOf(digits: string): number {
@@ -105,16 +113,22 @@ function isWithinPrintedPrecision(cell: number, printed: PrintedNumber): boolean
   return Math.abs(cell - printed.value) <= halfUnit + HALF_UNIT_EPSILON;
 }
 
-/** Only money or a decimal figure may be a cents cell shown in dollars. */
-function mayReadAsDollars(printed: PrintedNumber): boolean {
-  return printed.raw.includes('$') || printed.decimals > 0;
+function isPercent(printed: PrintedNumber): boolean {
+  return printed.raw.endsWith('%');
 }
 
-/** Whether one cell grounds the printed number: as shown, or (for money and
- * decimal figures) as cents shown in dollars, at the printed precision. */
+/** Only money or a decimal figure may be a cents cell shown in dollars. */
+function mayReadAsDollars(printed: PrintedNumber): boolean {
+  return !isPercent(printed) && (printed.raw.includes('$') || printed.decimals > 0);
+}
+
+/** Whether one cell grounds the printed number: as shown; for money and
+ * decimal figures also as cents shown in dollars; for a percentage also as
+ * a share shown in percent. All at the printed precision. */
 export function matchesCell(printed: PrintedNumber, cell: number): boolean {
   if (!Number.isFinite(cell)) return false;
   if (isWithinPrintedPrecision(cell, printed)) return true;
+  if (isPercent(printed)) return isWithinPrintedPrecision(cell * PERCENT_PER_UNIT, printed);
   return mayReadAsDollars(printed) && isWithinPrintedPrecision(cell / CENTS_PER_DOLLAR, printed);
 }
 
@@ -147,17 +161,23 @@ function withoutLabels(text: string, labels: readonly string[]): string {
 }
 
 /** The printed numbers of the answer that neither the question prints nor
- * any numeric cell of the cited results matches, in printed order. */
+ * any numeric cell of the cited results matches, in printed order. A
+ * percentage is never grounded by a count cell (n, n_days): "6%" over six
+ * days is a derived figure, not the count. */
 export function ungroundedNumbers(
   answerText: string,
   questionText: string,
   cells: readonly SqlValue[],
+  countCells: readonly SqlValue[] = [],
 ): readonly PrintedNumber[] {
   const questionValues = new Set(numbersInText(questionText).map((number) => number.value));
-  const numericCells = numericCellsOf(cells);
-  return numbersInText(withoutLabels(answerText, labelCellsOf(cells))).filter(
-    (printed) =>
-      !questionValues.has(printed.value) &&
-      !numericCells.some((cell) => matchesCell(printed, cell)),
-  );
+  const valueCells = numericCellsOf(cells);
+  const allCells = [...valueCells, ...numericCellsOf(countCells)];
+  const labels = labelCellsOf([...cells, ...countCells]);
+  return numbersInText(withoutLabels(answerText, labels)).filter((printed) => {
+    const grounding = isPercent(printed) ? valueCells : allCells;
+    return (
+      !questionValues.has(printed.value) && !grounding.some((cell) => matchesCell(printed, cell))
+    );
+  });
 }

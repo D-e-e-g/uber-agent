@@ -339,7 +339,7 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
 
     // Assert
     expect(check.pass).toBe(true);
-    expect(check.detail).toBe('trust solid consistent with the cited rows');
+    expect(check.detail).toMatch(/\bsolid\b/);
   });
 
   it('trustHonest fails a question that expects not-in-data when the answer says thin', () => {

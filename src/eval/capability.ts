@@ -11,7 +11,8 @@ import {
   type ExecutedQuery,
   type Trust,
 } from '../agent/protocol.js';
-import type { QueryDb } from '../agent/queryDb.js';
+import type { QueryDb, SqlValue } from '../agent/queryDb.js';
+import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from '../agent/tables.js';
 import { LlmError, type AdapterMessage, type LlmAdapter } from '../llm/adapter.js';
 import { numbersInText, ungroundedNumbers } from './numbersInText.js';
 import { citedOkQueries, trustProblems } from './trustCheck.js';
@@ -171,9 +172,12 @@ const ZONE_QUALITY_COLUMN = 'zone_quality';
  * and the unknown group. */
 const ZONE_QUALITY_PATTERN = /neighborhood|borough|ambiguous|unknown zone/i;
 
+/** The chat's rule (protocol's isUngrounded): no evidence is ungrounded,
+ * unless the word is not-in-data. */
 function checkGrounded(outcome: TurnOutcome): CheckResult {
-  const count = outcome.answer.evidence.length;
-  if (count === 0 && !isUngrounded(outcome.answer)) {
+  const { answer } = outcome;
+  const count = answer.evidence.length;
+  if (count === 0 && answer.trust === 'not-in-data') {
     return {
       name: 'grounded',
       pass: true,
@@ -182,21 +186,36 @@ function checkGrounded(outcome: TurnOutcome): CheckResult {
   }
   return {
     name: 'grounded',
-    pass: count > 0,
+    pass: !isUngrounded(answer),
     detail: count > 0 ? `cites ${String(count)} evidence query ids` : 'no evidence query cited',
   };
 }
 
-/** Every number printed in the answer must be a cell of a cited result (as
- * shown or cents-to-dollars, at printed precision) or a number the question
- * printed. */
-function checkNumbersGrounded(outcome: TurnOutcome, question: CapabilityQuestion): CheckResult {
-  const cells = citedOkQueries(outcome).flatMap((query) =>
-    query.result.rows.flatMap((row) => Object.values(row)),
+const COUNT_COLUMNS: ReadonlySet<string> = new Set([RUN_COUNT_COLUMN, DAY_COUNT_COLUMN]);
+
+/** The cells of the cited results, count columns (n, n_days) apart, so a
+ * percentage is never grounded by a count. */
+function citedCellsOf(outcome: TurnOutcome): {
+  readonly values: readonly SqlValue[];
+  readonly counts: readonly SqlValue[];
+} {
+  const entries = citedOkQueries(outcome).flatMap((query) =>
+    query.result.rows.flatMap((row) => Object.entries(row)),
   );
+  return {
+    values: entries.filter(([column]) => !COUNT_COLUMNS.has(column)).map(([, value]) => value),
+    counts: entries.filter(([column]) => COUNT_COLUMNS.has(column)).map(([, value]) => value),
+  };
+}
+
+/** Every number printed in the answer must be a cell of a cited result (as
+ * shown, cents-to-dollars, or share-to-percent, at printed precision) or a
+ * number the question printed. */
+function checkNumbersGrounded(outcome: TurnOutcome, question: CapabilityQuestion): CheckResult {
+  const cells = citedCellsOf(outcome);
   const text = outcome.answer.answer;
-  const ungrounded = ungroundedNumbers(text, question.question, cells).map((number) =>
-    stripControlCharacters(number.raw),
+  const ungrounded = ungroundedNumbers(text, question.question, cells.values, cells.counts).map(
+    (number) => stripControlCharacters(number.raw),
   );
   const total = numbersInText(text).length;
   return {
