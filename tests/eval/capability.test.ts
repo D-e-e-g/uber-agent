@@ -61,6 +61,7 @@ const BASE_ANSWER: AnswerEnvelope = {
   action: 'answer',
   answer: 'Brooklyn (borough-wide) wins.',
   sampleSize: '61 runs over 6 days',
+  trust: 'solid',
   caveats: ['one week of data'],
   evidence: ['q1'],
   ranked: [],

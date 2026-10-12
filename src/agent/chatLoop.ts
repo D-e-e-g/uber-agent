@@ -6,6 +6,7 @@ import {
   MAX_REPLY_ATTEMPTS,
   buildRetryFeedback,
   checkAnswer,
+  isUngrounded,
   parseReply,
   renderToolResult,
   stripControlCharacters,
@@ -39,7 +40,10 @@ import { guardSampleSize } from './sampleSize.js';
 //   result rows - so follow-ups resolve and each carried turn is small (the
 //   session itself is unbounded; MVP). Nothing is written to disk; a new
 //   process starts empty.
-// - ungrounded line: the line an answer citing no query is printed under.
+// - ungrounded line: the line an answer citing no query is printed under -
+//   except a not-in-data answer, the one honest ungrounded answer
+//   (protocol's isUngrounded).
+// - trust line: `Trust: <word> - <sampleSize>`, right after the answer text.
 // - startup banner: what was loaded, printed once before the first prompt.
 // Every model-written string is stripped of control characters before it
 // reaches the terminal: the model proposes text, the harness decides what
@@ -204,7 +208,8 @@ function rankedLabelOf(group: string | number | null): string {
 }
 
 /** The answer as the driver reads it: banner line when ungrounded, the
- * text, the sample size, the caveats, the evidence footer, the ranking. */
+ * text, the trust line with the sample size, the caveats, the evidence
+ * footer, the ranking. */
 export function renderAnswer(outcome: TurnOutcome): string {
   const { answer } = outcome;
   const cited = citedQueriesOf(outcome);
@@ -222,9 +227,9 @@ export function renderAnswer(outcome: TurnOutcome): string {
           ...answer.ranked.map((entry) => `- ${rankedLabelOf(entry.group)} (n ${String(entry.n)})`),
         ];
   return [
-    ...(answer.evidence.length === 0 ? [UNGROUNDED_LINE] : []),
+    ...(isUngrounded(answer) ? [UNGROUNDED_LINE] : []),
     stripControlCharacters(answer.answer, true),
-    `Sample size: ${stripControlCharacters(answer.sampleSize)}`,
+    `Trust: ${answer.trust} - ${stripControlCharacters(answer.sampleSize)}`,
     ...caveats,
     ...evidence,
     ...ranked,

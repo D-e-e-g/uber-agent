@@ -27,7 +27,7 @@ const GRAIN_RULE = [
 const SAMPLE_SIZE_RULE = [
   `Sample size. The tool marks groups under ${String(MIN_RUNS_PER_SLICE)} runs or ${String(MIN_DAYS_PER_SLICE)} days as thin: report them, but never rank them or call them best or worst.`,
   'Every answer states its sample size. When the data is too thin to support a claim, say so, say what the thin slices are, and name the data that would settle it (more weeks, more runs in that slice). "Insufficient data" stated with its sample size is a good answer; a confident guess is not.',
-  'Cite the ids of every query your answer rests on in evidence. An answer with no evidence is printed as ungrounded.',
+  'Cite the ids of every query your answer rests on in evidence. An answer with no evidence is printed as ungrounded, unless its trust word is not-in-data.',
 ].join('\n');
 
 const PROCESS_RULE = [

@@ -49,8 +49,8 @@ node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (sam
 - `chat`: a session over the read model built from every `--data` dir
   (default: `./data` and `golden`). The model writes one SQL query at a time
   against a read-only in-memory database; the harness runs it, marks thin
-  groups, and prints each answer with its sample size, caveats and the
-  queries it rests on. `exit` or end of input ends the session. Nothing is
+  groups, and prints each answer with its trust word (solid, thin, too-thin
+  or not-in-data) and sample size, caveats and the queries it rests on. `exit` or end of input ends the session. Nothing is
   remembered across sessions.
 - `eval-capability`: the 10 questions of
   `../uber-agent-workspace/prds/capability-test.md`, each in a fresh session

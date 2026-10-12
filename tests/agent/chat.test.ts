@@ -50,6 +50,7 @@ const COUNT_SQL = 'SELECT COUNT(*) AS n FROM runs';
 const BASE_ANSWER: AnswerEnvelope = {
   action: 'answer',
   answer: 'Brooklyn is where most runs end.',
+  trust: 'solid',
   sampleSize: '61 runs over 6 days',
   caveats: ['most zones are thin'],
   evidence: [],
@@ -180,7 +181,8 @@ describe('runChat over the golden store', () => {
     // Assert: the answer as the driver reads it
     const lines = linesOf(output);
     expect(output).toContain('Brooklyn is where most runs end.');
-    expect(lines).toContain('Sample size: 61 runs over 6 days');
+    expect(lines).toContain('Trust: solid - 61 runs over 6 days');
+    expect(output).not.toContain('Sample size:');
     expect(lines).toContain('- most zones are thin');
     expect(lines).toContain('Evidence:');
     expect(lines).toContain(`q1 (25 rows, thin: ${positions(4, 25)}): ${ZONE_SQL}`);
@@ -379,11 +381,12 @@ describe('renderAnswer', () => {
     result: okGuarded(fiftyRows, null, [], true),
   };
 
-  it('prints the answer, sample size, caveats, the cited queries with their guard verdicts, and the ranking, in that order', () => {
+  it('prints the answer, the trust line with the sample size, caveats, the cited queries with their guard verdicts, and the ranking, in that order', () => {
     // Arrange
     const outcome = outcomeOf(
       answerOf({
         answer: 'Zone 1 leads.',
+        trust: 'thin',
         sampleSize: '60 runs',
         caveats: ['one week', 'zones are coarse'],
         evidence: ['q1', 'q2'],
@@ -398,7 +401,7 @@ describe('renderAnswer', () => {
     // Assert
     expect(nonBlankLinesOf(rendered)).toEqual([
       'Zone 1 leads.',
-      'Sample size: 60 runs',
+      'Trust: thin - 60 runs',
       'Caveats:',
       '- one week',
       '- zones are coarse',
@@ -442,6 +445,25 @@ describe('renderAnswer', () => {
     expect(lines[0]).toBe(UNGROUNDED_LINE);
     expect(lines[1]).toBe('Brooklyn is where most runs end.');
     expect(rendered).not.toMatch(/^q\d+ /m);
+  });
+
+  it('unit: a not-in-data answer with no evidence is the one honest ungrounded answer and gets no UNGROUNDED line; a thin one still does', () => {
+    // Arrange
+    const notInData = answerOf({ trust: 'not-in-data', sampleSize: 'no rows', evidence: [] });
+    const thin = answerOf({ trust: 'thin', evidence: [] });
+
+    // Act
+    const renderedNotInData = renderAnswer(outcomeOf(notInData, []));
+    const renderedThin = renderAnswer(outcomeOf(thin, []));
+
+    // Assert: not-in-data opens on the answer text, no banner anywhere
+    const notInDataLines = nonBlankLinesOf(renderedNotInData);
+    expect(notInDataLines[0]).toBe('Brooklyn is where most runs end.');
+    expect(notInDataLines[1]).toBe('Trust: not-in-data - no rows');
+    expect(renderedNotInData).not.toContain('UNGROUNDED');
+
+    // Assert: thin without evidence still opens on the banner
+    expect(nonBlankLinesOf(renderedThin)[0]).toBe(UNGROUNDED_LINE);
   });
 
   it('renders a cited query that failed as "<id> failed: <message>"', () => {
