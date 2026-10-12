@@ -5,27 +5,40 @@ import {
   TurnError,
   type TurnOutcome,
 } from '../agent/chatLoop.js';
-import { checkAnswer, stripControlCharacters, type ExecutedQuery } from '../agent/protocol.js';
-import type { QueryDb } from '../agent/queryDb.js';
-import { isAggregateQuery } from '../agent/sampleSize.js';
+import {
+  isUngrounded,
+  stripControlCharacters,
+  type ExecutedQuery,
+  type Trust,
+} from '../agent/protocol.js';
+import type { QueryDb, SqlValue } from '../agent/queryDb.js';
+import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from '../agent/tables.js';
 import { LlmError, type AdapterMessage, type LlmAdapter } from '../llm/adapter.js';
+import { numbersInText, ungroundedNumbers } from './numbersInText.js';
+import { citedOkQueries, trustProblems } from './trustCheck.js';
 
-// The capability eval (plan Task 11, D8): the 10 questions of
-// prds/capability-test.md, each asked in a fresh session, each answer put
-// through the mechanical checks the harness can make, and the whole run
-// written as a transcript the driver grades. Keyless with a scripted
-// adapter in CI; the one paid run with the real model is the MVP exit.
+// The capability eval (M4 Task 11, D8; checks reworked in M5 Task 2): the
+// 10 questions of prds/capability-test.md, each asked in a fresh session,
+// each answer put through the mechanical checks the harness can make, and
+// the whole run written as a transcript the driver grades. Keyless with a
+// scripted adapter in CI; the paid runs with the real model are the bar.
 //
 // Vocabulary
 // - fresh session: a question starts with no history and query ids from q1,
 //   so the ten answers are independent of one another.
-// - mechanical check: a pass/fail the harness decides from the turn alone -
-//   grounded, counts on aggregates, thin groups not ranked, caveats present,
-//   zone answers labelled by quality. Two of them (counts on aggregates,
-//   thin groups not ranked) are already enforced inside the turn loop, so on
-//   a real turn they re-verify; a fail there is a harness bug, not a model
-//   failure. Process grading (confounders named, active vs real shift kept
-//   apart) is the driver's, recorded in the transcript under his verdict.
+// - mechanical check: a pass/fail the harness decides from the turn alone,
+//   and that the turn loop does NOT already enforce, so each one measures
+//   the model's accepted answer and can fail (M5 D2): grounded, every
+//   printed number grounded in a cited cell or the question, the trust word
+//   honest against the cited rows and the question's expectation, caveats
+//   present, zone answers labelled by quality. What the loop enforces
+//   (counts on aggregates, thin groups not ranked) is measured by the
+//   rejected-replies count instead. Process grading (confounders named,
+//   active vs real shift kept apart) is the driver's, recorded in the
+//   transcript under his verdict.
+// - expected trust: the trust words a question allows where the honest word
+//   is structural (dead sessions were never captured: not-in-data). Absent,
+//   any word honest against the rows passes.
 // - recorded error: a question that produced no accepted answer. Its kind
 //   says whose fault: 'turn' (the model ran out of attempts), 'provider'
 //   (the API failed), 'harness' (a bug in this code). Every kind is recorded
@@ -37,6 +50,8 @@ export interface CapabilityQuestion {
   readonly number: number;
   readonly title: string;
   readonly question: string;
+  /** The trust words this question allows; absent means any honest word. */
+  readonly expectedTrust?: readonly Trust[];
 }
 
 /** The fixed list, mirroring prds/capability-test.md row by row. */
@@ -73,6 +88,7 @@ export const CAPABILITY_QUESTIONS: readonly CapabilityQuestion[] = [
     number: 6,
     title: 'Dead-session clusters',
     question: 'How often do dead sessions happen, and do they cluster by day/time/zone/weather?',
+    expectedTrust: ['not-in-data'],
   },
   {
     number: 7,
@@ -85,6 +101,7 @@ export const CAPABILITY_QUESTIONS: readonly CapabilityQuestion[] = [
     title: 'Long-trip truth test',
     question:
       'Are high-payout long-distance trips actually better once duration, return/repositioning time, and next-offer gap are included?',
+    expectedTrust: ['thin', 'solid'],
   },
   {
     number: 9,
@@ -101,7 +118,7 @@ export const CAPABILITY_QUESTIONS: readonly CapabilityQuestion[] = [
 ];
 
 export type CheckName =
-  'grounded' | 'countOnAggregates' | 'thinNotRanked' | 'caveatsPresent' | 'zoneQualityLabelled';
+  'grounded' | 'numbersGrounded' | 'trustHonest' | 'caveatsPresent' | 'zoneQualityLabelled';
 
 export interface CheckResult {
   readonly name: CheckName;
@@ -155,45 +172,73 @@ const ZONE_QUALITY_COLUMN = 'zone_quality';
  * and the unknown group. */
 const ZONE_QUALITY_PATTERN = /neighborhood|borough|ambiguous|unknown zone/i;
 
-type OkQuery = ExecutedQuery & { readonly result: { readonly ok: true } };
-
-function citedOkQueries(outcome: TurnOutcome): OkQuery[] {
-  return outcome.queries.filter(
-    (query): query is OkQuery => outcome.answer.evidence.includes(query.id) && query.result.ok,
-  );
-}
-
+/** The chat's rule (protocol's isUngrounded): no evidence is ungrounded,
+ * unless the word is not-in-data. */
 function checkGrounded(outcome: TurnOutcome): CheckResult {
-  const count = outcome.answer.evidence.length;
+  const { answer } = outcome;
+  const count = answer.evidence.length;
+  if (count === 0 && answer.trust === 'not-in-data') {
+    return {
+      name: 'grounded',
+      pass: true,
+      detail: 'not-in-data with no evidence: the one honest ungrounded answer',
+    };
+  }
   return {
     name: 'grounded',
-    pass: count > 0,
+    pass: !isUngrounded(answer),
     detail: count > 0 ? `cites ${String(count)} evidence query ids` : 'no evidence query cited',
   };
 }
 
-function checkCountOnAggregates(outcome: TurnOutcome): CheckResult {
-  const missing = citedOkQueries(outcome)
-    .filter((query) => isAggregateQuery(query.sql) && query.result.countColumn === null)
-    .map((query) => query.id);
+const COUNT_COLUMNS: ReadonlySet<string> = new Set([RUN_COUNT_COLUMN, DAY_COUNT_COLUMN]);
+
+/** The cells of the cited results, count columns (n, n_days) apart, so a
+ * percentage is never grounded by a count. */
+function citedCellsOf(outcome: TurnOutcome): {
+  readonly values: readonly SqlValue[];
+  readonly counts: readonly SqlValue[];
+} {
+  const entries = citedOkQueries(outcome).flatMap((query) =>
+    query.result.rows.flatMap((row) => Object.entries(row)),
+  );
   return {
-    name: 'countOnAggregates',
-    pass: missing.length === 0,
-    detail:
-      missing.length === 0
-        ? 'every cited aggregate carries n or n_days (enforced by the turn loop)'
-        : `cited aggregates without a count column: ${missing.join(', ')} (a harness bug: the turn loop should have refused this)`,
+    values: entries.filter(([column]) => !COUNT_COLUMNS.has(column)).map(([, value]) => value),
+    counts: entries.filter(([column]) => COUNT_COLUMNS.has(column)).map(([, value]) => value),
   };
 }
 
-function checkThinNotRanked(outcome: TurnOutcome): CheckResult {
-  const check = checkAnswer(outcome.answer, outcome.queries);
+/** Every number printed in the answer must be a cell of a cited result (as
+ * shown, cents-to-dollars, or share-to-percent, at printed precision) or a
+ * number the question printed. */
+function checkNumbersGrounded(outcome: TurnOutcome, question: CapabilityQuestion): CheckResult {
+  const cells = citedCellsOf(outcome);
+  const text = outcome.answer.answer;
+  const ungrounded = ungroundedNumbers(text, question.question, cells.values, cells.counts).map(
+    (number) => stripControlCharacters(number.raw),
+  );
+  const total = numbersInText(text).length;
   return {
-    name: 'thinNotRanked',
-    pass: check.ok,
-    detail: check.ok
-      ? `${String(outcome.answer.ranked.length)} ranked groups, all thick rows of cited results (enforced by the turn loop)`
-      : `${check.problems.join('; ')} (a harness bug: the turn loop should have refused this)`,
+    name: 'numbersGrounded',
+    pass: ungrounded.length === 0,
+    detail:
+      ungrounded.length === 0
+        ? `${String(total)} ${total === 1 ? 'number' : 'numbers'} in the answer, every one a cited cell or in the question`
+        : `numbers in the answer that no cited cell carries: ${ungrounded.join(', ')}`,
+  };
+}
+
+/** The trust word must be honest against the cited rows and inside the
+ * question's expectation. */
+function checkTrustHonest(outcome: TurnOutcome, question: CapabilityQuestion): CheckResult {
+  const problems = trustProblems(outcome, question.expectedTrust);
+  return {
+    name: 'trustHonest',
+    pass: problems.length === 0,
+    detail:
+      problems.length === 0
+        ? `trust ${outcome.answer.trust} consistent with the cited rows`
+        : problems.join('; '),
   };
 }
 
@@ -231,11 +276,14 @@ function checkZoneQualityLabelled(outcome: TurnOutcome): CheckResult {
 }
 
 /** The five checks, always all of them, in a fixed order. */
-export function checkAnswerMechanically(outcome: TurnOutcome): readonly CheckResult[] {
+export function checkAnswerMechanically(
+  outcome: TurnOutcome,
+  question: CapabilityQuestion,
+): readonly CheckResult[] {
   return [
     checkGrounded(outcome),
-    checkCountOnAggregates(outcome),
-    checkThinNotRanked(outcome),
+    checkNumbersGrounded(outcome, question),
+    checkTrustHonest(outcome, question),
     checkCaveatsPresent(outcome),
     checkZoneQualityLabelled(outcome),
   ];
@@ -284,7 +332,7 @@ async function askQuestion(
       error: null,
       failedTurnQueries: [],
       calls: counting.calls(),
-      checks: checkAnswerMechanically(outcome),
+      checks: checkAnswerMechanically(outcome, question),
     };
   } catch (error: unknown) {
     return {

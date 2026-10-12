@@ -11,15 +11,22 @@ import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from './tables.js';
 // Vocabulary
 // - envelope: the one JSON object a reply must be. `query` carries SQL;
 //   `answer` carries the text plus the fields the harness enforces: a
-//   sample-size statement, a caveats list, the ids of the queries it rests
-//   on (evidence), and the groups it ranks.
+//   sample-size statement, a trust word, a caveats list, the ids of the
+//   queries it rests on (evidence), and the groups it ranks.
 // - evidence: query ids executed in THIS turn whose result was ok. An empty
 //   list is allowed here; the chat prints such an answer under an
-//   UNGROUNDED banner.
+//   UNGROUNDED banner, except a not-in-data answer (isUngrounded).
 // - ranked entry: `{ group, n }`. The group is the value of the FIRST column
 //   that is not the count column in some row of a cited result, and n is
 //   that row's count (driver ruling 2026-10-10). A row the guard marked
 //   thin may not be ranked.
+// - trust word: the answer's one-word honesty tag (M5 D3), one of four:
+//   solid (rests on thick cited rows only), thin (some cited rows are thin,
+//   reported not ranked), too-thin (no claim; the data cannot carry it yet),
+//   not-in-data (the measurement was never captured; the answer names it).
+//   The loop enforces only that the word is one of the four; whether it is
+//   honest against the cited rows is the capability report's check, so that
+//   check can fail (M5 D2).
 // - feedback: the user turn sent back after a rejected reply, listing every
 //   problem and restating the contract - the extraction retry loop's shape.
 // - tool result: the user turn carrying a query's result back to the model.
@@ -41,10 +48,15 @@ const RankedEntrySchema = z.object({
   n: z.number().int().nonnegative(),
 });
 
+/** The four trust words, in the order the contract lists them. */
+export const TRUST_WORDS = ['solid', 'thin', 'too-thin', 'not-in-data'] as const;
+export type Trust = (typeof TRUST_WORDS)[number];
+
 const AnswerEnvelopeSchema = z.object({
   action: z.literal('answer'),
   answer: nonemptyText,
   sampleSize: nonemptyText,
+  trust: z.enum(TRUST_WORDS),
   caveats: z.array(z.string()),
   evidence: z.array(z.string()),
   ranked: z.array(RankedEntrySchema),
@@ -59,6 +71,14 @@ export type AnswerEnvelope = z.infer<typeof AnswerEnvelopeSchema>;
 export type RankedEntry = z.infer<typeof RankedEntrySchema>;
 export type ModelReply = z.infer<typeof ModelReplySchema>;
 
+/** Whether an answer stands on nothing: no evidence and not the one honest
+ * ungrounded word, not-in-data (there is no query to run for a measurement
+ * that was never captured). The chat's banner and the eval's grounded check
+ * both read this. */
+export function isUngrounded(answer: AnswerEnvelope): boolean {
+  return answer.evidence.length === 0 && answer.trust !== 'not-in-data';
+}
+
 export type ParsedReply =
   | { readonly ok: true; readonly reply: ModelReply }
   | { readonly ok: false; readonly problems: readonly string[] };
@@ -68,7 +88,8 @@ export type ParsedReply =
 export const ENVELOPE_CONTRACT = [
   'Reply with exactly one JSON object and nothing else.',
   'To run a query: {"action":"query","sql":"<one SELECT statement>"}.',
-  'To answer: {"action":"answer","answer":"<text for the driver>","sampleSize":"<how many runs or days the answer rests on>","caveats":["<each caveat>"],"evidence":["<id of every query of THIS turn the answer rests on, e.g. q1>"],"ranked":[{"group":<the value in a cited result\'s first column that is not n or n_days, exactly as shown: numbers unquoted, null for NULL>,"n":<that row\'s n or n_days>}]}.',
+  'To answer: {"action":"answer","answer":"<text for the driver>","sampleSize":"<how many runs or days the answer rests on>","trust":"<solid | thin | too-thin | not-in-data>","caveats":["<each caveat>"],"evidence":["<id of every query of THIS turn the answer rests on, e.g. q1>"],"ranked":[{"group":<the value in a cited result\'s first column that is not n or n_days, exactly as shown: numbers unquoted, null for NULL>,"n":<that row\'s n or n_days>}]}.',
+  'trust is one word about how far the data carries the answer: solid when every cited result has rows and none of them is thin; thin when any cited result has a thin row (report it, never rank it); too-thin when the data cannot carry the claim yet (a cited result is empty, or the rows are too few for the claim), so you make none; not-in-data when the measurement the question needs was never captured, in which case name that measurement in the answer and cite nothing if no query bears on it.',
   "A tool result names its thin groups by 1-based row position (thinRowPositions) and in its note. ranked lists the groups you call best, worst, or in order, in rank order; leave it empty when you rank nothing. group is the value of the FIRST non-count column of a row in a cited aggregate result, with its type kept (a number stays a number), and n is that row's n or n_days; put the group column first in your SELECT. A group the tool marked thin may be reported but never ranked.",
 ].join(' ');
 

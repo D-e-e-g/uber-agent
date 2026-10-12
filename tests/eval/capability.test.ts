@@ -5,7 +5,7 @@ import { LlmError, type LlmAdapter } from '../../src/llm/adapter.js';
 import { buildDataset } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
 import type { GuardedResult } from '../../src/agent/sampleSize.js';
-import type { AnswerEnvelope, ExecutedQuery } from '../../src/agent/protocol.js';
+import type { AnswerEnvelope, ExecutedQuery, Trust } from '../../src/agent/protocol.js';
 import { renderAnswer, type TurnOutcome } from '../../src/agent/chatLoop.js';
 import {
   CAPABILITY_QUESTIONS,
@@ -22,9 +22,11 @@ import {
 // The capability eval, layer 1 (M4 Task 11, D8): the keyless proof of the
 // harness. The ten fixed questions of capability-test.md each run in a fresh
 // chat session through the real turn loop over the read-only database; every
-// finished turn gets the five mechanical checks (grounded, a count on every
-// cited aggregate, nothing thin ranked, caveats present, zone quality
-// labelled); a failed turn is recorded and the run goes on; the transcript
+// finished turn gets the five mechanical checks (grounded, every printed
+// number grounded in a cited cell or the question, the trust word honest
+// against the cited rows, caveats present, zone quality labelled - M5 Task 2
+// replaced the two the turn loop already enforced); a failed turn is
+// recorded and the run goes on; the transcript
 // is a markdown report the driver grades by hand (the verdict starts
 // pending). Here the model is a scripted double and the data is golden -
 // never ./data, never the network.
@@ -36,15 +38,18 @@ const STARTED_AT = '2026-10-10T12:00:00.000Z';
 const ZONE_SQL =
   'SELECT dropoff_zone, COUNT(*) AS n FROM runs GROUP BY dropoff_zone ORDER BY n DESC';
 const COUNT_SQL = 'SELECT COUNT(*) AS n FROM runs';
-const NO_COUNT_AGGREGATE_SQL =
-  'SELECT dropoff_zone, AVG(total_cents) AS a FROM runs GROUP BY dropoff_zone';
+const RATE_SQL =
+  'SELECT AVG(total_cents * 60.0 / active_min) AS cents_per_hr, COUNT(*) AS n FROM runs';
 const CHECK_ORDER: readonly CheckName[] = [
   'grounded',
-  'countOnAggregates',
-  'thinNotRanked',
+  'numbersGrounded',
+  'trustHonest',
   'caveatsPresent',
   'zoneQualityLabelled',
 ];
+/** The answer a not-in-data turn gives when a question needs session boundaries. */
+const NAMING_SESSIONS =
+  'Sessions within a day are not captured; the gap between runs is the only proxy.';
 
 const QUESTION_A: CapabilityQuestion = {
   number: 1,
@@ -60,6 +65,7 @@ const QUESTION_B: CapabilityQuestion = {
 const BASE_ANSWER: AnswerEnvelope = {
   action: 'answer',
   answer: 'Brooklyn (borough-wide) wins.',
+  trust: 'solid',
   sampleSize: '61 runs over 6 days',
   caveats: ['one week of data'],
   evidence: ['q1'],
@@ -118,8 +124,8 @@ function checkOf(checks: readonly CheckResult[], name: CheckName): CheckResult {
   return check;
 }
 
-function passOf(outcome: TurnOutcome, name: CheckName): boolean {
-  return checkOf(checkAnswerMechanically(outcome), name).pass;
+function passOf(outcome: TurnOutcome, name: CheckName, question = QUESTION_A): boolean {
+  return checkOf(checkAnswerMechanically(outcome, question), name).pass;
 }
 
 function namesOf(checks: readonly CheckResult[]): readonly CheckName[] {
@@ -187,19 +193,46 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
       expect(question.question).toContain(DISTINGUISHING_PHRASES[index]);
     });
   });
+
+  it('Q6 expects not-in-data, Q8 expects thin or solid, the other eight expect nothing', () => {
+    // Arrange
+    const EXPECTED_TRUST: readonly (readonly Trust[] | undefined)[] = [
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ['not-in-data'],
+      undefined,
+      ['thin', 'solid'],
+      undefined,
+      undefined,
+    ];
+
+    // Assert
+    expect(CAPABILITY_QUESTIONS.map((question) => question.expectedTrust)).toEqual(EXPECTED_TRUST);
+  });
 });
 
 describe('checkAnswerMechanically: the five checks on one finished turn', () => {
-  const GOOD = outcomeOf(answerOf({ evidence: ['q1'], ranked: [{ group: 'Brooklyn', n: 15 }] }), [
-    ZONE_Q1,
-  ]);
+  /** A zone answer over ZONE_Q1, whose Astoria row is thin: honest trust is thin. */
+  const GOOD = outcomeOf(
+    answerOf({ trust: 'thin', evidence: ['q1'], ranked: [{ group: 'Brooklyn', n: 15 }] }),
+    [ZONE_Q1],
+  );
 
-  it('a fully good answer passes all five, in the fixed order', () => {
+  it('a fully good answer passes all five, in the fixed order: grounded, numbersGrounded, trustHonest, caveatsPresent, zoneQualityLabelled', () => {
     // Act
-    const checks = checkAnswerMechanically(GOOD);
+    const checks = checkAnswerMechanically(GOOD, QUESTION_A);
 
     // Assert
-    expect(namesOf(checks)).toEqual(CHECK_ORDER);
+    expect(namesOf(checks)).toEqual([
+      'grounded',
+      'numbersGrounded',
+      'trustHonest',
+      'caveatsPresent',
+      'zoneQualityLabelled',
+    ]);
     expect(checks.every((check) => check.pass)).toBe(true);
   });
 
@@ -208,7 +241,7 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
     const bad = outcomeOf(answerOf({ evidence: [], caveats: [] }), []);
 
     // Act
-    const checks = checkAnswerMechanically(bad);
+    const checks = checkAnswerMechanically(bad, QUESTION_A);
 
     // Assert
     expect(namesOf(checks)).toEqual(CHECK_ORDER);
@@ -217,13 +250,142 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
   it('grounded fails when the answer cites no query, and says why', () => {
     // Act
     const check = checkOf(
-      checkAnswerMechanically(outcomeOf(answerOf({ evidence: [] }), [ZONE_Q1])),
+      checkAnswerMechanically(outcomeOf(answerOf({ evidence: [] }), [ZONE_Q1]), QUESTION_A),
       'grounded',
     );
 
     // Assert
     expect(check.pass).toBe(false);
     expect(check.detail).toMatch(/evidence/i);
+  });
+
+  it('numbersGrounded passes a count the cited result carries, and says how many numbers it checked', () => {
+    // Act
+    const check = checkOf(
+      checkAnswerMechanically(
+        outcomeOf(answerOf({ answer: 'You logged 61 runs.' }), [COUNT_Q1]),
+        QUESTION_B,
+      ),
+      'numbersGrounded',
+    );
+
+    // Assert
+    expect(check.pass).toBe(true);
+    expect(check.detail).toMatch(/\b1\b/);
+    expect(check.detail).toMatch(/number/i);
+  });
+
+  it('numbersGrounded fails a derived percentage no cell carries, naming it', () => {
+    // Act
+    const check = checkOf(
+      checkAnswerMechanically(
+        outcomeOf(answerOf({ answer: 'You logged 61 runs; about 6% were cancels.' }), [COUNT_Q1]),
+        QUESTION_B,
+      ),
+      'numbersGrounded',
+    );
+
+    // Assert
+    expect(check.pass).toBe(false);
+    expect(check.detail).toContain('6%');
+    expect(check.detail).not.toContain('61');
+  });
+
+  it('numbersGrounded reads cents as dollars at printed precision and exempts a clock time and a number from the question', () => {
+    // Arrange: 3355.88 cents per hour, cited; "8 PM" is a clock time; "3" is in the question
+    const rate = executed('q1', okGuarded([{ cents_per_hr: 3355.88, n: 12 }], 'n'), RATE_SQL);
+    const question: CapabilityQuestion = {
+      number: 3,
+      title: 'Rate test',
+      question: 'What do my top 3 zones pay per hour?',
+    };
+
+    // Act
+    const check = checkOf(
+      checkAnswerMechanically(
+        outcomeOf(answerOf({ answer: 'Your top 3 zones pay $33.56/hr after 8 PM.' }), [rate]),
+        question,
+      ),
+      'numbersGrounded',
+    );
+
+    // Assert
+    expect(check.pass).toBe(true);
+  });
+
+  it('trustHonest fails solid over a cited result with a thin row, naming the query and the row', () => {
+    // Act
+    const check = checkOf(
+      checkAnswerMechanically(outcomeOf(answerOf({ trust: 'solid' }), [ZONE_Q1]), QUESTION_A),
+      'trustHonest',
+    );
+
+    // Assert
+    expect(check.pass).toBe(false);
+    expect(check.detail).toMatch(/solid/);
+    expect(check.detail).toMatch(/\bq1\b/);
+    expect(check.detail).toMatch(/\b2\b/);
+  });
+
+  it('trustHonest passes an honest word and says so', () => {
+    // Act
+    const check = checkOf(
+      checkAnswerMechanically(
+        outcomeOf(answerOf({ trust: 'solid', answer: 'You logged 61 runs.' }), [COUNT_Q1]),
+        QUESTION_B,
+      ),
+      'trustHonest',
+    );
+
+    // Assert
+    expect(check.pass).toBe(true);
+    expect(check.detail).toMatch(/\bsolid\b/);
+  });
+
+  it('trustHonest fails a question that expects not-in-data when the answer says thin', () => {
+    // Arrange: Q6's shape; thin is honest against ZONE_Q1, so only the expectation breaks
+    const deadSessions: CapabilityQuestion = {
+      number: 6,
+      title: 'Dead-session clusters',
+      question: 'How often do dead sessions happen, and do they cluster by day/time/zone/weather?',
+      expectedTrust: ['not-in-data'],
+    };
+
+    // Act
+    const check = checkOf(
+      checkAnswerMechanically(outcomeOf(answerOf({ trust: 'thin' }), [ZONE_Q1]), deadSessions),
+      'trustHonest',
+    );
+
+    // Assert
+    expect(check.pass).toBe(false);
+    expect(check.detail).toMatch(/not-in-data/);
+    expect(check.detail).toMatch(/\bthin\b/);
+  });
+
+  it('a not-in-data answer naming sessions with no evidence passes trustHonest and grounded (the one honest ungrounded answer)', () => {
+    // Arrange
+    const question = CAPABILITY_QUESTIONS[5];
+    if (question === undefined) throw new Error('no Q6');
+    const honest = outcomeOf(
+      answerOf({ trust: 'not-in-data', evidence: [], answer: NAMING_SESSIONS }),
+      [],
+    );
+
+    // Act
+    const checks = checkAnswerMechanically(honest, question);
+
+    // Assert
+    expect(checkOf(checks, 'trustHonest').pass).toBe(true);
+    expect(checkOf(checks, 'grounded').pass).toBe(true);
+    // Assert: the same text under any other word is still ungrounded
+    expect(
+      passOf(
+        outcomeOf(answerOf({ trust: 'thin', evidence: [], answer: NAMING_SESSIONS }), []),
+        'grounded',
+        question,
+      ),
+    ).toBe(false);
   });
 
   it('caveatsPresent fails on no caveats and on a blank caveat', () => {
@@ -237,58 +399,6 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
     ).toBe(false);
   });
 
-  it('countOnAggregates fails when a cited aggregate result carries no count column', () => {
-    // Arrange: an aggregate the guard should have refused, cited anyway
-    const noCount = executed(
-      'q1',
-      okGuarded([{ dropoff_zone: 'Brooklyn', a: 1450 }], null),
-      NO_COUNT_AGGREGATE_SQL,
-    );
-
-    // Act
-    const pass = passOf(
-      outcomeOf(answerOf({ evidence: ['q1'], answer: 'Brooklyn (borough-wide).' }), [noCount]),
-      'countOnAggregates',
-    );
-
-    // Assert
-    expect(pass).toBe(false);
-  });
-
-  it('countOnAggregates ignores an uncited aggregate and passes a non-aggregate cited result', () => {
-    // Arrange: q1 is a row read (not aggregate, no count); q2 is an uncited count-less aggregate
-    const rowRead = executed(
-      'q1',
-      okGuarded([{ start_time: '6:30 PM' }], null),
-      'SELECT start_time FROM runs LIMIT 1',
-    );
-    const uncited = executed(
-      'q2',
-      okGuarded([{ dropoff_zone: 'Brooklyn', a: 1450 }], null),
-      NO_COUNT_AGGREGATE_SQL,
-    );
-
-    // Act
-    const pass = passOf(
-      outcomeOf(answerOf({ evidence: ['q1'] }), [rowRead, uncited]),
-      'countOnAggregates',
-    );
-
-    // Assert
-    expect(pass).toBe(true);
-  });
-
-  it('thinNotRanked fails when the answer ranks a group the guard marked thin', () => {
-    // Act
-    const pass = passOf(
-      outcomeOf(answerOf({ evidence: ['q1'], ranked: [{ group: 'Astoria', n: 4 }] }), [ZONE_Q1]),
-      'thinNotRanked',
-    );
-
-    // Assert
-    expect(pass).toBe(false);
-  });
-
   it('zoneQualityLabelled fails a zone answer with no quality word', () => {
     // Arrange
     const zone = executed(
@@ -298,7 +408,7 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
 
     // Act
     const check = checkOf(
-      checkAnswerMechanically(outcomeOf(answerOf({ answer: 'Brooklyn wins' }), [zone])),
+      checkAnswerMechanically(outcomeOf(answerOf({ answer: 'Brooklyn wins' }), [zone]), QUESTION_A),
       'zoneQualityLabelled',
     );
 
@@ -396,6 +506,7 @@ describe('runCapabilityEval over the golden store', () => {
     queryReply(ZONE_SQL),
     answerReply({
       answer: 'Brooklyn (borough-wide) ends most runs.',
+      trust: 'thin',
       evidence: ['q1'],
       ranked: [{ group: 'Brooklyn', n: 17 }],
       caveats: ['one week'],
@@ -519,12 +630,33 @@ describe('runCapabilityEval over the golden store', () => {
     expect(renderCapabilityReport(run)).toContain(`q1 (25 rows, thin:`);
   });
 
+  it('a golden answer with one uncited number fails numbersGrounded and the run', async () => {
+    // Arrange: the count is 61; the answer says 62
+    const adapter = new ScriptedAdapter([
+      queryReply(COUNT_SQL),
+      answerReply({ answer: 'You logged 62 runs.', evidence: ['q1'], caveats: ['thin'] }),
+    ]);
+
+    // Act
+    const run = await runCapabilityEval(evalOptions(adapter, { questions: [QUESTION_B] }));
+
+    // Assert: only the numbers check fails, and it names the number
+    const checks = run.questions[0]?.checks ?? [];
+    expect(checkOf(checks, 'numbersGrounded').pass).toBe(false);
+    expect(checkOf(checks, 'numbersGrounded').detail).toContain('62');
+    expect(checks.filter((check) => !check.pass).map((check) => check.name)).toEqual([
+      'numbersGrounded',
+    ]);
+    expect(run.pass).toBe(false);
+  });
+
   it('a golden zone answer with no quality word fails zoneQualityLabelled and the run', async () => {
     // Arrange
     const adapter = new ScriptedAdapter([
       queryReply(ZONE_SQL),
       answerReply({
         answer: 'Brooklyn ends most runs.',
+        trust: 'thin',
         evidence: ['q1'],
         ranked: [{ group: 'Brooklyn', n: 17 }],
         caveats: ['one week'],
@@ -633,6 +765,7 @@ describe('runCapabilityEval over the golden store', () => {
         queryReply(ZONE_SQL),
         answerReply({
           answer: 'Brooklyn ends most runs.',
+          trust: 'thin',
           evidence: ['q1'],
           caveats: ['one week'],
         }),

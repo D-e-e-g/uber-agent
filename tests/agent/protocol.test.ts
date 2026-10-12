@@ -7,8 +7,10 @@ import type { GuardedResult } from '../../src/agent/sampleSize.js';
 import {
   buildRetryFeedback,
   checkAnswer,
+  ENVELOPE_CONTRACT,
   parseReply,
   renderToolResult,
+  TRUST_WORDS,
   type AnswerEnvelope,
   type ExecutedQuery,
 } from '../../src/agent/protocol.js';
@@ -48,6 +50,7 @@ const FAILING_SQL = 'SELECT nope FROM runs';
 const BASE_ANSWER: AnswerEnvelope = {
   action: 'answer',
   answer: 'Brooklyn is where your runs end most often.',
+  trust: 'solid',
   sampleSize: '61 runs',
   caveats: ['one week'],
   evidence: [],
@@ -185,9 +188,48 @@ describe('parseReply', () => {
     // Assert
     expect(parsed.ok).toBe(false);
     const problems = parsed.ok ? [] : parsed.problems;
-    for (const field of ['sampleSize', 'caveats', 'evidence', 'ranked']) {
+    for (const field of ['trust', 'sampleSize', 'caveats', 'evidence', 'ranked']) {
       expect(problems.some((problem) => problem.includes(field))).toBe(true);
     }
+  });
+
+  it('unit: refuses an answer missing its trust word, naming the field trust', () => {
+    // Arrange: a full envelope with trust left out
+    const { trust: _omitted, ...withoutTrust } = answerOf({});
+
+    // Act
+    const parsed = parseReply(JSON.stringify(withoutTrust));
+
+    // Assert
+    expect(parsed.ok).toBe(false);
+    expect(hasProblem(parsed.ok ? [] : parsed.problems, 'trust')).toBe(true);
+  });
+
+  it('unit: refuses an answer whose trust word is not one of the four, naming the field', () => {
+    // Arrange: 'confident' is not a trust word
+    const text = JSON.stringify({ ...answerOf({}), trust: 'confident' });
+
+    // Act
+    const parsed = parseReply(text);
+
+    // Assert
+    expect(parsed.ok).toBe(false);
+    expect(hasProblem(parsed.ok ? [] : parsed.problems, 'trust')).toBe(true);
+  });
+
+  it('unit: accepts each of the four trust words, solid, thin, too-thin and not-in-data', () => {
+    for (const trust of TRUST_WORDS) {
+      // Act
+      const parsed = parseReply(answerReply({ trust }));
+
+      // Assert
+      expect(parsed).toEqual({ ok: true, reply: answerOf({ trust }) });
+    }
+  });
+
+  it('the envelope contract shows the model the trust field with its four words', () => {
+    // Assert: the one placeholder the model copies from
+    expect(ENVELOPE_CONTRACT).toContain('"trust":"<solid | thin | too-thin | not-in-data>"');
   });
 
   it('refuses an envelope with an unknown action', () => {

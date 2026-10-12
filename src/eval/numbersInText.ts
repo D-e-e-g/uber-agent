@@ -1,0 +1,183 @@
+import type { SqlValue } from '../agent/queryDb.js';
+
+// Numbers in an answer (M5 Task 2, D4): every number the model prints must
+// be a number the driver can find - in a cell of a cited result (as shown,
+// or as cents shown in dollars, at the precision printed) or in the question
+// itself. The model proposes the prose; the harness reads the numbers out of
+// it and decides. Pure functions, no database.
+//
+// Vocabulary
+// - printed number: one number as it appears in the text, with the decimals
+//   it was printed with. "$34.60" is 34.6 at 2 decimals; "about $35" is 35
+//   at 0; "6%" is 6 at 0; "-14 min" is -14; "1,234.5" is 1234.5 at 1. A
+//   minus counts only at the start of a word ("5-9" is two numbers).
+// - exempt span: text that looks like a number but is not a claim about the
+//   data: a clock time (8 PM, 8:30 PM, 17:00), an hour window (8-10 PM,
+//   between 5 and 9 PM, hours 17-19), a date (2026-06-04, Jun 4, Jun 1-8,
+//   June 4, 2026, 6/4, "in 2026"), a query id (q1), an ordinal (3rd).
+//   Removed before reading. A bare range with no clock cue ("5-9 runs") is
+//   NOT exempt: both ends are claims.
+// - cell label: a string cell with digits ("17-20", "6:30 PM") printed
+//   verbatim in the answer is the data's own label, not a number the model
+//   made up; removed before reading when the cells are known.
+// - matches a cell: the cell is within half a unit of the printed precision
+//   of the value (34.6 grounds "35", 47 does not ground "48"); a number
+//   printed as money or with decimals also matches the cell read as cents
+//   shown in dollars (3460 grounds "$35" and "34.60"; a bare count or
+//   percentage never reads as dollars, so 620 does not ground "6%"); a
+//   percentage also matches a share cell shown in percent (0.0625 grounds
+//   "6%") but never a count cell (n_days 6 does not ground "6%").
+// - ungrounded number: a printed number of the answer that no numeric cell
+//   of a cited result matches and that the question text does not print.
+// En, em and figure dashes and the minus sign read as the plain dash, so
+// "Jun 1–8" is a date and "−14" is negative.
+
+export interface PrintedNumber {
+  readonly raw: string;
+  readonly value: number;
+  readonly decimals: number;
+}
+
+const MERIDIEM = String.raw`(?:AM|PM|a\.m\.|p\.m\.)`;
+const MONTH = String.raw`(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?`;
+const DAY = String.raw`\d{1,2}(?:st|nd|rd|th)?`;
+const HOUR = String.raw`\d{1,2}(?::\d{2})?`;
+const RANGE_JOINER = String.raw`\s?(?:-|to|and)\s?`;
+/** Not inside a money amount, a longer number, or a decimal. */
+const NOT_IN_NUMBER = String.raw`(?<![$\d.,])`;
+
+/** The exempt spans, each replaced by a space before the numbers are read. */
+const EXEMPT_PATTERNS: readonly RegExp[] = [
+  // dates: ISO, month-name day or day range (with an optional year), slash
+  // dates, a year after a preposition
+  /\b\d{4}-\d{2}-\d{2}\b/g,
+  new RegExp(
+    String.raw`\b${MONTH}\s+${DAY}(?:${RANGE_JOINER}(?:${MONTH}\s+)?${DAY})?(?:,?\s+\d{4})?\b`,
+    'g',
+  ),
+  new RegExp(String.raw`${NOT_IN_NUMBER}\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b`, 'g'),
+  new RegExp(
+    String.raw`\b(?:in|of|since|from|until|through|year)\s+(?:19|20)\d{2}\b(?![.,]?\d)`,
+    'gi',
+  ),
+  // hour windows: 8-10 PM, between 5 and 9 PM, hours 17-19, 17-19 h
+  new RegExp(String.raw`\b${HOUR}${RANGE_JOINER}${HOUR}\s?${MERIDIEM}`, 'gi'),
+  new RegExp(String.raw`\bhours?\s+${HOUR}${RANGE_JOINER}${HOUR}\b`, 'gi'),
+  new RegExp(
+    String.raw`${NOT_IN_NUMBER}\b${HOUR}${RANGE_JOINER}${HOUR}\s?(?:h|hr|hrs|hours?)\b`,
+    'gi',
+  ),
+  // clock times: 8 PM, 8:30 PM, 17:00
+  new RegExp(String.raw`\b${HOUR}\s?${MERIDIEM}`, 'gi'),
+  /\b\d{1,2}:\d{2}\b/g,
+  // query ids and ordinals
+  /\bq\d+\b/gi,
+  /\b\d+(?:st|nd|rd|th)\b/gi,
+];
+
+/** A number as printed: a minus only at a word start (or after an opening
+ * parenthesis), an optional dollar sign, digits with thousands separators or
+ * plain, optional decimals, an optional percent sign. */
+const NUMBER_PATTERN =
+  /(?<![\w.$])((?<![^\s(])-)?(\$?)(\d+(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(%?)/g;
+/** Figure dash, en dash, em dash, minus sign: all read as the plain dash. */
+const UNICODE_DASH_PATTERN = /[‒–—−]/g;
+
+const HALF_UNIT_EPSILON = 1e-9;
+const CENTS_PER_DOLLAR = 100;
+const PERCENT_PER_UNIT = 100;
+
+function withoutExemptSpans(text: string): string {
+  const plainDashes = text.replace(UNICODE_DASH_PATTERN, '-');
+  return EXEMPT_PATTERNS.reduce((kept, pattern) => kept.replace(pattern, ' '), plainDashes);
+}
+
+function decimalsOf(digits: string): number {
+  const point = digits.indexOf('.');
+  return point === -1 ? 0 : digits.length - point - 1;
+}
+
+/** Every number printed in the text, in printed order, exempt spans aside. */
+export function numbersInText(text: string): readonly PrintedNumber[] {
+  return [...withoutExemptSpans(text).matchAll(NUMBER_PATTERN)].flatMap((match) => {
+    const [raw, sign = '', , digits = ''] = match;
+    const value = Number(`${sign}${digits.replaceAll(',', '')}`);
+    return Number.isFinite(value) ? [{ raw, value, decimals: decimalsOf(digits) }] : [];
+  });
+}
+
+/** Within half a unit of the printed precision: the cell rounds to the
+ * value, ties either way. */
+function isWithinPrintedPrecision(cell: number, printed: PrintedNumber): boolean {
+  const halfUnit = 0.5 * 10 ** -printed.decimals;
+  return Math.abs(cell - printed.value) <= halfUnit + HALF_UNIT_EPSILON;
+}
+
+function isPercent(printed: PrintedNumber): boolean {
+  return printed.raw.endsWith('%');
+}
+
+/** Only money or a decimal figure may be a cents cell shown in dollars. */
+function mayReadAsDollars(printed: PrintedNumber): boolean {
+  return !isPercent(printed) && (printed.raw.includes('$') || printed.decimals > 0);
+}
+
+/** Whether one cell grounds the printed number: as shown; for money and
+ * decimal figures also as cents shown in dollars; for a percentage also as
+ * a share shown in percent. All at the printed precision. */
+export function matchesCell(printed: PrintedNumber, cell: number): boolean {
+  if (!Number.isFinite(cell)) return false;
+  if (isWithinPrintedPrecision(cell, printed)) return true;
+  if (isPercent(printed)) return isWithinPrintedPrecision(cell * PERCENT_PER_UNIT, printed);
+  return mayReadAsDollars(printed) && isWithinPrintedPrecision(cell / CENTS_PER_DOLLAR, printed);
+}
+
+/** A string cell that is entirely one number ("48"), never a range or a
+ * clock label ("17-20", "6:30 PM"). */
+const NUMERIC_STRING_PATTERN = /^-?\d+(?:\.\d+)?$/;
+
+function numericCellsOf(cells: readonly SqlValue[]): readonly number[] {
+  return cells.flatMap((cell) => {
+    if (typeof cell === 'number') return Number.isFinite(cell) ? [cell] : [];
+    if (typeof cell === 'string' && NUMERIC_STRING_PATTERN.test(cell.trim())) {
+      return [Number(cell)];
+    }
+    return [];
+  });
+}
+
+/** The string cells with digits that are not themselves numbers: the data's
+ * own labels ("17-20", "6:30 PM"), exempt where printed verbatim. */
+function labelCellsOf(cells: readonly SqlValue[]): readonly string[] {
+  return cells.flatMap((cell) =>
+    typeof cell === 'string' && /\d/.test(cell) && !NUMERIC_STRING_PATTERN.test(cell.trim())
+      ? [cell]
+      : [],
+  );
+}
+
+function withoutLabels(text: string, labels: readonly string[]): string {
+  return labels.reduce((kept, label) => kept.replaceAll(label, ' '), text);
+}
+
+/** The printed numbers of the answer that neither the question prints nor
+ * any numeric cell of the cited results matches, in printed order. A
+ * percentage is never grounded by a count cell (n, n_days): "6%" over six
+ * days is a derived figure, not the count. */
+export function ungroundedNumbers(
+  answerText: string,
+  questionText: string,
+  cells: readonly SqlValue[],
+  countCells: readonly SqlValue[] = [],
+): readonly PrintedNumber[] {
+  const questionValues = new Set(numbersInText(questionText).map((number) => number.value));
+  const valueCells = numericCellsOf(cells);
+  const allCells = [...valueCells, ...numericCellsOf(countCells)];
+  const labels = labelCellsOf([...cells, ...countCells]);
+  return numbersInText(withoutLabels(answerText, labels)).filter((printed) => {
+    const grounding = isPercent(printed) ? valueCells : allCells;
+    return (
+      !questionValues.has(printed.value) && !grounding.some((cell) => matchesCell(printed, cell))
+    );
+  });
+}
