@@ -13,10 +13,12 @@ import {
   WEEKLY_REPLY,
 } from './cli-fixtures.js';
 
+// Screenshot-ingested rows have no web fields (D6): the two trailing cells
+// stay empty.
 const EXPECTED_RUNS_CSV =
-  'earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,dropoff_area\n' +
-  '2026-06-03,6:30 PM,Merchant B,EATS,10,2.0,10.5,0.0,0.0,completed,Areaville B\n' +
-  '2026-06-03,7:02 PM,Merchant A,EATS,30,5.5,20.0,5.0,0.0,completed,Areaville\n';
+  'earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,dropoff_area,run_uuid,trips_in_run\n' +
+  '2026-06-03,6:30 PM,Merchant B,EATS,10,2.0,10.5,0.0,0.0,completed,Areaville B,,\n' +
+  '2026-06-03,7:02 PM,Merchant A,EATS,30,5.5,20.0,5.0,0.0,completed,Areaville,,\n';
 
 const EXPECTED_DAYS_CSV =
   'date,day_of_week,online_min,active_min,uber_trip_count,completed_runs,net_fare,other_earnings,tip,total\n' +

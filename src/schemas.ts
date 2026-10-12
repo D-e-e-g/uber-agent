@@ -51,7 +51,15 @@ const nonemptyString = z
     message: `must not contain the ${NOT_IN_FRAME} sentinel (in any casing)`,
   });
 
-export const RunStatusSchema = z.enum(['completed', 'customer_canceled_paid', 'driver_canceled']);
+// unfulfilled (web capture, M5): Uber lists the run at $0 with 0 minutes and
+// a real dropoff - accepted, never delivered. Not a cancel in the app's words,
+// but every non-completed rule (no tip, no $/hr) treats it as one.
+export const RunStatusSchema = z.enum([
+  'completed',
+  'customer_canceled_paid',
+  'driver_canceled',
+  'unfulfilled',
+]);
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
 const DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
@@ -79,6 +87,12 @@ const COMPONENTS_WITHIN_TOTAL_MESSAGE = 'tip plus toll cannot exceed total';
 // is the real backstop, and it fails loudly if the app ever tips a cancel.
 const canceledRunsCarryNoTip = (row: PayingRow) => row.status === 'completed' || row.tipCents === 0;
 const CANCELED_TIP_MESSAGE = 'canceled runs carry no tip';
+
+// The web fields describe one captured row: a row with a uuid but no trip
+// count (or the reverse) is a hand edit, not a capture.
+const webFieldsTogether = (row: { runUuid?: string; tripsInRun?: number }) =>
+  (row.runUuid === undefined) === (row.tripsInRun === undefined);
+const WEB_FIELDS_TOGETHER_MESSAGE = 'run_uuid and trips_in_run come together or not at all';
 
 type MoneyBreakdown = {
   netFareCents: number;
@@ -116,14 +130,19 @@ const runCore = {
 };
 
 // One row of runs.csv (live store and golden/ share the format): a RUN = one accepted offer with one payout,
-// bundling 1-8+ Uber "trips" (deliveries).
+// bundling 1-8+ Uber "trips" (deliveries). The two optional fields are the web
+// capture's (D6): the site's row uuid (the dedupe and re-pull key) and the
+// number of Uber trips the run bundled; screenshot-ingested rows have neither.
 export const RunSchema = z
   .object({
     earningsDate: IsoDateSchema,
     startTime: clockTime,
     durationMin: wholeMinutes,
     ...runCore,
+    runUuid: z.string().min(1).optional(),
+    tripsInRun: wholeCount.optional(),
   })
+  .refine(webFieldsTogether, { message: WEB_FIELDS_TOGETHER_MESSAGE })
   .refine(tipWithinTotal, { message: TIP_WITHIN_TOTAL_MESSAGE })
   .refine(tollWithinTotal, { message: TOLL_WITHIN_TOTAL_MESSAGE })
   .refine(componentsWithinTotal, { message: COMPONENTS_WITHIN_TOTAL_MESSAGE })

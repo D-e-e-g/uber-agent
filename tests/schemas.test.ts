@@ -106,6 +106,93 @@ describe('RunSchema', () => {
     expect(RunSchema.safeParse(tippedCustomerCancel).success).toBe(false);
   });
 
+  it('accepts an unfulfilled run - listed at $0, 0 minutes, 0 miles, with a real dropoff', () => {
+    // Arrange - synthetic: the web feed's UNFULFILLED row, a run never delivered.
+    const unfulfilled = {
+      ...goldenRun,
+      merchant: 'Taco Spot (12-34 Example Ave)',
+      durationMin: 0,
+      miles: 0,
+      totalCents: 0,
+      tipCents: 0,
+      status: 'unfulfilled',
+      dropoffArea: 'Sample St, Queens, NY, US',
+    };
+
+    // Act
+    const result = RunSchema.safeParse(unfulfilled);
+
+    // Assert
+    expect(result.success).toBe(true);
+  });
+
+  it('refuses an unfulfilled run carrying a tip - a run never delivered is never tipped', () => {
+    // Arrange - total covers the tip, so only the cancel-tip rule can refuse it.
+    const tippedUnfulfilled = {
+      ...goldenRun,
+      durationMin: 0,
+      miles: 0,
+      totalCents: 100,
+      tipCents: 100,
+      status: 'unfulfilled',
+    };
+
+    // Act
+    const result = RunSchema.safeParse(tippedUnfulfilled);
+
+    // Assert
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.message)).toStrictEqual([
+      'canceled runs carry no tip',
+    ]);
+  });
+
+  it('carries the optional web run uuid and trip count through when present', () => {
+    // Arrange - synthetic uuid; a two-leg run.
+    const webRun = {
+      ...goldenRun,
+      runUuid: '1b2c3d4e-2222-4333-8444-555566667777',
+      tripsInRun: 2,
+    };
+
+    // Act
+    const parsed = RunSchema.parse(webRun);
+
+    // Assert
+    expect(parsed.runUuid).toBe('1b2c3d4e-2222-4333-8444-555566667777');
+    expect(parsed.tripsInRun).toBe(2);
+  });
+
+  it('refuses a run uuid without a trip count, and the reverse - the web fields come together', () => {
+    // Act
+    const uuidOnly = RunSchema.safeParse({
+      ...goldenRun,
+      runUuid: '1b2c3d4e-2222-4333-8444-555566667777',
+    });
+    const countOnly = RunSchema.safeParse({ ...goldenRun, tripsInRun: 1 });
+
+    // Assert
+    expect(uuidOnly.success).toBe(false);
+    expect(countOnly.success).toBe(false);
+  });
+
+  it.each([
+    ['an empty run uuid', { runUuid: '' }],
+    ['a fractional trip count', { tripsInRun: 2.5 }],
+    ['a negative trip count', { tripsInRun: -1 }],
+  ])('refuses %s when the web fields are present', (_label, override) => {
+    // Act
+    const result = RunSchema.safeParse({
+      ...goldenRun,
+      runUuid: '1b2c3d4e-2222-4333-8444-555566667777',
+      tripsInRun: 1,
+      ...override,
+    });
+
+    // Assert
+    expect(result.success).toBe(false);
+  });
+
   it('rejects tip greater than total', () => {
     const bad = { ...goldenRun, tipCents: goldenRun.totalCents + 1 };
     expect(RunSchema.safeParse(bad).success).toBe(false);
