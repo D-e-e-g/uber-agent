@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { reconcile } from '../../src/pipeline/reconcile.js';
-import {
-  RunSchema,
-  type DaySummary,
-} from '../../src/schemas.js';
+import { RunSchema, type DaySummary } from '../../src/schemas.js';
 import type { NormalizedOtherEarning, NormalizedRun } from '../../src/web/normalize.js';
 import {
   StatementError,
