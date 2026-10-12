@@ -20,10 +20,7 @@ const RpcFailureSchema = z.looseObject({
 
 const RpcSuccessSchema = z.looseObject({ status: z.literal('success'), data: z.unknown() });
 
-export const RpcEnvelopeSchema = z.discriminatedUnion('status', [
-  RpcSuccessSchema,
-  RpcFailureSchema,
-]);
+const RpcEnvelopeSchema = z.discriminatedUnion('status', [RpcSuccessSchema, RpcFailureSchema]);
 export type RpcEnvelope = z.infer<typeof RpcEnvelopeSchema>;
 
 function rejected(endpoint: string, error: z.ZodError): Error {
@@ -44,10 +41,10 @@ const epochSeconds = z.number().int().nonnegative();
 /** The site's money text: "$18.01", "$1,150.88". */
 const formattedDollars = z.string().regex(/^\$\d[\d,]*\.\d{2}$/, 'expected "$N.NN"');
 
-export const FeedActivityTypeSchema = z.enum(['TRIP', 'CT', 'MISC', 'QUEST']);
+const FeedActivityTypeSchema = z.enum(['TRIP', 'CT', 'MISC', 'QUEST']);
 export type FeedActivityType = z.infer<typeof FeedActivityTypeSchema>;
 
-export const FeedActivityStatusSchema = z.enum([
+const FeedActivityStatusSchema = z.enum([
   'COMPLETED',
   'DRIVER_CANCELED',
   'CANCELED',
@@ -86,7 +83,7 @@ export type FeedActivity = z.infer<typeof FeedActivitySchema>;
 /** One page of the feed; the end of the list is `activities: null` with
  * `hasMoreData: false`. The next page's body must keep the week's dates
  * beside `nextCursor` (cursor-only is "Invalid start date"). */
-export const FeedPageSchema = z.looseObject({
+const FeedPageSchema = z.looseObject({
   activities: z.array(FeedActivitySchema).nullable(),
   pagination: z.looseObject({
     hasMoreData: z.boolean(),
@@ -112,7 +109,7 @@ const BreakdownItemSchema = BreakdownLineSchema.extend({
 });
 export type BreakdownItem = z.infer<typeof BreakdownItemSchema>;
 
-export const ADDRESS_ROLES = ['PICKUP', 'DROPOFF'] as const;
+const ADDRESS_ROLES = ['PICKUP', 'DROPOFF'] as const;
 
 /** The four component payloads the normalizer reads. A component carries its
  * payload under a key equal to its `type` ({type: "statTable", statTable:
@@ -138,7 +135,7 @@ function isReadComponentType(type: string): type is ReadComponentType {
   return READ_COMPONENT_TYPES.some((known) => known === type);
 }
 
-export const TripComponentSchema = z
+const TripComponentSchema = z
   .looseObject({
     type: z.string(),
     statTable: READ_COMPONENT_PAYLOADS.statTable.optional(),
@@ -159,13 +156,13 @@ export const TripComponentSchema = z
   });
 export type TripComponent = z.infer<typeof TripComponentSchema>;
 
-export const TripCardCardSchema = z.looseObject({
+const TripCardCardSchema = z.looseObject({
   type: z.string(),
   components: z.array(TripComponentSchema),
 });
 export type TripCardCard = z.infer<typeof TripCardCardSchema>;
 
-export const TripLegSchema = z.looseObject({
+const TripLegSchema = z.looseObject({
   uuid: z.string(),
   requestedAt: epochSeconds,
   pickupAddress: z.string(),
@@ -202,7 +199,7 @@ export function parseTripCard(data: unknown): TripCard {
 /** The history serves its epochs as digit STRINGS ("1780300800"). */
 const epochText = z.string().regex(/^\d+$/, 'expected an epoch as digits');
 
-export const StatementSummarySchema = z.looseObject({
+const StatementSummarySchema = z.looseObject({
   startAt: epochText,
   endAt: epochText,
   token: z.string().min(1),
@@ -212,7 +209,7 @@ export const StatementSummarySchema = z.looseObject({
 });
 export type StatementSummary = z.infer<typeof StatementSummarySchema>;
 
-export const StatementHistorySchema = z.looseObject({
+const StatementHistorySchema = z.looseObject({
   statementSummary: z.array(StatementSummarySchema),
   isBeforeCutoff: z.boolean().optional(),
 });
@@ -226,7 +223,7 @@ export function parseStatementHistory(data: unknown): StatementHistory {
 
 /** The weekly statement is served as a PDF, base64 inside the JSON (Task 4:
  * `getStatementNeptune` is not callable from the web RPC). */
-export const StatementPdfSchema = z.looseObject({
+const StatementPdfSchema = z.looseObject({
   statementPdfBase64: z.string().min(1),
   token: z.string(),
 });

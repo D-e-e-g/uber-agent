@@ -30,7 +30,6 @@ const clockTime = z.string().regex(CLOCK_TIME_PATTERN, 'expected h:MM AM/PM');
 const cents = z.number().int().nonnegative();
 /** Exported for the typed-minutes store, which shares the day summary's rule. */
 export const WholeMinutesSchema = z.number().int().nonnegative();
-const wholeMinutes = WholeMinutesSchema;
 const wholeCount = z.number().int().nonnegative();
 
 /** Extraction sentinel: the model writes this for a field cut off at the
@@ -113,7 +112,8 @@ export const ACTIVE_WITHIN_ONLINE_MESSAGE = 'active minutes cannot exceed online
 // Shared by the storage AND extraction weekly schemas: a swapped-dates misread
 // must be refused at extraction time (so it is retried, not cached as good),
 // not first at assembly.
-type WeekBounds = { weekStart: string; weekEnd: string };
+/** A pay week's two dates; shared with the web client's feed request. */
+export type WeekBounds = { weekStart: string; weekEnd: string };
 const weekEndsAfterStart = (week: WeekBounds) => week.weekStart < week.weekEnd;
 const WEEK_ORDER_MESSAGE = 'week must end after it starts';
 
@@ -139,7 +139,7 @@ export const RunSchema = z
   .object({
     earningsDate: IsoDateSchema,
     startTime: clockTime,
-    durationMin: wholeMinutes,
+    durationMin: WholeMinutesSchema,
     ...runCore,
     runUuid: z.string().min(1).optional(),
     tripsInRun: wholeCount.optional(),
@@ -164,8 +164,8 @@ export const DaySummarySchema = z
   .object({
     date: IsoDateSchema,
     dayOfWeek: z.enum(DAYS_OF_WEEK),
-    onlineMin: wholeMinutes,
-    activeMin: wholeMinutes,
+    onlineMin: WholeMinutesSchema,
+    activeMin: WholeMinutesSchema,
     uberTripCount: wholeCount,
     completedRuns: wholeCount,
     ...summaryMoneyFields,
@@ -179,8 +179,8 @@ export const WeekSummarySchema = z
   .object({
     weekStart: IsoDateSchema,
     weekEnd: IsoDateSchema,
-    onlineMin: wholeMinutes,
-    activeMin: wholeMinutes,
+    onlineMin: WholeMinutesSchema,
+    activeMin: WholeMinutesSchema,
     uberTripCount: wholeCount,
     points: wholeCount,
     ...summaryMoneyFields,
@@ -258,8 +258,8 @@ const DailySummaryExtractionSchema = z
   .object({
     screenType: z.literal('daily_summary'),
     date: IsoDateSchema,
-    onlineMin: wholeMinutes,
-    activeMin: wholeMinutes,
+    onlineMin: WholeMinutesSchema,
+    activeMin: WholeMinutesSchema,
     uberTripCount: wholeCount,
     points: wholeCount.optional(),
     ...summaryMoneyFields,
@@ -272,8 +272,8 @@ const WeeklySummaryExtractionSchema = z
     screenType: z.literal('weekly_summary'),
     weekStart: IsoDateSchema,
     weekEnd: IsoDateSchema,
-    onlineMin: wholeMinutes,
-    activeMin: wholeMinutes,
+    onlineMin: WholeMinutesSchema,
+    activeMin: WholeMinutesSchema,
     uberTripCount: wholeCount,
     points: wholeCount,
     ...summaryMoneyFields,

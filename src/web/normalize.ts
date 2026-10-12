@@ -59,8 +59,13 @@ export interface NormalizeInput {
 // --- clock rules ---
 
 /** The app's earnings day starts at 4 AM: a 3:59 AM row belongs to the
- * evening before. A wall-clock rule, so DST nights need no arithmetic. */
-export const WEB_DAY_START_MIN = 4 * 60;
+ * evening before. A wall-clock rule, so DST nights need no arithmetic.
+ * SEAM (D10, PR 3): assemble.ts's SPILLOVER_CUTOFF_MIN is still 6 AM and
+ * three readers assume it - the store's run sort (store/csv.ts), the weather
+ * join's spillover dating (weather/join.ts) and the read model's gap to the
+ * next run (agent/dataset.ts). PR 3 collapses the two constants into one
+ * before ingest-web lands web rows in the store. */
+const WEB_DAY_START_MIN = 4 * 60;
 const MINUTES_PER_HOUR = 60;
 const SECONDS_PER_MINUTE = 60;
 const HOURS_ON_A_CLOCK = 12;

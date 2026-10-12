@@ -21,7 +21,8 @@ import { formatCentsToDisplayDollars } from './money.js';
 import { loadDataStore, mergeDataset, saveDataStore, type DataStore } from './store/csv.js';
 import { parseWholeNumber } from './store/csvFormat.js';
 import { extractAndShow, showCache } from './viewer.js';
-import { IsoDateSchema } from './schemas.js';
+import { describeZodIssues } from './schemas.js';
+import { DayMinutesRowSchema } from './store/minutes.js';
 import { fetchWeather, type WeatherDateRange } from './weather/fetchWeather.js';
 import { setDayMinutes } from './web/setDayMinutes.js';
 
@@ -360,24 +361,19 @@ function parseSetDayMinutesArgs(scanned: ScannedFlags): ParsedArgs {
   if (positional.length !== 3 || cacheDirFlag !== null || cacheOnly) throw new Error(USAGE);
   if (fromFlag !== null || toFlag !== null) throw new Error(USAGE);
   const [dateArg = '', onlineArg = '', activeArg = ''] = positional;
-  const date = IsoDateSchema.safeParse(dateArg);
-  if (!date.success) {
-    throw new Error(`date must be a real YYYY-MM-DD calendar date, got ${JSON.stringify(dateArg)}`);
-  }
-  const onlineMin = parseWholeNumber(onlineArg, 'online minutes');
-  const activeMin = parseWholeNumber(activeArg, 'active minutes');
-  if (activeMin > onlineMin) {
+  const row = DayMinutesRowSchema.safeParse({
+    date: dateArg,
+    onlineMin: parseWholeNumber(onlineArg, 'online minutes'),
+    activeMin: parseWholeNumber(activeArg, 'active minutes'),
+  });
+  if (!row.success) {
+    // The store's own row rule (a real date, the 1440 ceiling, active within
+    // online), with the typed values named back.
     throw new Error(
-      `active minutes (${String(activeMin)}) cannot exceed online minutes (${String(onlineMin)})`,
+      `day minutes rejected (${dateArg}: ${onlineArg} online, ${activeArg} active): ${describeZodIssues(row.error)}`,
     );
   }
-  return {
-    command: 'set-day-minutes',
-    dataDir: dataDirFlag ?? path.resolve('data'),
-    date: date.data,
-    onlineMin,
-    activeMin,
-  };
+  return { command: 'set-day-minutes', dataDir: dataDirFlag ?? path.resolve('data'), ...row.data };
 }
 
 export function parseArgs(argv: readonly string[]): ParsedArgs {

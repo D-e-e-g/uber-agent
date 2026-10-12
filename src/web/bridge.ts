@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { z } from 'zod';
 import { errorMessageOf } from '../errors.js';
+import type { WeekBounds } from '../schemas.js';
 import {
   parseFeedPage,
   parseRpcEnvelope,
@@ -38,16 +39,16 @@ export interface SpawnResult {
 /** The slice of child_process the runner needs - injectable for tests. */
 export type SpawnLike = (file: string, args: readonly string[]) => Promise<SpawnResult>;
 
-export const BRIDGE_COMMAND = 'chrome-devtools-axi';
+const BRIDGE_COMMAND = 'chrome-devtools-axi';
 /** A week is about 70 calls; one hung bridge call must not stall the pull. */
 const BRIDGE_TIMEOUT_MS = 60_000;
 /** The statement PDF is 374 KB of base64 in one result line. */
 const BRIDGE_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
-export const RATE_LIMIT_PAUSE_MS = 5000;
-export const MAX_RATE_LIMIT_RETRIES = 3;
-export const FEED_PAGE_SPACING_MS = 2000;
-export const TRIP_CARD_SPACING_MS = 1500;
+const RATE_LIMIT_PAUSE_MS = 5000;
+const MAX_RATE_LIMIT_RETRIES = 3;
+const FEED_PAGE_SPACING_MS = 2000;
+const TRIP_CARD_SPACING_MS = 1500;
 
 const RATE_LIMIT_PATTERN = /rate limit/i;
 const RESULT_LINE_PATTERN = /^result: (.*)$/m;
@@ -137,24 +138,14 @@ export function createBridgeRunner(spawn: SpawnLike = execFileSpawn): BridgeRunn
 
 // --- snippets ---
 
-export const EARNINGS_RPC_NAMES = [
-  'getWebActivityFeed',
-  'getTrip',
-  'getStatementHistory',
-  'getStatementPDF',
-] as const;
-export type EarningsRpcName = (typeof EARNINGS_RPC_NAMES)[number];
+export type EarningsRpcName =
+  'getWebActivityFeed' | 'getTrip' | 'getStatementHistory' | 'getStatementPDF';
 
 /** The page's own header store: `<meta id="$__keep-headers__$">` holding
  * JSON with every quote written as the literal `"`. */
 const KEEP_HEADERS_META_ID = '$__keep-headers__$';
 
-export interface WeekBounds {
-  weekStart: string;
-  weekEnd: string;
-}
-
-export interface FeedPageBody {
+interface FeedPageBody {
   startDateIso: string;
   endDateIso: string;
   paginationOption: { cursor?: string };

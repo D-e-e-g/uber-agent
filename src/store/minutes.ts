@@ -41,7 +41,6 @@ export type DayMinutesRow = z.infer<typeof DayMinutesRowSchema>;
 
 /** The two figures of one day, the shape deriveWeek looks up by date. */
 export type DayMinutes = Pick<DayMinutesRow, 'onlineMin' | 'activeMin'>;
-export type DayMinutesByDate = ReadonlyMap<string, DayMinutes>;
 
 // --- serialization ---
 
@@ -119,7 +118,8 @@ export async function saveMinutes(dataDir: string, rows: readonly DayMinutesRow[
   await saveFilesAtomically(dataDir, [{ file: MINUTES_FILE, content: serializeMinutes(rows) }]);
 }
 
-export function minutesByDate(rows: readonly DayMinutesRow[]): DayMinutesByDate {
+/** The per-date lookup deriveWeek takes (ingest-web, PR 3). */
+export function minutesByDate(rows: readonly DayMinutesRow[]): ReadonlyMap<string, DayMinutes> {
   return new Map(
     rows.map((row) => [row.date, { onlineMin: row.onlineMin, activeMin: row.activeMin }]),
   );

@@ -35,15 +35,15 @@ const SUMMARY_PAGE = [
   'Jun 1, 2026 4:00 AM - Jun 8, 2026 4:00 AM',
   'Weekly Summary',
   'Your earnings $1,150.88',
-  'Refunds & Expenses $7.46',
-  'Payouts $1,357.53',
+  'Refunds & Expenses $9.99',
+  'Payouts $1,234.56',
 ] as const;
 
 const BREAKDOWN_PAGE = [
   'Breakdown of Your earnings',
   'Fare $946.60',
-  'Fare $19.62',
-  'Base $921.98',
+  'Fare $20.00',
+  'Base $926.60',
   'Cancellation $5.00',
   'Other earnings $35.23',
   'Earnings guarantee $35.23',
@@ -53,10 +53,10 @@ const BREAKDOWN_PAGE = [
 
 const EXPENSES_PAGE = [
   'Breakdown of Refunds & Expenses',
-  'Refunds $14.92',
-  'Toll $14.92',
-  'Expenses -$7.46',
-  'Toll -$7.46',
+  'Refunds $12.00',
+  'Toll $12.00',
+  'Expenses -$9.99',
+  'Toll -$9.99',
 ] as const;
 
 const STATEMENT_LINES: readonly string[] = [...SUMMARY_PAGE, ...BREAKDOWN_PAGE, ...EXPENSES_PAGE];
@@ -190,7 +190,7 @@ describe('parseStatementLines', () => {
 
   it('refuses a row that holds two amounts: side-by-side columns are a layout this reader does not know', () => {
     // Arrange - the summary page's two columns joined into one row.
-    const lines = [...BREAKDOWN_PAGE, 'Your earnings $1,150.88 Refunds & Expenses $7.46'];
+    const lines = [...BREAKDOWN_PAGE, 'Your earnings $1,150.88 Refunds & Expenses $9.99'];
 
     // Act
     const refusal = refusalOf(() => parseStatementLines(lines));

@@ -53,7 +53,7 @@ describe('extractStatementLines (the statement PDF text layer)', () => {
           ],
         },
         labelAndValue(640, 'Fare', '$946.60'),
-        labelAndValue(620, 'Base', '$921.98', INDENTED_LABEL_X),
+        labelAndValue(620, 'Base', '$926.60', INDENTED_LABEL_X),
         labelAndValue(600, 'Other earnings', '$35.23'),
         labelAndValue(580, 'Tip', '$169.05'),
       ]);
@@ -67,7 +67,7 @@ describe('extractStatementLines (the statement PDF text layer)', () => {
         'Jun 1, 2026 4:00 AM - Jun 8, 2026 4:00 AM',
         'Your earnings $1,150.88',
         'Fare $946.60',
-        'Base $921.98',
+        'Base $926.60',
         'Other earnings $35.23',
         'Tip $169.05',
       ]);
