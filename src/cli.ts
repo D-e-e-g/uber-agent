@@ -146,16 +146,17 @@ export async function ingest(options: IngestOptions): Promise<IngestResult> {
 }
 
 const USAGE = [
-  'usage: node dist/cli.js ingest <captures-dir> [--data <data-dir>] [--cache <cache-dir>]',
-  '       node dist/cli.js eval-golden [captures-dir] [--data <data-dir>] [--cache <cache-dir>] [--cache-only]',
-  '       node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]',
-  '       node dist/cli.js show-cache [captures-dir] [--cache <cache-dir>]',
-  '       node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]',
+  'usage: node dist/cli.js capture-week --week <YYYY-MM-DD, a Monday> [--out <dir>]   (attaches to your signed-in Chrome)',
   '       node dist/cli.js set-day-minutes <YYYY-MM-DD> <online-min> <active-min> [--data <data-dir>]',
-  '       node dist/cli.js capture-week --week <YYYY-MM-DD, a Monday> [--out <dir>]   (attaches to your signed-in Chrome)',
   '       node dist/cli.js ingest-web <captures-web/week-dir> [--data <data-dir>]',
+  '       node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]',
   '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data and golden-web)',
   '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (same --data default as chat)',
+  '     fallback path (screenshots):',
+  '       node dist/cli.js ingest <captures-dir> [--data <data-dir>] [--cache <cache-dir>]',
+  '       node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]',
+  '       node dist/cli.js show-cache [captures-dir] [--cache <cache-dir>]',
+  '       node dist/cli.js eval-golden [captures-dir] [--data <data-dir>] [--cache <cache-dir>] [--cache-only]',
 ].join('\n');
 
 const KNOWN_COMMANDS = [

@@ -76,7 +76,8 @@ describe('cli subprocess E2E', () => {
 
     // Assert - a typo at the terminal must fail loudly, never exit 0.
     expect(result.code).toBe(1);
-    expect(result.stderr).toContain('usage: node dist/cli.js ingest');
+    expect(result.stderr).toContain('usage: node dist/cli.js capture-week');
+    expect(result.stderr).toContain('fallback path (screenshots):');
   });
 
   it('eval-golden --cache-only refuses a miss keyless, never reaching for a key', async () => {
