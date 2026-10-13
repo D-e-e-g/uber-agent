@@ -7,6 +7,7 @@ import {
   GOLDEN_CACHE_DIR,
   GOLDEN_CAPTURES_DIR,
   GOLDEN_DATA_DIR,
+  GOLDEN_WEB_DATA_DIR,
   LIVE_CACHE_DIR,
   LLM_MODEL,
 } from './config.js';
@@ -153,7 +154,7 @@ const USAGE = [
   '       node dist/cli.js set-day-minutes <YYYY-MM-DD> <online-min> <active-min> [--data <data-dir>]',
   '       node dist/cli.js capture-week --week <YYYY-MM-DD, a Monday> [--out <dir>]   (attaches to your signed-in Chrome)',
   '       node dist/cli.js ingest-web <captures-web/week-dir> [--data <data-dir>]',
-  '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data and golden)',
+  '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data and golden-web)',
   '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (same --data default as chat)',
 ].join('\n');
 
@@ -212,13 +213,13 @@ const DEFAULT_CAPABILITY_REPORT = path.resolve(
 );
 
 /** The --data dirs of a read-model command; with none, the live store and
- * the golden week, in that order (D4). A dir given twice is passed twice and
- * refused by buildDataset. */
+ * the web golden week (M5 D9: the settled totals), in that order (D4). A dir
+ * given twice is passed twice and refused by buildDataset. */
 function dataDirsOf(values: readonly string[]): readonly DataDirArg[] {
   if (values.length === 0) {
     return [
       { label: 'data', dir: path.resolve('data') },
-      { label: 'golden', dir: GOLDEN_DATA_DIR },
+      { label: 'golden-web', dir: GOLDEN_WEB_DATA_DIR },
     ];
   }
   return values.map((value) => ({ label: value, dir: path.resolve(value) }));
