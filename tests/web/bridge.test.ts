@@ -38,6 +38,23 @@ function failureBody(message: string): unknown {
   return { status: 'failure', data: { message, code: 'unknown type' } };
 }
 
+/** The opaque query token of the synthetic challenge URL; never echoed. */
+const CHALLENGE_TOKEN = 'c3ludGhldGljLWNoYWxsZW5nZQ';
+
+/** The failure body the site answers once it wants a bot-defense challenge
+ * passed: no data key, the challenge under metadata.botdefense. */
+function botDefenseBody(): unknown {
+  return {
+    status: 'failure',
+    metadata: {
+      botdefense: {
+        state: 'challenge',
+        url: `https://def.uber.com/en/challenge?from_service=earnings-web&q=${CHALLENGE_TOKEN}`,
+      },
+    },
+  };
+}
+
 /** Fakes for createEarningsRpc: a scripted runner, a recording sleep, a frozen clock. */
 function rpcHarness(...results: unknown[]) {
   const runner = vi.fn<BridgeRunner>();
@@ -204,7 +221,7 @@ describe('rpcSnippet', () => {
       'x-uber-earnings-web': 'deadbeefdeadbeefdeadbeefdeadbeef',
     });
     expect(JSON.parse(call?.init.body ?? '')).toStrictEqual(body);
-    expect(JSON.parse(returned as string)).toStrictEqual({
+    expect(returned).toStrictEqual({
       httpStatus: 200,
       text: '{"status":"success","data":{"ok":true}}',
     });
@@ -222,7 +239,7 @@ describe('rpcSnippet', () => {
       'content-type': 'application/json',
       'x-csrf-token': 'x',
     });
-    expect(JSON.parse(returned as string)).toStrictEqual({
+    expect(returned).toStrictEqual({
       httpStatus: 403,
       text: 'Missing csrf token.',
     });
@@ -376,7 +393,7 @@ describe('createEarningsRpc', () => {
     expect(sleptFor(sleep)).toEqual([1500]);
   });
 
-  it('spaces consecutive trip cards 1.5 s apart', async () => {
+  it('spaces consecutive trip cards 3 s apart (1.5 s drew a bot-defense challenge after 28 cards)', async () => {
     // Arrange
     const body = await loadBody('trip-card.json');
     const { sleep, rpc } = rpcHarness(rpcResult(body), rpcResult(body));
@@ -386,7 +403,48 @@ describe('createEarningsRpc', () => {
     await rpc.trip('1b2c3d4e-2222-4333-8444-555566667777');
 
     // Assert
-    expect(sleptFor(sleep)).toEqual([1500]);
+    expect(sleptFor(sleep)).toEqual([3000]);
+  });
+
+  it('refuses a bot-defense challenge at once: one call, no pause, the endpoint, the challenge host and wait-then-resume advice', async () => {
+    // Arrange - the HTTP 403 body with no data key; the query is an opaque
+    // token. The block clears on its own after a few minutes, so the advice
+    // is to wait and re-run, never to pass a challenge in the tab.
+    const { runner, sleep, rpc } = rpcHarness(rpcResult(botDefenseBody(), 403));
+
+    // Act
+    const outcome = rpc.trip('1b2c3d4e-2222-4333-8444-555566667777');
+
+    // Assert
+    await expect(outcome).rejects.toThrow('getTrip');
+    await expect(outcome).rejects.toThrow(/bot-defense challenge/i);
+    await expect(outcome).rejects.toThrow(/burst of calls/i);
+    await expect(outcome).rejects.toThrow(/wait a few minutes/i);
+    await expect(outcome).rejects.toThrow(/earnings tab/i);
+    await expect(outcome).rejects.toThrow(/run the command again/i);
+    await expect(outcome).rejects.toThrow(/resume/i);
+    await expect(outcome).rejects.toThrow('def.uber.com');
+    const message = await outcome.catch((error: unknown) =>
+      error instanceof Error ? error.message : String(error),
+    );
+    expect(message).not.toContain(CHALLENGE_TOKEN);
+    expect(message).not.toContain('from_service');
+    expect(message).not.toMatch(/pass the challenge/i);
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('refuses a bare failure with no data at once, naming the endpoint', async () => {
+    // Arrange
+    const { runner, sleep, rpc } = rpcHarness(rpcResult({ status: 'failure' }, 403));
+
+    // Act
+    const outcome = rpc.trip('1b2c3d4e-2222-4333-8444-555566667777');
+
+    // Assert
+    await expect(outcome).rejects.toThrow('getTrip');
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
   });
 
   it('paces feed pages and trip cards independently: a trip right after a page does not wait', async () => {

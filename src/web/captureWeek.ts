@@ -1,11 +1,16 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { MARKET_TIMEZONE } from '../config.js';
 import { DAY_START_MIN } from '../dayBoundary.js';
 import { IsoDateSchema, type WeekBounds } from '../schemas.js';
 import { localDateClockOf, shiftIsoDate } from '../weather/localTime.js';
 import type { EarningsRpc } from './bridge.js';
-import type { FeedActivity, StatementSummary } from './schemas.js';
+import {
+  parseTripCard,
+  type FeedActivity,
+  type StatementSummary,
+  type TripCard,
+} from './schemas.js';
 
 // capture-week: one attended pull of a pay week from drivers.uber.com, raw,
 // into captures-web/<week>/ (gitignored: uuids, addresses, map URLs). Feed
@@ -154,6 +159,51 @@ function isTrip(activity: FeedActivity): boolean {
   return activity.type === 'TRIP' || activity.type === 'CT';
 }
 
+/** A card saved by an earlier pull, when it is there and still reads as a
+ * card; anything else (absent, truncated, drifted) is fetched again. */
+async function savedCardOf(file: string): Promise<TripCard | null> {
+  try {
+    return parseTripCard(JSON.parse(await readFile(file, 'utf8')));
+  } catch {
+    return null;
+  }
+}
+
+interface CardPull {
+  fetched: number;
+  reused: number;
+}
+
+/** One card per TRIP/CT row, resuming past the cards already on disk: a pull
+ * cut short (the bot defense, a closed tab) is finished by running again. */
+async function pullCards(
+  rpc: EarningsRpc,
+  weekDir: string,
+  activities: readonly FeedActivity[],
+): Promise<CardPull> {
+  // The directory exists even for a week with no runs (a top-up alone), so
+  // the replay finds it and reads nothing rather than refusing.
+  await mkdir(path.join(weekDir, TRIPS_DIR), { recursive: true });
+  let fetched = 0;
+  let reused = 0;
+  for (const activity of activities.filter(isTrip)) {
+    const file = path.join(weekDir, TRIPS_DIR, `${activity.uuid}.json`);
+    if ((await savedCardOf(file)) !== null) {
+      reused += 1;
+      continue;
+    }
+    await writeJson(file, await rpc.trip(activity.uuid));
+    fetched += 1;
+  }
+  return { fetched, reused };
+}
+
+function cardsReport(cards: CardPull): string {
+  const total = cards.fetched + cards.reused;
+  const reused = cards.reused > 0 ? ` (${String(cards.reused)} reused from a previous pull)` : '';
+  return `${String(total)} trip cards${reused}`;
+}
+
 async function writeJson(file: string, value: unknown): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, `${JSON.stringify(value, null, JSON_INDENT)}\n`, 'utf8');
@@ -179,13 +229,7 @@ export async function captureWeek(options: CaptureWeekOptions): Promise<CaptureW
   };
   await writeJson(path.join(weekDir, FEED_FILE), captured);
 
-  // The directory exists even for a week with no runs (a top-up alone), so
-  // the replay finds it and reads nothing rather than refusing.
-  await mkdir(path.join(weekDir, TRIPS_DIR), { recursive: true });
-  for (const activity of feed.activities.filter(isTrip)) {
-    const card = await options.rpc.trip(activity.uuid);
-    await writeJson(path.join(weekDir, TRIPS_DIR, `${activity.uuid}.json`), card);
-  }
+  const cards = await pullCards(options.rpc, weekDir, feed.activities);
 
   const pdf = await options.rpc.statementPdf(summary.token);
   const statement: CapturedStatement = { summary, statementPdfBase64: pdf.statementPdfBase64 };
@@ -193,7 +237,7 @@ export async function captureWeek(options: CaptureWeekOptions): Promise<CaptureW
 
   return {
     report: [
-      `Week ${week.weekStart} to ${week.weekEnd}: ${String(feed.activities.length)} activities over ${String(feed.pageCount)} feed page(s)`,
+      `Week ${week.weekStart} to ${week.weekEnd}: ${String(feed.activities.length)} activities over ${String(feed.pageCount)} feed page(s); ${cardsReport(cards)}`,
       ...countsReport(feed.activities),
       `Statement: ${summary.formattedStartAt} - ${summary.formattedEndAt} (token kept in ${STATEMENT_FILE})`,
       `Raw JSON -> ${weekDir}`,

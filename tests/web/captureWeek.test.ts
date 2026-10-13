@@ -1,4 +1,4 @@
-import { access, mkdtemp, readdir, readFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -277,7 +277,7 @@ describe('captureWeek - the happy path', () => {
     // Assert
     expect(report).toBe(
       [
-        'Week 2026-06-01 to 2026-06-08: 4 activities over 2 feed page(s)',
+        'Week 2026-06-01 to 2026-06-08: 4 activities over 2 feed page(s); 3 trip cards',
         '  TRIP COMPLETED: 1',
         '  CT COMPLETED: 1',
         '  TRIP DRIVER_CANCELED: 1',
@@ -325,6 +325,50 @@ describe('captureWeek - the happy path', () => {
     ]);
     expect(fake.statementPdf.mock.calls).toStrictEqual([[julySummary.token]]);
     expect(report).toContain('Statement: Jun 29, 4:00 AM - Jul 6, 4:00 AM');
+  });
+});
+
+describe('captureWeek - resuming a pull', () => {
+  it('reuses trip cards already filed from a previous pull and re-fetches only an unparseable one', async () => {
+    // Arrange - an interrupted earlier pull left two whole cards and one
+    // truncated file under trips/
+    const fixtures = await loadFixtures();
+    const fake = fakeRpc(fixtures);
+    const outDir = await freshOutDir();
+    const tripsDir = path.join(outDir, WEEK_START, 'trips');
+    const runUuids = uuidsOf(activitiesOf(fixtures.firstPage), ['TRIP', 'CT']);
+    const [firstSaved, secondSaved, truncated] = runUuids;
+    if (firstSaved === undefined || secondSaved === undefined || truncated === undefined) {
+      throw new Error('fixture page needs three run rows');
+    }
+    await mkdir(tripsDir, { recursive: true });
+    for (const uuid of [firstSaved, secondSaved]) {
+      await writeFile(
+        path.join(tripsDir, `${uuid}.json`),
+        `${JSON.stringify(cardFor(fixtures.card, uuid), null, 2)}\n`,
+        'utf8',
+      );
+    }
+    await writeFile(path.join(tripsDir, `${truncated}.json`), '{"cards": [{"type": "Trip', 'utf8');
+
+    // Act
+    const { report } = await captureWeek({
+      weekStart: WEEK_START,
+      outDir,
+      rpc: fake.rpc,
+      pageUrl: onEarningsPage,
+    });
+
+    // Assert - only the truncated card was asked for, and it is whole now
+    expect(fake.trip.mock.calls).toStrictEqual([[truncated]]);
+    for (const uuid of runUuids) {
+      expect(await readJson(path.join(tripsDir, `${uuid}.json`))).toStrictEqual(
+        cardFor(fixtures.card, uuid),
+      );
+    }
+    expect(report.split('\n')[0]).toBe(
+      'Week 2026-06-01 to 2026-06-08: 4 activities over 2 feed page(s); 3 trip cards (2 reused from a previous pull)',
+    );
   });
 });
 

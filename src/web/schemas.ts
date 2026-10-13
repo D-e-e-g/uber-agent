@@ -12,10 +12,18 @@ import { describeZodIssues } from '../schemas.js';
 // --- the RPC envelope ---
 
 /** Every endpoint answers HTTP 200 with `{status, data}`; a failure (rate
- * limit, bad argument) is `status: "failure"` with the message in `data`. */
+ * limit, bad argument) is `status: "failure"` with the message in `data`.
+ * The bot defense answers HTTP 403 with a failure that has NO data and a
+ * `metadata.botdefense` block instead (seen 2026-10-12 after 28 trip cards
+ * at 1.5 s): typed here so the client can name it, never a shape error. */
 const RpcFailureSchema = z.looseObject({
   status: z.literal('failure'),
-  data: z.looseObject({ message: z.string(), code: z.string() }),
+  data: z.looseObject({ message: z.string(), code: z.string() }).nullish(),
+  metadata: z
+    .looseObject({
+      botdefense: z.looseObject({ state: z.string(), url: z.string() }).optional(),
+    })
+    .nullish(),
 });
 
 const RpcSuccessSchema = z.looseObject({ status: z.literal('success'), data: z.unknown() });
