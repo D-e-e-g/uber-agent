@@ -176,10 +176,12 @@ describe('capability questions over the golden read model', () => {
     expect(eats.active_cents_per_hr).toBeCloseTo(3382.51, 2);
     expect(eats.cents_per_mile).toBeCloseTo(312.23, 2);
     // MAX(NULL, 0) is NULL in SQLite, so AVG skips each day's last run: 23 of
-    // the 28 EATS runs have a next run; their dead time after averages 20.65
-    // min, against 8.8 min over the 15 gapped Shop and pay runs
+    // the 28 EATS runs have a next run; their dead time after averages 49.13
+    // min (the Thu 5:01 AM run's 839-minute break until the evening shift
+    // sits inside the same 4 AM earnings day), against 8.8 min over the 15
+    // gapped Shop and pay runs
     expect(eats.n_with_gap).toBe(23);
-    expect(eats.avg_dead_after_min).toBeCloseTo(20.65, 2);
+    expect(eats.avg_dead_after_min).toBeCloseTo(49.13, 2);
     const shopAndPay = rowWhere(result.rows, 'type', 'Shop and pay');
     expect(shopAndPay.active_cents_per_hr).toBeCloseTo(2427.87, 2);
     expect(shopAndPay.n_with_gap).toBe(15);
@@ -281,7 +283,7 @@ describe('capability questions over the golden read model', () => {
     expect(rainy.rows[0]).toMatchObject({ n_rainy_days: 1, n: 4 });
   });
 
-  it('Q6: dead sessions are NOT captured (no session column); the proxy is the 4 gaps over 60 min, max 184, with their day, hour, zone, and weather', () => {
+  it('Q6: dead sessions are NOT captured (no session column); the proxy is the 4 gaps over 60 min, max 839, with their day, hour, zone, and weather', () => {
     // Arrange: the app merges a whole day into one trip list, so a session
     // boundary never reaches the store; a long gap is the only trace
     const longGaps = `
@@ -303,17 +305,18 @@ describe('capability questions over the golden read model', () => {
     expect(runColumns).toContain('gap_to_next_min');
     // Assert: the proxy - four gaps over an hour, one per day on Tue, Thu, Fri,
     // Sun; each day's last run has no gap (NULL, 6 of them), so > 60 never
-    // sees a log-off at the end of a shift
+    // sees a log-off at the end of a shift. Thu's is the 5:01 AM run's break
+    // until the 7:38 PM shift: the app's 4 AM day holds both
     expect(gaps.countColumn).toBeNull();
     expect(
       gaps.rows.map((row) => [row.day_of_week, row.start_hour, row.gap_to_next_min]),
     ).toStrictEqual([
-      ['Thu', 1, 184],
+      ['Thu', 5, 839],
       ['Tue', 16, 138],
       ['Sun', 13, 88],
       ['Fri', 22, 73],
     ]);
-    expect(gaps.rows[0]).toMatchObject({ run_id: 24, dropoff_zone: 'Flushing', rain_class: 'dry' });
+    expect(gaps.rows[0]).toMatchObject({ run_id: 19, dropoff_zone: 'Elmhurst', rain_class: 'dry' });
     expect(gaps.rows.every((row) => row.rain_class !== null)).toBe(true);
     expect(unknownGaps.rows[0]?.n).toBe(6);
   });

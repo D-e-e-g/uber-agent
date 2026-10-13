@@ -52,10 +52,16 @@ const FeedActivityStatusSchema = z.enum([
 ]);
 export type FeedActivityStatus = z.infer<typeof FeedActivityStatusSchema>;
 
+/** The site's row and trip ids are RFC 4122 uuids; the raw capture names a
+ * file after one, so nothing else may pass here. */
+const uuidText = z
+  .string()
+  .regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i, 'expected a uuid');
+
 /** One feed row. `breakdownDetails` is null on every cancel and on untipped
  * rows; `tripMetaData` is null on MISC rows; `status` is null on MISC. */
 export const FeedActivitySchema = z.looseObject({
-  uuid: z.string().min(1),
+  uuid: uuidText,
   recognizedAt: epochSeconds,
   activityTitle: z.string(),
   formattedTotal: formattedDollars,
@@ -199,7 +205,7 @@ export function parseTripCard(data: unknown): TripCard {
 /** The history serves its epochs as digit STRINGS ("1780300800"). */
 const epochText = z.string().regex(/^\d+$/, 'expected an epoch as digits');
 
-const StatementSummarySchema = z.looseObject({
+export const StatementSummarySchema = z.looseObject({
   startAt: epochText,
   endAt: epochText,
   token: z.string().min(1),

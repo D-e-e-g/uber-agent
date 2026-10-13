@@ -249,6 +249,20 @@ describe('parseFeedPage', () => {
     expect(message).toContain('activities.0.formattedTotal');
   });
 
+  it('refuses a uuid that is not a uuid: the raw capture names a file after it', async () => {
+    // Arrange
+    const feed = withFirstActivity(await loadData<FeedFixture>('feed-page.json'), {
+      uuid: '../../escape',
+    });
+
+    // Act
+    const message = refusalOf(() => parseFeedPage(feed));
+
+    // Assert
+    expect(message.startsWith(FEED_PREFIX)).toBe(true);
+    expect(message).toContain('activities.0.uuid');
+  });
+
   it('refuses a breakdown whose tip key is missing: a renamed key must not read as "no tip"', async () => {
     // Arrange
     const feed = withFirstActivity(await loadData<FeedFixture>('feed-page.json'), {

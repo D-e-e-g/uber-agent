@@ -14,6 +14,10 @@ earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,
 2026-06-03,12:47 AM,"Northern Blvd, Woodside, NY, US",EATS Delivery,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
 2026-06-03,1:22 AM,"31st St, Astoria, NY, US",EATS Delivery,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
 2026-06-03,1:27 AM,Papa Johns Pizza (Woodside),EATS Delivery,20,3.49,10.05,1.89,0.0,completed,"Queens Plz N, Long Island City, NY, US"
+2026-06-04,4:24 AM,CVS (100-02 Queens Boulevard),Shop and pay,40,4.78,13.03,1.87,0.0,completed,"136th St, Flushing, NY, US"
+2026-06-04,4:49 AM,"39th Ave, Flushing, NY, US",EATS Delivery,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
+2026-06-04,5:00 AM,"Main St, New York, NY, US",EATS Delivery,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
+2026-06-04,5:01 AM,Yunnan Rice Noodle House 云楠米线,EATS Delivery,38,6.22,8.57,0.0,0.0,completed,"Lamont Ave, Elmhurst, NY, US"
 2026-06-04,7:38 PM,Petco (9111 Metropolitan Ave),Shop and pay,58,7.74,24.11,3.72,0.0,completed,"87th St, East Elmhurst, NY, US"
 2026-06-04,8:38 PM,"84th St, East Elmhurst, NY, US",Courier Saver,58,8.2,29.4,8.46,0.0,completed,"67th Ave, Rego Park, NY, US"
 2026-06-04,9:32 PM,"Jamaica Ave, Woodhaven, NY, US",EATS Delivery,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
@@ -23,10 +27,6 @@ earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,
 2026-06-04,12:05 AM,CVS (100-02 Queens Boulevard),Shop and pay,43,3.42,19.42,5.29,0.0,completed,"69th Ave, Forest Hills, NY, US"
 2026-06-04,12:45 AM,Shake Shack (Forest Hills),EATS Delivery,30,7.14,16.27,6.56,0.0,completed,"39th Ave, Flushing, NY, US"
 2026-06-04,1:16 AM,39 Prince Cafe (3907 Prince St),EATS Delivery,4,0.27,11.68,8.85,0.0,completed,"39th Ave, Flushing, NY, US"
-2026-06-04,4:24 AM,CVS (100-02 Queens Boulevard),Shop and pay,40,4.78,13.03,1.87,0.0,completed,"136th St, Flushing, NY, US"
-2026-06-04,4:49 AM,"39th Ave, Flushing, NY, US",EATS Delivery,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
-2026-06-04,5:00 AM,"Main St, New York, NY, US",EATS Delivery,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown
-2026-06-04,5:01 AM,Yunnan Rice Noodle House 云楠米线,EATS Delivery,38,6.22,8.57,0.0,0.0,completed,"Lamont Ave, Elmhurst, NY, US"
 2026-06-05,8:02 PM,Pacsun (Elmhurst),Shop and pay,77,15.21,17.67,0.0,0.0,completed,"21st Rd, Whitestone, NY, US"
 2026-06-05,9:19 PM,Target (College Point),Shop and pay,49,8.75,12.18,0.0,0.0,completed,"41st St, Astoria, NY, US"
 2026-06-05,9:59 PM,Target (22-11 31st St),Shop and pay,0,0.0,0.0,0.0,0.0,driver_canceled,"31st St, Astoria, NY, US"

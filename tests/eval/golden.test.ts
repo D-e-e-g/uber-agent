@@ -44,7 +44,7 @@ function actualDataset(
 // day 9, week 9. Two runs + one day + one week = 16 + 9 + 9 = 34.
 const ALL_FIELDS = 34;
 
-// Earnings day 06-03 spans 06-03 from the 6 AM cutoff through 06-04 before it.
+// Earnings day 06-03 spans 06-03 from the 4 AM day start through 06-04 before it.
 const GOLDEN_WEATHER_HOURS = fullDayHours(['2026-06-03', '2026-06-04']);
 const GOLDEN_WEATHER_CSV = weatherCsvOf(GOLDEN_WEATHER_HOURS);
 

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { formatCentsToDollars, parseDollarsToCents } from '../money.js';
-import { daySortMinutes } from '../pipeline/assemble.js';
+import { daySortMinutes } from '../dayBoundary.js';
 import {
   DaySummarySchema,
   RunSchema,
@@ -207,6 +207,16 @@ function weekFromFields(fields: readonly string[]): WeekSummary {
 }
 
 // --- load / merge / save ---
+
+/** One line naming exactly where a store write lands and what it finds
+ * there, so a wrong cwd or --data cannot fork a parallel store unnoticed. */
+export function describeStoreTarget(dataRoot: string, existing: DataStore): string {
+  const isFresh =
+    existing.runs.length === 0 && existing.days.length === 0 && existing.weeks.length === 0;
+  return isFresh
+    ? `Data dir: ${dataRoot} - initializing NEW store.`
+    : `Data dir: ${dataRoot} - merging into existing store (${String(existing.runs.length)} runs).`;
+}
 
 /** Load the store from a data dir. Missing files mean an empty (fresh) store;
  * present files must validate row-by-row or loading fails with file:line. */

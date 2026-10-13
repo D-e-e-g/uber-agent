@@ -8,10 +8,11 @@ import {
   type RunWeather,
 } from '../../src/weather/join.js';
 
-// The earnings-day rule: the app files post-midnight runs under the
-// PRIOR evening's earnings day, so a run's weather lives on the calendar date
-// its clock time actually happened on. Spillover is decided by the same rule
-// that orders rows within a day (daySortMinutes) - the two can never disagree.
+// The earnings-day rule: the app's day starts at 4 AM, so it files a run
+// between midnight and 4 AM under the PRIOR evening's earnings day, and that
+// run's weather lives on the calendar date its clock time actually happened
+// on. Spillover is decided by the same rule that orders rows within a day
+// (daySortMinutes) - the two can never disagree.
 //
 // The closing-row rule: Open-Meteo stamps an hour's rain at the hour's END -
 // the row at H holds the total for H-1:00..H:00 - so the clock hour a run
@@ -48,14 +49,15 @@ describe('calendarDateOf', () => {
     expect(calendarDateOf(run('2026-06-04', '12:30 AM'))).toBe('2026-06-05');
   });
 
-  it('puts the latest observed spillover, a 5:01 AM run, on D+1', () => {
-    // golden/runs.csv: earnings day 2026-06-04 ends with a 5:01 AM run.
-    expect(calendarDateOf(run('2026-06-04', '5:01 AM'))).toBe('2026-06-05');
+  it('keeps a 5:01 AM run on D - the day starts at 4 AM, so it happened on D', () => {
+    // golden/runs.csv: earnings day 2026-06-04 carries runs at 4:24-5:01 AM,
+    // the morning of Jun 4 itself.
+    expect(calendarDateOf(run('2026-06-04', '5:01 AM'))).toBe('2026-06-04');
   });
 
-  it('keeps a 6:00 AM run on D - the cutoff is where a new shift can start', () => {
-    expect(calendarDateOf(run('2026-06-04', '6:00 AM'))).toBe('2026-06-04');
-    expect(calendarDateOf(run('2026-06-04', '5:59 AM'))).toBe('2026-06-05');
+  it('keeps a 4:00 AM run on D and puts a 3:59 AM run on D+1 - the cutoff is where the day starts', () => {
+    expect(calendarDateOf(run('2026-06-04', '4:00 AM'))).toBe('2026-06-04');
+    expect(calendarDateOf(run('2026-06-04', '3:59 AM'))).toBe('2026-06-05');
   });
 
   it('keeps noon and 11:59 PM on D', () => {
@@ -71,7 +73,8 @@ describe('calendarDateOf', () => {
 
 describe('weatherForRun', () => {
   const index = indexWeatherHours([
-    hour('2026-06-04', 7), // closes 6-7 AM, the first hour of D's shift
+    hour('2026-06-04', 5), // closes 4-5 AM, the first hour of D's shift
+    hour('2026-06-04', 6), // closes 5-6 AM on D
     hour('2026-06-04', 12, { tempF: 77 }), // closes 11 AM-noon
     hour('2026-06-04', 13), // closes noon-1 PM
     hour('2026-06-04', 19, { precipMm: 2.1, wmoCode: 61 }), // rain 6-7 PM
@@ -80,8 +83,8 @@ describe('weatherForRun', () => {
     hour('2026-06-04', 22, { precipMm: 0.2, wmoCode: 51 }), // drizzle 9-10 PM
     hour('2026-06-05', 0, { tempF: 58 }), // closes 11 PM-midnight of 06-04
     hour('2026-06-05', 1),
-    hour('2026-06-05', 6), // closes 5-6 AM, the last hour of D's shift
-    hour('2026-06-05', 7), // closes 6-7 AM, the first hour of D+1's shift
+    hour('2026-06-05', 4), // closes 3-4 AM, the last hour of D's shift
+    hour('2026-06-05', 5), // closes 4-5 AM, the first hour of D+1's shift
   ]);
 
   it('weathers a 7:38 PM run by the dry row closing 7-8 PM, not the 6-7 PM rain stamped at 7', () => {
@@ -143,24 +146,24 @@ describe('weatherForRun', () => {
     ]);
   });
 
-  it('weathers a 5:01 AM spillover run by the row closing 5-6 AM on D+1', () => {
+  it('weathers a 5:01 AM run on D by the row closing 5-6 AM ON D', () => {
     expect(rowsOf(weatherForRun(run('2026-06-04', '5:01 AM', 38), index))).toStrictEqual([
-      '2026-06-05 6',
+      '2026-06-04 6',
     ]);
   });
 
-  it("follows a spillover run across the 6 AM cutoff into the next shift's first hour", () => {
-    // Filed under D (5:45 AM < cutoff), but 6:00-6:15 AM on D+1 is D+1's
-    // shift hour - weatherForDay(D) ends at D+1 6 AM; this run reaches 7.
-    expect(rowsOf(weatherForRun(run('2026-06-04', '5:45 AM', 30), index))).toStrictEqual([
-      '2026-06-05 6',
-      '2026-06-05 7',
+  it("follows a spillover run across the 4 AM cutoff into the next shift's first hour", () => {
+    // Filed under D (3:45 AM < cutoff), but 4:00-4:15 AM on D+1 is D+1's
+    // shift hour - weatherForDay(D) ends at D+1 4 AM; this run reaches 5.
+    expect(rowsOf(weatherForRun(run('2026-06-04', '3:45 AM', 30), index))).toStrictEqual([
+      '2026-06-05 4',
+      '2026-06-05 5',
     ]);
   });
 
-  it('starts a 6:00 AM run on its own date at the first hour of the shift, closed at 7', () => {
-    expect(rowsOf(weatherForRun(run('2026-06-04', '6:00 AM', 20), index))).toStrictEqual([
-      '2026-06-04 7',
+  it('starts a 4:00 AM run on its own date at the first hour of the shift, closed at 5', () => {
+    expect(rowsOf(weatherForRun(run('2026-06-04', '4:00 AM', 20), index))).toStrictEqual([
+      '2026-06-04 5',
     ]);
   });
 
@@ -171,27 +174,27 @@ describe('weatherForRun', () => {
 });
 
 describe('weatherForDay', () => {
-  it('returns the rows closing each hour of earnings day D in shift order: D 7 AM on, then D+1 through 6 AM', () => {
+  it('returns the rows closing each hour of earnings day D in shift order: D 5 AM on, then D+1 through 4 AM', () => {
     // Arrange - rows on both sides of each edge of the window, shuffled.
     const index = indexWeatherHours([
-      hour('2026-06-05', 7),
-      hour('2026-06-05', 6),
+      hour('2026-06-05', 5),
+      hour('2026-06-05', 4),
       hour('2026-06-04', 23),
       hour('2026-06-05', 0),
-      hour('2026-06-04', 7),
-      hour('2026-06-04', 6),
+      hour('2026-06-04', 5),
+      hour('2026-06-04', 4),
     ]);
 
     // Act
     const hours = weatherForDay('2026-06-04', index);
 
-    // Assert - D 6 AM closes 5-6 AM, the prior shift's last hour; D+1 6 AM
-    // closes this shift's last hour; D+1 7 AM belongs to the next shift.
+    // Assert - D 4 AM closes 3-4 AM, the prior shift's last hour; D+1 4 AM
+    // closes this shift's last hour; D+1 5 AM belongs to the next shift.
     expect(hours.map((row) => `${row.date} ${String(row.hour)}`)).toEqual([
-      '2026-06-04 7',
+      '2026-06-04 5',
       '2026-06-04 23',
       '2026-06-05 0',
-      '2026-06-05 6',
+      '2026-06-05 4',
     ]);
   });
 

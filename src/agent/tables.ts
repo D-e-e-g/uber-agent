@@ -1,4 +1,4 @@
-import { SPILLOVER_CUTOFF_MIN } from '../pipeline/assemble.js';
+import { DAY_START_MIN } from '../dayBoundary.js';
 import type { DayRow, RunRow, WeekRow } from './dataset.js';
 
 // The single column declaration of the read model: name, SQL type, and a
@@ -26,9 +26,9 @@ export interface TableSpec<Row> {
 }
 
 const MINUTES_PER_HOUR = 60;
-/** The shift cutoff as the model reads it, from the one constant that cuts
- * the day (assemble's daySortMinutes), so the description cannot drift. */
-const CUTOFF_LABEL = `${String(SPILLOVER_CUTOFF_MIN / MINUTES_PER_HOUR)} AM`;
+/** The day boundary as the model reads it, from the one constant that cuts
+ * the day (dayBoundary.ts), so the description cannot drift. */
+const CUTOFF_LABEL = `${String(DAY_START_MIN / MINUTES_PER_HOUR)} AM`;
 
 /** The count column an aggregate query must return (sample-size guard). */
 export const RUN_COUNT_COLUMN = 'n';
@@ -56,7 +56,7 @@ export const RUNS_TABLE: TableSpec<RunRow> = {
     start_minute: integer('minutes after midnight of calendar_date, 0-1439'),
     start_hour: integer('clock hour of the start, 0-23'),
     is_spillover: integer(
-      `1 when the start is after midnight but before ${CUTOFF_LABEL}, so the run is filed under the prior evening's earnings day (the app's own boundary is seen around 4-5 AM; ${CUTOFF_LABEL} is the cutoff this dataset applies)`,
+      `1 when the start is after midnight but before ${CUTOFF_LABEL}, so the run is filed under the prior evening's earnings day (the app's own day starts at ${CUTOFF_LABEL})`,
     ),
     merchant: text(
       'store name, or the pickup address when the app printed one (most canceled runs)',

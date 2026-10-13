@@ -18,12 +18,15 @@ import { createAdapter } from './llm/createAdapter.js';
 import { assemble, sourceExtractions, type AssembledDataset } from './pipeline/assemble.js';
 import { reconcile, type ReconcileReport } from './pipeline/reconcile.js';
 import { formatCentsToDisplayDollars } from './money.js';
-import { loadDataStore, mergeDataset, saveDataStore, type DataStore } from './store/csv.js';
+import { describeStoreTarget, loadDataStore, mergeDataset, saveDataStore } from './store/csv.js';
 import { parseWholeNumber } from './store/csvFormat.js';
 import { extractAndShow, showCache } from './viewer.js';
 import { describeZodIssues } from './schemas.js';
 import { DayMinutesRowSchema } from './store/minutes.js';
 import { fetchWeather, type WeatherDateRange } from './weather/fetchWeather.js';
+import { createBridgeRunner, createEarningsRpc, readPageUrl } from './web/bridge.js';
+import { captureWeek, weekOfMonday } from './web/captureWeek.js';
+import { ingestWeb } from './web/ingestWeb.js';
 import { setDayMinutes } from './web/setDayMinutes.js';
 
 // Command-line surface: argument parsing and dispatch.
@@ -41,16 +44,6 @@ interface IngestOutcome {
   gate: ReconcileReport;
   /** Present only on the success path (the store is untouched on refusal). */
   storeLine: string | null;
-}
-
-/** One line naming exactly where the store write lands and what it finds
- * there, so a wrong cwd or --data cannot fork a parallel store unnoticed. */
-function describeStoreTarget(dataRoot: string, existing: DataStore): string {
-  const isFresh =
-    existing.runs.length === 0 && existing.days.length === 0 && existing.weeks.length === 0;
-  return isFresh
-    ? `Data dir: ${dataRoot} - initializing NEW store.`
-    : `Data dir: ${dataRoot} - merging into existing store (${String(existing.runs.length)} runs).`;
 }
 
 function formatIngestReport(outcome: IngestOutcome): string {
@@ -158,6 +151,8 @@ const USAGE = [
   '       node dist/cli.js show-cache [captures-dir] [--cache <cache-dir>]',
   '       node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]',
   '       node dist/cli.js set-day-minutes <YYYY-MM-DD> <online-min> <active-min> [--data <data-dir>]',
+  '       node dist/cli.js capture-week --week <YYYY-MM-DD, a Monday> [--out <dir>]   (attaches to your signed-in Chrome)',
+  '       node dist/cli.js ingest-web <captures-web/week-dir> [--data <data-dir>]',
   '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data and golden)',
   '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (same --data default as chat)',
 ].join('\n');
@@ -169,6 +164,8 @@ const KNOWN_COMMANDS = [
   'extract',
   'fetch-weather',
   'set-day-minutes',
+  'capture-week',
+  'ingest-web',
   'chat',
   'eval-capability',
 ] as const;
@@ -190,6 +187,8 @@ export type ParsedArgs =
   | { command: 'show-cache'; capturesDir: string; cacheDir: string }
   | { command: 'extract'; targets: readonly string[]; cacheDir: string }
   | { command: 'fetch-weather'; dataDir: string; range: WeatherDateRange | null }
+  | { command: 'capture-week'; weekStart: string; outDir: string }
+  | { command: 'ingest-web'; capturesDir: string; dataDir: string }
   | {
       command: 'set-day-minutes';
       dataDir: string;
@@ -199,6 +198,9 @@ export type ParsedArgs =
     }
   | { command: 'chat'; dataDirs: readonly DataDirArg[] }
   | { command: 'eval-capability'; dataDirs: readonly DataDirArg[]; reportPath: string };
+
+/** The raw web captures (gitignored: uuids, addresses, map URLs). */
+const DEFAULT_CAPTURES_WEB_DIR = path.resolve('captures-web');
 
 /** The transcript lands in the agent workspace beside the repo, never in
  * the repo: it holds the driver's real numbers. */
@@ -376,6 +378,34 @@ function parseSetDayMinutesArgs(scanned: ScannedFlags): ParsedArgs {
   return { command: 'set-day-minutes', dataDir: dataDirFlag ?? path.resolve('data'), ...row.data };
 }
 
+/** capture-week takes --week (a Monday) and an optional --out; nothing else. */
+function parseCaptureWeekArgs(rest: readonly string[]): ParsedArgs {
+  const pairs = pairsOf(rest, ['--week', '--out']);
+  const weeks = pairs.get('--week') ?? [];
+  const outs = pairs.get('--out') ?? [];
+  const [week] = weeks;
+  const [out] = outs;
+  if (week === undefined || weeks.length > 1 || outs.length > 1) throw new Error(USAGE);
+  return {
+    command: 'capture-week',
+    weekStart: weekOfMonday(week).weekStart,
+    outDir: out === undefined ? DEFAULT_CAPTURES_WEB_DIR : path.resolve(out),
+  };
+}
+
+/** ingest-web takes one captured week dir and --data. */
+function parseIngestWebArgs(scanned: ScannedFlags): ParsedArgs {
+  const { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly } = scanned;
+  if (positional.length !== 1 || cacheDirFlag !== null || cacheOnly) throw new Error(USAGE);
+  if (fromFlag !== null || toFlag !== null) throw new Error(USAGE);
+  const [capturesArg = ''] = positional;
+  return {
+    command: 'ingest-web',
+    capturesDir: path.resolve(capturesArg),
+    dataDir: dataDirFlag ?? path.resolve('data'),
+  };
+}
+
 export function parseArgs(argv: readonly string[]): ParsedArgs {
   const [command, ...rest] = argv;
   if (!isKnownCommand(command)) {
@@ -383,10 +413,12 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   }
   if (command === 'chat') return parseChatArgs(rest);
   if (command === 'eval-capability') return parseEvalCapabilityArgs(rest);
+  if (command === 'capture-week') return parseCaptureWeekArgs(rest);
   const scanned = scanFlags(rest);
   const { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly } = scanned;
   if (command === 'fetch-weather') return parseFetchWeatherArgs(scanned);
   if (command === 'set-day-minutes') return parseSetDayMinutesArgs(scanned);
+  if (command === 'ingest-web') return parseIngestWebArgs(scanned);
   if (fromFlag !== null || toFlag !== null) throw new Error(USAGE);
   const [capturesArg] = positional;
   // The committed golden fixtures are the default eval/show-cache target;
@@ -474,6 +506,31 @@ async function main(argv: readonly string[]): Promise<number> {
       const result = await setDayMinutes(args);
       console.log(result.report);
       return 0;
+    }
+    if (args.command === 'capture-week') {
+      // Only ever attach to the driver's running, signed-in Chrome: without
+      // the flag the bridge would launch a browser of its own.
+      if (process.env.CHROME_DEVTOOLS_AXI_AUTO_CONNECT !== '1') {
+        throw new Error(
+          'capture-week attaches to your running Chrome through chrome-devtools-axi: set ' +
+            'CHROME_DEVTOOLS_AXI_AUTO_CONNECT=1 (and CHROME_DEVTOOLS_AXI_SESSION) and select the ' +
+            'earnings tab first',
+        );
+      }
+      const runner = createBridgeRunner();
+      const result = await captureWeek({
+        weekStart: args.weekStart,
+        outDir: args.outDir,
+        rpc: createEarningsRpc({ runner }),
+        pageUrl: () => readPageUrl(runner),
+      });
+      console.log(result.report);
+      return 0;
+    }
+    if (args.command === 'ingest-web') {
+      const result = await ingestWeb({ capturesDir: args.capturesDir, dataDir: args.dataDir });
+      console.log(result.report);
+      return result.ok ? 0 : 1;
     }
     switch (args.command) {
       case 'extract': {

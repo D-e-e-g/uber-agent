@@ -1,4 +1,4 @@
-import { daySortMinutes, MINUTES_PER_DAY, SPILLOVER_CUTOFF_MIN } from '../pipeline/assemble.js';
+import { DAY_START_MIN, daySortMinutes, MINUTES_PER_DAY } from '../dayBoundary.js';
 import type { Run } from '../schemas.js';
 import { shiftIsoDate, type LocalDateHour } from './localTime.js';
 import { HOURS_PER_DAY, hourKey, type WeatherHour } from './schema.js';
@@ -10,10 +10,11 @@ import { HOURS_PER_DAY, hourKey, type WeatherHour } from './schema.js';
 // Vocabulary
 // - earnings date: the day the app files a run under (runs.csv earnings_date).
 // - calendar date: the date the run's clock time really fell on.
-// - spillover: a run whose clock time is before the cutoff - it belongs to
-//   the prior evening's earnings day, so calendar date = earnings date + 1.
-//   The cutoff is assemble's (daySortMinutes): the rule that orders rows
-//   within a day and the rule that dates them can never disagree.
+// - spillover: a run whose clock time is before the day boundary (4 AM,
+//   dayBoundary.ts) - it belongs to the prior evening's earnings day, so
+//   calendar date = earnings date + 1. The boundary is daySortMinutes's: the
+//   rule that orders rows within a day and the rule that dates them can
+//   never disagree.
 // - closing row: the weather row that describes clock hour H is the one
 //   stamped H+1. Open-Meteo's precipitation is a "preceding hour sum" (row H
 //   holds H-1:00..H:00) and its weather code is derived from that sum (every
@@ -32,8 +33,8 @@ import { HOURS_PER_DAY, hourKey, type WeatherHour } from './schema.js';
 // for the first - silent, and the app's "1:30 AM" cannot say which pass.
 
 const MINUTES_PER_HOUR = 60;
-/** Weather is addressed by whole hours, so the cutoff must stay hour-aligned. */
-const SPILLOVER_CUTOFF_HOUR = SPILLOVER_CUTOFF_MIN / MINUTES_PER_HOUR;
+/** Weather is addressed by whole hours, so the boundary must stay hour-aligned. */
+const DAY_START_HOUR = DAY_START_MIN / MINUTES_PER_HOUR;
 /** A canceled run drove 0 minutes but still happened in its start minute. */
 const MIN_DRIVEN_MINUTES = 1;
 /** Precipitation is summed in hundredths of a mm so 0.1 + 0.2 stays 0.3 (the
@@ -62,8 +63,8 @@ export function indexWeatherHours(hours: readonly WeatherHour[]): WeatherIndex {
   return new Map(hours.map((hour) => [hourKey(hour), hour]));
 }
 
-/** Whether a run's clock time falls before the cutoff, so it was filed under
- * the prior evening's earnings day. */
+/** Whether a run's clock time falls before the day boundary, so it was filed
+ * under the prior evening's earnings day. */
 export function isSpilloverRun(run: RunClock): boolean {
   return daySortMinutes(run.startTime) >= MINUTES_PER_DAY;
 }
@@ -127,11 +128,12 @@ export function weatherForRun(run: RunSpan, index: WeatherIndex): RunWeather | n
 }
 
 /** The rows closing every clock hour of one earnings day's shift window
- * (cutoff to cutoff), in shift order: the earnings date from the hour after
- * the cutoff on, then the next calendar date through the cutoff hour. */
+ * (boundary to boundary), in shift order: the earnings date from the hour
+ * after the boundary on, then the next calendar date through the boundary
+ * hour. */
 export function weatherForDay(earningsDate: string, index: WeatherIndex): WeatherHour[] {
   const addresses = Array.from({ length: HOURS_PER_DAY }, (_, offset) =>
-    closingRowOf(earningsDate, SPILLOVER_CUTOFF_HOUR + offset),
+    closingRowOf(earningsDate, DAY_START_HOUR + offset),
   );
   return addresses.flatMap((address) => index.get(hourKey(address)) ?? []);
 }

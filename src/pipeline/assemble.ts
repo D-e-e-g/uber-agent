@@ -1,4 +1,5 @@
 import { ZodError } from 'zod';
+import { daySortMinutes } from '../dayBoundary.js';
 import {
   DaySummarySchema,
   describeZodIssues,
@@ -108,11 +109,9 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 const DAY_LABEL_PATTERN =
   /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})$/;
 
-// Post-midnight spillover: rows up to 5:01 AM were observed still counting for
-// the prior evening's earnings day, and no golden shift starts before 6 AM.
-// Clock times before this cutoff sort AFTER the evening rows (and date to D+1).
-export const SPILLOVER_CUTOFF_MIN = 6 * 60;
-export const MINUTES_PER_DAY = 24 * 60;
+// The earnings-day boundary (4 AM, D10) and the within-day sort live in
+// dayBoundary.ts, shared with the store, the weather join, the read model
+// and the web normalizer: one rule orders and dates every row.
 const SECONDS_PER_MINUTE = 60;
 
 type TripListExtraction = Extract<ScreenshotExtraction, { screenType: 'trip_list' }>;
@@ -138,20 +137,6 @@ function pad2(value: number): string {
 export function weekdayOf(isoDate: string): string {
   const dayIndex = new Date(`${isoDate}T00:00:00Z`).getUTCDay();
   return WEEKDAYS[dayIndex] ?? 'invalid-date';
-}
-
-function clockTimeToMinutes(timeLabel: string): number {
-  const [clock = '', meridiem = ''] = timeLabel.split(' ');
-  const [hourText = '0', minuteText = '0'] = clock.split(':');
-  const hour = Number(hourText) % 12;
-  return (meridiem === 'PM' ? hour + 12 : hour) * 60 + Number(minuteText);
-}
-
-/** Sort key within one earnings day: spillover clock times follow the evening.
- * Exported for the CSV store and the weather join: one rule orders and dates. */
-export function daySortMinutes(timeLabel: string): number {
-  const minutes = clockTimeToMinutes(timeLabel);
-  return minutes < SPILLOVER_CUTOFF_MIN ? minutes + MINUTES_PER_DAY : minutes;
 }
 
 /**

@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
-import { access, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { SYNTHETIC_DAY, writeSyntheticWeek } from './web/syntheticWeek.js';
 
 // The one E2E that runs the shipped artifact exactly the way the driver does:
 // `node dist/cli.js <command>` as a real subprocess - real argv, real exit
@@ -110,7 +111,7 @@ describe('cli subprocess E2E', () => {
     expect(result.stdout).toContain('cache hits 64, misses 0');
     expect(result.stdout).toContain('LLM calls 0');
     expect(result.stdout).toContain(
-      'Weather: 216 stored hours; runs joined 61/61 (19 spillover -> next calendar date); days fully covered 6/6',
+      'Weather: 216 stored hours; runs joined 61/61 (15 spillover -> next calendar date); days fully covered 6/6',
     );
     expect(result.stdout).toMatch(/VERDICT: PASS/);
   });
@@ -428,6 +429,244 @@ describe('set-day-minutes command', () => {
     expect(unknown.code).toBe(1);
     expect(unknown.stderr).toContain(
       'node dist/cli.js set-day-minutes <YYYY-MM-DD> <online-min> <active-min> [--data <data-dir>]',
+    );
+  });
+});
+
+describe('capture-week command', () => {
+  it('refuses without CHROME_DEVTOOLS_AXI_AUTO_CONNECT=1, naming the variable, before touching the bridge', async () => {
+    // Arrange - the command only attaches to the driver's running Chrome; it
+    // never launches one.
+    const root = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-capture-'));
+    const outDir = path.join(root, 'captures-web');
+    const env = keylessEnv();
+    delete env.CHROME_DEVTOOLS_AXI_AUTO_CONNECT;
+
+    // Act
+    const result = await runCli(['capture-week', '--week', '2026-06-01', '--out', outDir], env);
+
+    // Assert
+    expect(result.code).toBe(1);
+    expect(result.stderr).not.toContain('usage');
+    expect(result.stderr).toContain('CHROME_DEVTOOLS_AXI_AUTO_CONNECT');
+    await expect(access(outDir)).rejects.toThrow(/ENOENT/);
+  });
+});
+
+describe('ingest-web command', () => {
+  // The synthetic week: one earnings day (Tue Jun 2) of a plain trip ($14.82,
+  // tip $3.25, 4 points), a two-leg CT run ($22.40, tip $3.25, 6 points), a
+  // driver cancel ($0.00, summary card only) and a $5.00 earnings guarantee.
+  // Day: net fare 37.22 - 6.50 = 30.72, other 5.00, tips 6.50, total 42.22;
+  // 1 + 2 + 0 trips in run = 3 Uber trips over 2 completed runs.
+  const CANCEL_UUID = '2c3d4e5f-3333-4444-8555-666677778888';
+  const EXPECTED_RUNS_CSV = [
+    'earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,dropoff_area,run_uuid,trips_in_run',
+    '2026-06-02,4:18 PM,Pizza Place (12-34 Example Ave),Shop and pay,44,4.38,14.82,3.25,0.0,completed,"56 Sample St, Queens, NY 11102, US",0a1b2c3d-1111-4222-8333-444455556666,1',
+    '2026-06-02,5:05 PM,Noodle Shop (78 Placeholder Blvd),EATS Delivery,62,6.12,22.4,3.25,0.0,completed,"90 Fictional Rd, Queens, NY 11104, US",1b2c3d4e-2222-4333-8444-555566667777,2',
+    `2026-06-02,6:12 PM,Taco Stand (5 Demo Ct),EATS Delivery,0,0.0,0.0,0.0,0.0,driver_canceled,"Sample St, Queens, NY, US",${CANCEL_UUID},0`,
+    '',
+  ].join('\n');
+  const EXPECTED_DAYS_CSV = [
+    'date,day_of_week,online_min,active_min,uber_trip_count,completed_runs,net_fare,other_earnings,tip,total',
+    '2026-06-02,Tue,190,165,3,2,30.72,5.0,6.5,42.22',
+    '',
+  ].join('\n');
+  const EXPECTED_WEEKS_CSV = [
+    'week_start,week_end,online_min,active_min,uber_trip_count,net_fare,other_earnings,tip,total,points',
+    '2026-06-01,2026-06-08,190,165,3,30.72,5.0,6.5,42.22,10',
+    '',
+  ].join('\n');
+  const STORE_FILES = ['days.csv', 'runs.csv', 'weeks.csv'] as const;
+
+  async function webDataDir(): Promise<string> {
+    return mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-web-data-'));
+  }
+
+  async function typeMinutes(dataDir: string): Promise<void> {
+    const typed = await runCli(
+      ['set-day-minutes', SYNTHETIC_DAY, '190', '165', '--data', dataDir],
+      keylessEnv(),
+    );
+    expect(typed.code).toBe(0);
+  }
+
+  async function storeFiles(dataDir: string): Promise<Record<string, string>> {
+    const entries = await Promise.all(
+      STORE_FILES.map(async (file) => [file, await readFile(path.join(dataDir, file), 'utf8')]),
+    );
+    return Object.fromEntries(entries) as Record<string, string>;
+  }
+
+  it('replays a captured week into a new store: the gate passes and the three CSVs hold the derived rows', async () => {
+    // Arrange
+    const { capturesDir } = await writeSyntheticWeek();
+    const dataDir = await webDataDir();
+    await typeMinutes(dataDir);
+
+    // Act
+    const result = await runCli(['ingest-web', capturesDir, '--data', dataDir], keylessEnv());
+
+    // Assert
+    expect(result.stderr).toBe('');
+    expect(result.code).toBe(0);
+    expect(result.stdout.trimEnd()).toBe(
+      [
+        `Replayed ${capturesDir}: 4 activities, 3 trip cards, statement Jun 1, 4:00 AM - Jun 8, 4:00 AM.`,
+        'Days landed:',
+        '  2026-06-02 (Tue) - 3 run(s), day total $42.22',
+        'Week 2026-06-01 to 2026-06-08: $42.22.',
+        'Notes:',
+        `  ${CANCEL_UUID}: the trip card has no breakdown card, the feed row's total and tip were used`,
+        `Data dir: ${dataDir} - initializing NEW store.`,
+        'All reconciliation checksums passed. CSVs updated.',
+      ].join('\n'),
+    );
+    expect(await storeFiles(dataDir)).toStrictEqual({
+      'runs.csv': EXPECTED_RUNS_CSV,
+      'days.csv': EXPECTED_DAYS_CSV,
+      'weeks.csv': EXPECTED_WEEKS_CSV,
+    });
+  });
+
+  it('replays the same week again as a merge that leaves the store byte-identical', async () => {
+    // Arrange
+    const { capturesDir } = await writeSyntheticWeek();
+    const dataDir = await webDataDir();
+    await typeMinutes(dataDir);
+    const first = await runCli(['ingest-web', capturesDir, '--data', dataDir], keylessEnv());
+    expect(first.code).toBe(0);
+    const before = await storeFiles(dataDir);
+
+    // Act
+    const again = await runCli(['ingest-web', capturesDir, '--data', dataDir], keylessEnv());
+
+    // Assert
+    expect(again.stderr).toBe('');
+    expect(again.code).toBe(0);
+    expect(again.stdout).toContain(`Data dir: ${dataDir} - merging into existing store (3 runs).`);
+    expect(await storeFiles(dataDir)).toStrictEqual(before);
+  });
+
+  it('refuses a week whose statement tips disagree with the rows, writing nothing to a new store', async () => {
+    // Arrange - the PDF prints Tip and Your earnings $1.50 higher than the rows sum to.
+    const { capturesDir } = await writeSyntheticWeek({ statementTipBumpCents: 150 });
+    const dataDir = await webDataDir();
+    await typeMinutes(dataDir);
+
+    // Act
+    const result = await runCli(['ingest-web', capturesDir, '--data', dataDir], keylessEnv());
+
+    // Assert
+    expect(result.code).toBe(1);
+    expect(result.stdout).toContain('Days derived (not written):');
+    expect(result.stdout).toContain('RECONCILE GATE FAILED - nothing was written:');
+    expect(result.stdout).toContain('vs week tips');
+    expect(result.stdout).toContain(
+      '  The statement and the rows disagree - re-pull the week after the tips settle.',
+    );
+    expect(result.stdout).not.toContain('CSVs updated');
+    expect(await readdir(dataDir)).toStrictEqual(['minutes.csv']);
+  });
+
+  it('refuses a disagreeing statement against an existing store, leaving its files byte-identical', async () => {
+    // Arrange
+    const good = await writeSyntheticWeek();
+    const bad = await writeSyntheticWeek({ statementTipBumpCents: 150 });
+    const dataDir = await webDataDir();
+    await typeMinutes(dataDir);
+    expect(
+      (await runCli(['ingest-web', good.capturesDir, '--data', dataDir], keylessEnv())).code,
+    ).toBe(0);
+    const before = await storeFiles(dataDir);
+
+    // Act
+    const result = await runCli(['ingest-web', bad.capturesDir, '--data', dataDir], keylessEnv());
+
+    // Assert
+    expect(result.code).toBe(1);
+    expect(result.stdout).toContain('RECONCILE GATE FAILED');
+    expect(result.stdout).toContain('re-pull');
+    expect(await storeFiles(dataDir)).toStrictEqual(before);
+  });
+
+  it('refuses a worked day with no typed minutes, naming the date and set-day-minutes, writing nothing', async () => {
+    // Arrange
+    const { capturesDir } = await writeSyntheticWeek();
+    const dataDir = await webDataDir();
+
+    // Act
+    const result = await runCli(['ingest-web', capturesDir, '--data', dataDir], keylessEnv());
+
+    // Assert
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(SYNTHETIC_DAY);
+    expect(result.stderr).toContain('set-day-minutes');
+    expect(await readdir(dataDir)).toStrictEqual([]);
+  });
+
+  it('refuses the committed golden dir by name, leaving golden/ untouched', async () => {
+    // Arrange
+    const { capturesDir } = await writeSyntheticWeek();
+    const goldenDir = path.join(REPO_ROOT, 'golden');
+    const goldenBefore = await readdir(goldenDir);
+
+    // Act
+    const result = await runCli(['ingest-web', capturesDir, '--data', 'golden'], keylessEnv());
+
+    // Assert
+    expect(result.code).toBe(1);
+    expect(result.stderr).not.toContain('usage');
+    expect(result.stderr).toContain(goldenDir);
+    expect(await readdir(goldenDir)).toStrictEqual(goldenBefore);
+  });
+
+  it('refuses a captures dir missing statement.json, naming the file, writing nothing', async () => {
+    // Arrange
+    const { capturesDir } = await writeSyntheticWeek();
+    await unlink(path.join(capturesDir, 'statement.json'));
+    const dataDir = await webDataDir();
+    await typeMinutes(dataDir);
+
+    // Act
+    const result = await runCli(['ingest-web', capturesDir, '--data', dataDir], keylessEnv());
+
+    // Assert
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('statement.json');
+    expect(await readdir(dataDir)).toStrictEqual(['minutes.csv']);
+  });
+
+  it('refuses a feed.json of the wrong shape, naming the file, writing nothing', async () => {
+    // Arrange
+    const { capturesDir } = await writeSyntheticWeek();
+    await writeFile(
+      path.join(capturesDir, 'feed.json'),
+      JSON.stringify({ weekStart: '2026-06-01', weekEnd: '2026-06-08', activities: 'nope' }),
+    );
+    const dataDir = await webDataDir();
+    await typeMinutes(dataDir);
+
+    // Act
+    const result = await runCli(['ingest-web', capturesDir, '--data', dataDir], keylessEnv());
+
+    // Assert
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('feed.json');
+    expect(await readdir(dataDir)).toStrictEqual(['minutes.csv']);
+  });
+
+  it('usage names both web commands', async () => {
+    // Act
+    const unknown = await runCli(['frobnicate'], keylessEnv());
+
+    // Assert
+    expect(unknown.code).toBe(1);
+    expect(unknown.stderr).toContain(
+      'node dist/cli.js capture-week --week <YYYY-MM-DD, a Monday> [--out <dir>]   (attaches to your signed-in Chrome)',
+    );
+    expect(unknown.stderr).toContain(
+      'node dist/cli.js ingest-web <captures-web/week-dir> [--data <data-dir>]',
     );
   });
 });

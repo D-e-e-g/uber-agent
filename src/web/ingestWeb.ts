@@ -1,0 +1,218 @@
+import { readdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import { errorMessageOf } from '../errors.js';
+import { formatCentsToDisplayDollars } from '../money.js';
+import { assertOutsideGoldenDir } from '../paths.js';
+import { reconcile, type ReconcileReport } from '../pipeline/reconcile.js';
+import { describeZodIssues, IsoDateSchema } from '../schemas.js';
+import { describeStoreTarget, loadDataStore, mergeDataset, saveDataStore } from '../store/csv.js';
+import { loadMinutes, minutesByDate } from '../store/minutes.js';
+import { FEED_FILE, STATEMENT_FILE, TRIPS_DIR } from './captureWeek.js';
+import { normalizeWeek, type NormalizedWeek } from './normalize.js';
+import {
+  FeedActivitySchema,
+  parseTripCard,
+  StatementSummarySchema,
+  type FeedActivity,
+  type StatementSummary,
+  type TripCard,
+} from './schemas.js';
+import {
+  deriveWeek,
+  extractStatementLines,
+  parseStatementLines,
+  type StatementMoney,
+} from './statement.js';
+
+// ingest-web: the pure replay of one captured week into the store. Raw JSON
+// -> normalized runs and other earnings -> the statement's money -> day rows
+// (derived money, typed minutes) and the week row -> the SAME reconcile gate
+// the screenshot path runs -> day-level merge into the CSVs. On this path the
+// day checksums hold by construction (the days are derived from the rows);
+// the independent check is the week's money against the statement, Uber's
+// own figure. A disagreement means the feed lagged a tip the statement has:
+// nothing is written and the week is re-pulled after the tips settle.
+
+export interface IngestWebOptions {
+  capturesDir: string;
+  dataDir: string;
+}
+
+export interface IngestWebResult {
+  ok: boolean;
+  report: string;
+}
+
+// --- the captured files ---
+
+const CapturedFeedSchema = z.object({
+  weekStart: IsoDateSchema,
+  weekEnd: IsoDateSchema,
+  pageCount: z.number().int().nonnegative(),
+  activities: z.array(FeedActivitySchema),
+});
+
+const CapturedStatementSchema = z.object({
+  summary: StatementSummarySchema,
+  statementPdfBase64: z.string().min(1),
+});
+
+async function readJsonFile(file: string): Promise<unknown> {
+  let text: string;
+  try {
+    text = await readFile(file, 'utf8');
+  } catch (error: unknown) {
+    throw new Error(`cannot read ${file}: ${errorMessageOf(error)}`, { cause: error });
+  }
+  try {
+    return JSON.parse(text);
+  } catch (error: unknown) {
+    throw new Error(`${file} is not JSON: ${errorMessageOf(error)}`, { cause: error });
+  }
+}
+
+function parseFile<T>(file: string, schema: z.ZodType<T>, body: unknown): T {
+  const result = schema.safeParse(body);
+  if (!result.success) {
+    throw new Error(`${file} rejected: ${describeZodIssues(result.error)}`);
+  }
+  return result.data;
+}
+
+interface CapturedWeek {
+  weekStart: string;
+  weekEnd: string;
+  activities: readonly FeedActivity[];
+  cards: ReadonlyMap<string, TripCard>;
+  summary: StatementSummary;
+  statementPdfBase64: string;
+}
+
+async function readTripCards(tripsDir: string): Promise<ReadonlyMap<string, TripCard>> {
+  let files: string[];
+  try {
+    files = (await readdir(tripsDir)).filter((name) => name.endsWith('.json')).sort();
+  } catch (error: unknown) {
+    throw new Error(`cannot list ${tripsDir}: ${errorMessageOf(error)}`, { cause: error });
+  }
+  const entries = await Promise.all(
+    files.map(async (name): Promise<[string, TripCard]> => {
+      const file = path.join(tripsDir, name);
+      let card: TripCard;
+      try {
+        card = parseTripCard(await readJsonFile(file));
+      } catch (error: unknown) {
+        throw new Error(`${file}: ${errorMessageOf(error)}`, { cause: error });
+      }
+      return [path.basename(name, '.json'), card];
+    }),
+  );
+  return new Map(entries);
+}
+
+async function readCapturedWeek(capturesDir: string): Promise<CapturedWeek> {
+  const feedFile = path.join(capturesDir, FEED_FILE);
+  const statementFile = path.join(capturesDir, STATEMENT_FILE);
+  const feed = parseFile(feedFile, CapturedFeedSchema, await readJsonFile(feedFile));
+  const statement = parseFile(
+    statementFile,
+    CapturedStatementSchema,
+    await readJsonFile(statementFile),
+  );
+  const cards = await readTripCards(path.join(capturesDir, TRIPS_DIR));
+  return {
+    weekStart: feed.weekStart,
+    weekEnd: feed.weekEnd,
+    activities: feed.activities,
+    cards,
+    summary: statement.summary,
+    statementPdfBase64: statement.statementPdfBase64,
+  };
+}
+
+// --- the report ---
+
+interface ReplayOutcome {
+  capturesDir: string;
+  captured: CapturedWeek;
+  normalized: NormalizedWeek;
+  days: readonly { date: string; dayOfWeek: string; totalCents: number }[];
+  week: { weekStart: string; weekEnd: string; totalCents: number };
+  gate: ReconcileReport;
+  storeLine: string | null;
+}
+
+const STATEMENT_CHECKS = new Set([
+  'week_tips',
+  'week_total',
+  'week_net_fare',
+  'week_other_earnings',
+]);
+
+function formatReport(outcome: ReplayOutcome): string {
+  const { captured, normalized, days, week, gate } = outcome;
+  const lines = [
+    `Replayed ${outcome.capturesDir}: ${String(captured.activities.length)} activities, ${String(captured.cards.size)} trip cards, statement ${captured.summary.formattedStartAt} - ${captured.summary.formattedEndAt}.`,
+    gate.ok ? 'Days landed:' : 'Days derived (not written):',
+    ...days.map((day) => {
+      const runCount = normalized.runs.filter((run) => run.earningsDate === day.date).length;
+      return `  ${day.date} (${day.dayOfWeek}) - ${String(runCount)} run(s), day total $${formatCentsToDisplayDollars(day.totalCents)}`;
+    }),
+    `Week ${week.weekStart} to ${week.weekEnd}: $${formatCentsToDisplayDollars(week.totalCents)}.`,
+  ];
+  if (normalized.notes.length > 0) {
+    lines.push('Notes:', ...normalized.notes.map((note) => `  ${note}`));
+  }
+  if (gate.ok) {
+    if (outcome.storeLine !== null) lines.push(outcome.storeLine);
+    lines.push('All reconciliation checksums passed. CSVs updated.');
+  } else {
+    lines.push(
+      'RECONCILE GATE FAILED - nothing was written:',
+      ...gate.failures.map((failure) => `  ${failure.message}`),
+    );
+    if (gate.failures.some((failure) => STATEMENT_CHECKS.has(failure.check))) {
+      lines.push('  The statement and the rows disagree - re-pull the week after the tips settle.');
+    }
+  }
+  return lines.join('\n');
+}
+
+// --- the replay ---
+
+async function statementMoneyOf(captured: CapturedWeek): Promise<StatementMoney> {
+  return parseStatementLines(await extractStatementLines(captured.statementPdfBase64));
+}
+
+/** Replay a captured week through normalize -> statement -> deriveWeek ->
+ * reconcile -> store. The store is loaded and written only after a passing
+ * gate; a failing gate returns the report without touching the data dir. */
+export async function ingestWeb(options: IngestWebOptions): Promise<IngestWebResult> {
+  const dataRoot = path.resolve(options.dataDir);
+  assertOutsideGoldenDir(dataRoot, 'ingest');
+  const capturesDir = path.resolve(options.capturesDir);
+  const captured = await readCapturedWeek(capturesDir);
+  const normalized = normalizeWeek({ activities: captured.activities, cards: captured.cards });
+  const statement = await statementMoneyOf(captured);
+  const minutes = minutesByDate(await loadMinutes(dataRoot));
+  const { days, week } = deriveWeek({
+    weekStart: captured.weekStart,
+    weekEnd: captured.weekEnd,
+    runs: normalized.runs,
+    otherEarnings: normalized.otherEarnings,
+    statement,
+    dayMinutes: minutes,
+  });
+  const gate = reconcile(normalized.runs, days, week);
+  const outcomeBase = { capturesDir, captured, normalized, days, week, gate };
+  if (!gate.ok) {
+    return { ok: false, report: formatReport({ ...outcomeBase, storeLine: null }) };
+  }
+  const existing = await loadDataStore(dataRoot);
+  await saveDataStore(dataRoot, mergeDataset(existing, { runs: normalized.runs, days, week }));
+  return {
+    ok: true,
+    report: formatReport({ ...outcomeBase, storeLine: describeStoreTarget(dataRoot, existing) }),
+  };
+}

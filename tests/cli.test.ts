@@ -560,3 +560,91 @@ describe('parseArgs - set-day-minutes', () => {
     );
   });
 });
+
+describe('parseArgs - capture-week', () => {
+  it('parses the week start and defaults the out dir to ./captures-web', () => {
+    expect(parseArgs(['capture-week', '--week', '2026-06-01'])).toStrictEqual({
+      command: 'capture-week',
+      weekStart: '2026-06-01',
+      outDir: path.resolve('captures-web'),
+    });
+  });
+
+  it('honors --out with an explicit directory, in either flag order', () => {
+    const expected = {
+      command: 'capture-week',
+      weekStart: '2026-06-01',
+      outDir: path.resolve('/tmp/pulls'),
+    };
+    expect(
+      parseArgs(['capture-week', '--week', '2026-06-01', '--out', '/tmp/pulls']),
+    ).toStrictEqual(expected);
+    expect(
+      parseArgs(['capture-week', '--out', '/tmp/pulls', '--week', '2026-06-01']),
+    ).toStrictEqual(expected);
+  });
+
+  it('refuses a missing or valueless --week with usage', () => {
+    expect(() => parseArgs(['capture-week'])).toThrow(/usage/);
+    expect(() => parseArgs(['capture-week', '--out', '/tmp/pulls'])).toThrow(/usage/);
+    expect(() => parseArgs(['capture-week', '--week'])).toThrow(/usage/);
+    expect(() => parseArgs(['capture-week', '--week', '2026-06-01', '--out'])).toThrow(/usage/);
+  });
+
+  it('refuses a positional and any other flag with usage', () => {
+    expect(() => parseArgs(['capture-week', '2026-06-01'])).toThrow(/usage/);
+    expect(() => parseArgs(['capture-week', '--week', '2026-06-01', 'extra'])).toThrow(/usage/);
+    expect(() => parseArgs(['capture-week', '--week', '2026-06-01', '--data', '/tmp/d'])).toThrow(
+      /usage/,
+    );
+    expect(() => parseArgs(['capture-week', '--week', '2026-06-01', '--cache', '/tmp/c'])).toThrow(
+      /usage/,
+    );
+    expect(() => parseArgs(['capture-week', '--week', '2026-06-01', '--cache-only'])).toThrow(
+      /usage/,
+    );
+    expect(() => parseArgs(['capture-week', '--week', '2026-06-01', '--bogus'])).toThrow(/usage/);
+  });
+
+  it('refuses a week start that is not a Monday or not a real date, naming it', () => {
+    // 2026-06-01 is a Monday; Jun 2 is a Tuesday and Jun 7 a Sunday.
+    for (const week of ['2026-06-02', '2026-06-07', '2026-02-31', '06/01/2026', '2026-6-1']) {
+      expect(() => parseArgs(['capture-week', '--week', week]), week).toThrow(week);
+      expect(() => parseArgs(['capture-week', '--week', week]), week).not.toThrow(/usage/);
+    }
+  });
+});
+
+describe('parseArgs - ingest-web', () => {
+  it('resolves the captures week dir and defaults the data dir to ./data', () => {
+    expect(parseArgs(['ingest-web', 'captures-web/2026-06-01'])).toStrictEqual({
+      command: 'ingest-web',
+      capturesDir: path.resolve('captures-web/2026-06-01'),
+      dataDir: path.resolve('data'),
+    });
+  });
+
+  it('honors --data with an explicit directory', () => {
+    expect(
+      parseArgs(['ingest-web', '/tmp/captures-web/2026-06-01', '--data', '/tmp/store']),
+    ).toStrictEqual({
+      command: 'ingest-web',
+      capturesDir: path.resolve('/tmp/captures-web/2026-06-01'),
+      dataDir: path.resolve('/tmp/store'),
+    });
+  });
+
+  it('refuses no positional or two with usage', () => {
+    expect(() => parseArgs(['ingest-web'])).toThrow(/usage/);
+    expect(() => parseArgs(['ingest-web', '--data', '/tmp/store'])).toThrow(/usage/);
+    expect(() => parseArgs(['ingest-web', '/tmp/a', '/tmp/b'])).toThrow(/usage/);
+  });
+
+  it('refuses --cache, --cache-only, a valueless --data and unknown flags with usage', () => {
+    expect(() => parseArgs(['ingest-web', '/tmp/a', '--cache', '/tmp/c'])).toThrow(/usage/);
+    expect(() => parseArgs(['ingest-web', '/tmp/a', '--cache-only'])).toThrow(/usage/);
+    expect(() => parseArgs(['ingest-web', '/tmp/a', '--data'])).toThrow(/usage/);
+    expect(() => parseArgs(['ingest-web', '/tmp/a', '--week', '2026-06-01'])).toThrow(/usage/);
+    expect(() => parseArgs(['ingest-web', '/tmp/a', '--bogus'])).toThrow(/usage/);
+  });
+});

@@ -37,6 +37,10 @@
 # the repo goes public later. Only the golden/ fixtures live in git.
 /data/
 
+# Raw web captures (M5): feed rows, trip cards and statement PDFs pulled from
+# drivers.uber.com - uuids, addresses, map URLs. Replayed by ingest-web.
+/captures-web/
+
 # Extraction caches (M3 D3): .cache/golden/ is a committed fixture (the golden
 # week's extractions, so CI runs eval-golden keyless); every other cache dir
 # holds live-week extractions and stays out.

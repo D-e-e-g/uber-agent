@@ -186,6 +186,18 @@ export function rpcSnippet(name: EarningsRpcName, body: unknown): string {
   ].join('\n');
 }
 
+/** The bridge's selected tab URL, through the same runner: the snippet
+ * returns `JSON.stringify(location.href)`, decoded to the string. */
+export async function readPageUrl(runner: BridgeRunner): Promise<string> {
+  const url = await runner('() => JSON.stringify(location.href)');
+  if (typeof url !== 'string') {
+    throw new Error(
+      `the bridge did not return the page URL: ${quote(JSON.stringify(url) ?? 'undefined')}`,
+    );
+  }
+  return url;
+}
+
 // --- the paced, retrying RPC client ---
 
 const RpcTransportResultSchema = z.object({ httpStatus: z.number().int(), text: z.string() });
