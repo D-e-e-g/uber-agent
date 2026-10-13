@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readdir, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -322,6 +322,112 @@ describe('eval-capability command', () => {
     expect(unknown.code).toBe(1);
     expect(unknown.stderr).toContain(
       'node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]',
+    );
+  });
+});
+
+describe('set-day-minutes command', () => {
+  async function minutesDataDir(): Promise<string> {
+    return mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-minutes-'));
+  }
+
+  it('stores, replaces by date, and adds a sorted row, keyless', async () => {
+    // Arrange - a fresh store and no key in the environment: the command
+    // never touches a model.
+    const dataDir = await minutesDataDir();
+    const minutesCsv = path.join(dataDir, 'minutes.csv');
+
+    // Act + Assert - the first entry
+    const first = await runCli(
+      ['set-day-minutes', '2026-06-02', '190', '165', '--data', dataDir],
+      keylessEnv(),
+    );
+    expect(first.stderr).toBe('');
+    expect(first.code).toBe(0);
+    expect(first.stdout).toContain('Stored 2026-06-02: 190 online min, 165 active min');
+    expect(await readFile(minutesCsv, 'utf8')).toBe(
+      'date,online_min,active_min\n2026-06-02,190,165\n',
+    );
+
+    // Act + Assert - the same date again replaces its row
+    const corrected = await runCli(
+      ['set-day-minutes', '2026-06-02', '200', '170', '--data', dataDir],
+      keylessEnv(),
+    );
+    expect(corrected.code).toBe(0);
+    expect(await readFile(minutesCsv, 'utf8')).toBe(
+      'date,online_min,active_min\n2026-06-02,200,170\n',
+    );
+
+    // Act + Assert - a new date lands as a second row, sorted after it
+    const next = await runCli(
+      ['set-day-minutes', '2026-06-03', '240', '201', '--data', dataDir],
+      keylessEnv(),
+    );
+    expect(next.code).toBe(0);
+    expect(await readFile(minutesCsv, 'utf8')).toBe(
+      'date,online_min,active_min\n2026-06-02,200,170\n2026-06-03,240,201\n',
+    );
+    expect(await readdir(dataDir)).toEqual(['minutes.csv']);
+  });
+
+  it('refuses active minutes above online minutes, naming both, writing nothing', async () => {
+    // Arrange
+    const dataDir = await minutesDataDir();
+
+    // Act
+    const result = await runCli(
+      ['set-day-minutes', '2026-06-02', '165', '190', '--data', dataDir],
+      keylessEnv(),
+    );
+
+    // Assert
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('165');
+    expect(result.stderr).toContain('190');
+    expect(await readdir(dataDir)).toEqual([]);
+  });
+
+  it('refuses a date that is not on the calendar, naming it, writing nothing', async () => {
+    // Arrange
+    const dataDir = await minutesDataDir();
+
+    // Act
+    const result = await runCli(
+      ['set-day-minutes', '2026-02-31', '10', '5', '--data', dataDir],
+      keylessEnv(),
+    );
+
+    // Assert
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('2026-02-31');
+    expect(await readdir(dataDir)).toEqual([]);
+  });
+
+  it('refuses the committed golden dir, never creating golden/minutes.csv', async () => {
+    // Act
+    const result = await runCli(
+      ['set-day-minutes', '2026-06-02', '190', '165', '--data', 'golden'],
+      keylessEnv(),
+    );
+
+    // Assert - a real refusal naming the golden dir (usage text also says
+    // "golden", so it must not be the usage fallback); the fixture dir gains
+    // no file.
+    expect(result.code).toBe(1);
+    expect(result.stderr).not.toContain('usage');
+    expect(result.stderr).toContain(path.join(REPO_ROOT, 'golden'));
+    await expect(access(path.join(REPO_ROOT, 'golden', 'minutes.csv'))).rejects.toThrow(/ENOENT/);
+  });
+
+  it('usage names the set-day-minutes command', async () => {
+    // Act
+    const unknown = await runCli(['frobnicate'], keylessEnv());
+
+    // Assert
+    expect(unknown.code).toBe(1);
+    expect(unknown.stderr).toContain(
+      'node dist/cli.js set-day-minutes <YYYY-MM-DD> <online-min> <active-min> [--data <data-dir>]',
     );
   });
 });

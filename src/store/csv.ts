@@ -44,8 +44,11 @@ const RUNS_FILE = 'runs.csv';
 export const DAYS_FILE = 'days.csv';
 const WEEKS_FILE = 'weeks.csv';
 
-const RUNS_HEADER =
+/** The pre-M5 runs.csv header; golden/runs.csv still carries it and loads
+ * unchanged (D6). The serializer always writes the 13-column header. */
+const LEGACY_RUNS_HEADER =
   'earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,dropoff_area';
+const RUNS_HEADER = `${LEGACY_RUNS_HEADER},run_uuid,trips_in_run`;
 const DAYS_HEADER =
   'date,day_of_week,online_min,active_min,uber_trip_count,completed_runs,net_fare,other_earnings,tip,total';
 const WEEKS_HEADER =
@@ -74,6 +77,8 @@ function runToFields(run: Run): string[] {
     formatCentsToDollars(run.tollCents),
     run.status,
     run.dropoffArea,
+    run.runUuid ?? '',
+    run.tripsInRun === undefined ? '' : String(run.tripsInRun),
   ];
 }
 
@@ -134,7 +139,16 @@ function runFromFields(fields: readonly string[]): Run {
     toll,
     status,
     dropoffArea,
+    runUuid = '',
+    tripsInRun = '',
   ] = fields;
+  // An empty web cell (every legacy row, and a legacy row re-saved) leaves
+  // the field absent, never `undefined`-valued: the two shapes must compare
+  // strictly equal.
+  const webFields = {
+    ...(runUuid === '' ? {} : { runUuid }),
+    ...(tripsInRun === '' ? {} : { tripsInRun: parseWholeNumber(tripsInRun, 'trips_in_run') }),
+  };
   return RunSchema.parse({
     earningsDate,
     startTime,
@@ -147,7 +161,15 @@ function runFromFields(fields: readonly string[]): Run {
     tollCents: parseDollarsToCents(toll ?? ''),
     status,
     dropoffArea,
+    ...webFields,
   });
+}
+
+/** runs.csv is read under whichever of the two headers it carries. */
+function parseRunRows(text: string): Run[] {
+  const [headerLine] = text.split('\n', 1);
+  const header = headerLine === LEGACY_RUNS_HEADER ? LEGACY_RUNS_HEADER : RUNS_HEADER;
+  return parseRows(RUNS_FILE, text, header, runFromFields);
 }
 
 function dayFromFields(fields: readonly string[]): DaySummary {
@@ -195,7 +217,7 @@ export async function loadDataStore(dataDir: string): Promise<DataStore> {
     readOptionalFile(path.join(dataDir, WEEKS_FILE)),
   ]);
   return {
-    runs: runsText === null ? [] : parseRows(RUNS_FILE, runsText, RUNS_HEADER, runFromFields),
+    runs: runsText === null ? [] : parseRunRows(runsText),
     days: daysText === null ? [] : parseRows(DAYS_FILE, daysText, DAYS_HEADER, dayFromFields),
     weeks: weeksText === null ? [] : parseRows(WEEKS_FILE, weeksText, WEEKS_HEADER, weekFromFields),
   };

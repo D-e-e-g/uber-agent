@@ -1,0 +1,301 @@
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { errorMessageOf } from '../errors.js';
+import { formatCentsToDisplayDollars, parseDollarsToCents } from '../money.js';
+import { weekdayOf } from '../pipeline/assemble.js';
+import {
+  DaySummarySchema,
+  WeekSummarySchema,
+  type DaySummary,
+  type WeekSummary,
+} from '../schemas.js';
+import type { DayMinutes } from '../store/minutes.js';
+import type { NormalizedOtherEarning, NormalizedRun } from './normalize.js';
+
+// The weekly statement -> the week's money, and the day rows the web path
+// derives. Uber serves the statement as a PDF (base64 inside getStatementPDF;
+// Task 4 found getStatementNeptune unusable), so its text is read with
+// pdfjs-dist and the four anchor lines of "Breakdown of Your earnings" give
+// the week's net fare, other earnings, tip and total - Uber's own figures,
+// the independent side of the reconcile gate on this path. Day money is
+// DERIVED from the normalized rows (day_total, day_tips, day_net_fare are
+// consistent by construction, so the day checksums cannot fail here); the
+// gate's real check is week_* money against the statement, and the ingest
+// report says so in one line. Day minutes are the driver's typed Online /
+// Active minutes (D7); week minutes are their sum.
+
+export class StatementError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'StatementError';
+  }
+}
+
+export interface StatementMoney {
+  netFareCents: number;
+  otherEarningsCents: number;
+  tipCents: number;
+  totalCents: number;
+}
+
+// --- text lines ---
+
+/** pdfjs renders this statement's clock colon as NUL ("4\u000000 AM"). */
+const PDF_COLON = '\u0000';
+
+/** One text row as the parser reads it: colon restored, one space between words. */
+export function normalizeStatementLine(line: string): string {
+  return line.replaceAll(PDF_COLON, ':').replace(/\s+/g, ' ').trim();
+}
+
+/** A money token as the statement prints it: "$946.60", "-$7.46", "$1,150.88". */
+const AMOUNT_TOKEN = String.raw`-?\$(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}`;
+const AMOUNT_LINE_PATTERN = new RegExp(`^(.+) (${AMOUNT_TOKEN})$`);
+const AMOUNT_INSIDE_LABEL_PATTERN = new RegExp(AMOUNT_TOKEN);
+
+interface AmountLine {
+  label: string;
+  amount: string;
+}
+
+/** A `<label> $<amount>` line, or null for any other text. A label that
+ * itself holds an amount means two columns were joined into one row (a
+ * layout this reader does not know): refuse, never degrade the anchors. */
+function amountLineOf(line: string): AmountLine | null {
+  const match = AMOUNT_LINE_PATTERN.exec(line);
+  if (match === null || match[1] === undefined || match[2] === undefined) return null;
+  if (AMOUNT_INSIDE_LABEL_PATTERN.test(match[1])) {
+    throw new StatementError(
+      `statement line holds two amounts, a layout this reader does not know: ${JSON.stringify(line)}`,
+    );
+  }
+  return { label: match[1], amount: match[2] };
+}
+
+const FARE_LABEL = 'Fare';
+const OTHER_EARNINGS_LABEL = 'Other earnings';
+const TIP_LABEL = 'Tip';
+const TOTAL_LABEL = 'Your earnings';
+
+/** The amounts printed under exactly `label`, in order. */
+function amountsUnder(lines: readonly AmountLine[], label: string): string[] {
+  return lines.filter((line) => line.label === label).map((line) => line.amount);
+}
+
+function nonNegativeCents(label: string, amount: string): number {
+  if (amount.startsWith('-')) {
+    throw new StatementError(`statement "${label}" is negative: ${amount}`);
+  }
+  return parseDollarsToCents(amount);
+}
+
+/** The first line under `label`: the breakdown prints a group total before
+ * its sub-lines (`Fare $946.60`, then `Fare $19.62` for the fare portion). */
+function firstAnchorCents(lines: readonly AmountLine[], label: string): number {
+  const [first] = amountsUnder(lines, label);
+  if (first === undefined) {
+    throw new StatementError(`statement is missing its "${label}" line`);
+  }
+  return nonNegativeCents(label, first);
+}
+
+/** A label printed on more than one page (`Your earnings` on the summary
+ * page and again in the breakdown): every copy must agree. */
+function agreeingAnchorCents(lines: readonly AmountLine[], label: string): number {
+  const amounts = amountsUnder(lines, label);
+  const [first] = amounts;
+  if (first === undefined) {
+    throw new StatementError(`statement is missing its "${label}" line`);
+  }
+  const disagreeing = amounts.find((amount) => amount !== first);
+  if (disagreeing !== undefined) {
+    throw new StatementError(
+      `statement prints "${label}" with different amounts, ${first} and ${disagreeing}`,
+    );
+  }
+  return nonNegativeCents(label, first);
+}
+
+/** The week's money from the statement's text lines (every page, in order). */
+export function parseStatementLines(lines: readonly string[]): StatementMoney {
+  const amountLines = lines
+    .map(normalizeStatementLine)
+    .map(amountLineOf)
+    .filter((line): line is AmountLine => line !== null);
+  const money: StatementMoney = {
+    netFareCents: firstAnchorCents(amountLines, FARE_LABEL),
+    otherEarningsCents: firstAnchorCents(amountLines, OTHER_EARNINGS_LABEL),
+    tipCents: firstAnchorCents(amountLines, TIP_LABEL),
+    totalCents: agreeingAnchorCents(amountLines, TOTAL_LABEL),
+  };
+  const partsCents = money.netFareCents + money.otherEarningsCents + money.tipCents;
+  if (partsCents !== money.totalCents) {
+    throw new StatementError(
+      `statement breakdown does not sum: Fare $${formatCentsToDisplayDollars(money.netFareCents)} + ` +
+        `Other earnings $${formatCentsToDisplayDollars(money.otherEarningsCents)} + ` +
+        `Tip $${formatCentsToDisplayDollars(money.tipCents)} = $${formatCentsToDisplayDollars(partsCents)}, ` +
+        `but Your earnings is $${formatCentsToDisplayDollars(money.totalCents)}`,
+    );
+  }
+  return money;
+}
+
+// --- the PDF text layer ---
+
+/** pdfjs text items are positioned glyph runs; a visual row is the items
+ * whose baselines sit within this many points of each other (the gap
+ * between two rows of 11 pt text is about 20 pt). */
+const ROW_GAP_PT = 2;
+
+interface PositionedText {
+  text: string;
+  x: number;
+  y: number;
+}
+
+/** Items grouped into rows top to bottom (PDF y grows upward): a new row
+ * starts where the baseline drops by more than ROW_GAP_PT; within a row the
+ * items read left to right, joined by one space. */
+function rowsOf(items: readonly PositionedText[]): string[] {
+  const byBaseline = [...items].sort((a, b) => b.y - a.y);
+  const rows = byBaseline.reduce<PositionedText[][]>((grouped, item) => {
+    const current = grouped[grouped.length - 1];
+    const previous = current?.[current.length - 1];
+    if (current === undefined || previous === undefined || previous.y - item.y > ROW_GAP_PT) {
+      return [...grouped, [item]];
+    }
+    return [...grouped.slice(0, -1), [...current, item]];
+  }, []);
+  return rows
+    .map((row) =>
+      normalizeStatementLine(
+        [...row]
+          .sort((a, b) => a.x - b.x)
+          .map((item) => item.text)
+          .join(' '),
+      ),
+    )
+    .filter((line) => line !== '');
+}
+
+const require = createRequire(import.meta.url);
+/** pdfjs's bundled standard-14 font files (Helvetica here), resolved from
+ * its own package so no download is ever attempted. pdfjs wants a plain
+ * path ending in "/" (it concatenates the file name and reads it). */
+const STANDARD_FONTS_DIR = `${path.join(path.dirname(require.resolve('pdfjs-dist/package.json')), 'standard_fonts')}/`;
+/** pdfjs's VerbosityLevel.ERRORS: no warnings on stderr during a pull. */
+const PDFJS_VERBOSITY_ERRORS = 0;
+
+type PdfjsModule = typeof import('pdfjs-dist/legacy/build/pdf.mjs');
+
+async function loadPdfjs(): Promise<PdfjsModule> {
+  return import('pdfjs-dist/legacy/build/pdf.mjs');
+}
+
+/** Every page's text rows, in reading order, normalized, empty rows dropped.
+ * The PDF is parsed in-process (Node has no worker thread here; the fonts
+ * come from pdfjs's own directory, never the network). */
+export async function extractStatementLines(pdfBase64: string): Promise<string[]> {
+  const pdfjs = await loadPdfjs();
+  const loadingTask = pdfjs.getDocument({
+    data: new Uint8Array(Buffer.from(pdfBase64, 'base64')),
+    standardFontDataUrl: STANDARD_FONTS_DIR,
+    verbosity: PDFJS_VERBOSITY_ERRORS,
+  });
+  try {
+    const document = await loadingTask.promise;
+    const lines: string[] = [];
+    for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
+      const page = await document.getPage(pageNumber);
+      const content = await page.getTextContent();
+      // Marked-content markers carry no text; only TextItems have `str`.
+      const items = content.items.flatMap((item): PositionedText[] =>
+        'str' in item
+          ? [{ text: item.str, x: Number(item.transform[4]), y: Number(item.transform[5]) }]
+          : [],
+      );
+      lines.push(...rowsOf(items));
+    }
+    return lines;
+  } catch (error: unknown) {
+    throw new StatementError(`the statement PDF could not be read: ${errorMessageOf(error)}`);
+  } finally {
+    // A refusal above must survive a failing teardown.
+    await loadingTask.destroy().catch(() => undefined);
+  }
+}
+
+// --- the week's rows ---
+
+export interface DeriveWeekInput {
+  weekStart: string;
+  weekEnd: string;
+  runs: readonly NormalizedRun[];
+  otherEarnings: readonly NormalizedOtherEarning[];
+  statement: StatementMoney;
+  /** The driver's typed Online / Active minutes by earnings date (D7). */
+  dayMinutes: ReadonlyMap<string, DayMinutes>;
+}
+
+export interface DerivedWeek {
+  days: readonly DaySummary[];
+  week: WeekSummary;
+}
+
+function sumBy<T>(items: readonly T[], pick: (item: T) => number): number {
+  return items.reduce((total, item) => total + pick(item), 0);
+}
+
+function workedDates(input: DeriveWeekInput): string[] {
+  return [
+    ...new Set([
+      ...input.runs.map((run) => run.earningsDate),
+      ...input.otherEarnings.map((earning) => earning.date),
+    ]),
+  ].sort();
+}
+
+function toDaySummary(date: string, input: DeriveWeekInput, minutes: DayMinutes): DaySummary {
+  const runs = input.runs.filter((run) => run.earningsDate === date);
+  const earnings = input.otherEarnings.filter((earning) => earning.date === date);
+  const runTotalCents = sumBy(runs, (run) => run.totalCents);
+  const tipCents = sumBy(runs, (run) => run.tipCents);
+  const otherEarningsCents = sumBy(earnings, (earning) => earning.amountCents);
+  return DaySummarySchema.parse({
+    date,
+    dayOfWeek: weekdayOf(date),
+    onlineMin: minutes.onlineMin,
+    activeMin: minutes.activeMin,
+    uberTripCount: sumBy(runs, (run) => run.tripsInRun),
+    completedRuns: runs.filter((run) => run.status === 'completed').length,
+    netFareCents: runTotalCents - tipCents,
+    otherEarningsCents,
+    tipCents,
+    totalCents: runTotalCents + otherEarningsCents,
+  });
+}
+
+/** The day rows (money derived from the rows, minutes typed) and the week
+ * row (money from the statement, minutes and counts summed from the days). */
+export function deriveWeek(input: DeriveWeekInput): DerivedWeek {
+  const dated = workedDates(input).map((date) => ({ date, minutes: input.dayMinutes.get(date) }));
+  const untyped = dated.filter((entry) => entry.minutes === undefined).map((entry) => entry.date);
+  if (untyped.length > 0) {
+    throw new StatementError(
+      `no typed Online / Active minutes for ${untyped.join(', ')} - run set-day-minutes for each day first`,
+    );
+  }
+  const days = dated.flatMap(({ date, minutes }) =>
+    minutes === undefined ? [] : [toDaySummary(date, input, minutes)],
+  );
+  const week = WeekSummarySchema.parse({
+    weekStart: input.weekStart,
+    weekEnd: input.weekEnd,
+    onlineMin: sumBy(days, (day) => day.onlineMin),
+    activeMin: sumBy(days, (day) => day.activeMin),
+    uberTripCount: sumBy(days, (day) => day.uberTripCount),
+    points: sumBy(input.runs, (run) => run.points),
+    ...input.statement,
+  });
+  return { days, week };
+}

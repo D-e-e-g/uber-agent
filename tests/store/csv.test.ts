@@ -52,6 +52,12 @@ function run(
   });
 }
 
+/** A run carrying the D6 web-capture fields (run uuid, trips in the run),
+ * re-parsed so the optional fields are validated too. */
+function webRun(base: Run, runUuid: string, tripsInRun: number): Run {
+  return RunSchema.parse({ ...base, runUuid, tripsInRun });
+}
+
 function day(
   date: string,
   dayOfWeek: DaySummary['dayOfWeek'],
@@ -110,8 +116,13 @@ async function tempDir(): Promise<string> {
 
 const REPO_GOLDEN_DIR = path.resolve('golden');
 
+// The pre-D6 runs.csv header (golden/ still carries it) and the current one.
+const LEGACY_RUNS_HEADER =
+  'earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,dropoff_area';
+const RUNS_HEADER = `${LEGACY_RUNS_HEADER},run_uuid,trips_in_run`;
+
 describe('serializeRuns', () => {
-  it('renders the golden runs.csv header and column order byte-for-byte', () => {
+  it('renders the 13-column header and two empty trailing cells for runs without web fields', () => {
     // Arrange - two real golden-week rows incl. a $0 driver-canceled run.
     const runs = [
       run(
@@ -147,9 +158,9 @@ describe('serializeRuns', () => {
 
     // Assert
     expect(csv).toBe(
-      'earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,dropoff_area\n' +
-        '2026-06-02,4:18 PM,Chick-fil-A,EATS,37,4.34,18.01,0.0,0.0,completed,South Richmond Hill\n' +
-        '2026-06-02,8:16 PM,AutoZone (Atlantic Ave),EATS,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown\n',
+      'earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,dropoff_area,run_uuid,trips_in_run\n' +
+        '2026-06-02,4:18 PM,Chick-fil-A,EATS,37,4.34,18.01,0.0,0.0,completed,South Richmond Hill,,\n' +
+        '2026-06-02,8:16 PM,AutoZone (Atlantic Ave),EATS,0,0.0,0.0,0.0,0.0,driver_canceled,Unknown,,\n',
     );
   });
 
@@ -176,8 +187,58 @@ describe('serializeRuns', () => {
 
     // Assert
     expect(csv).toBe(
-      'earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,dropoff_area\n' +
-        '2026-06-07,7:02 PM,"Joe\'s ""Best"" Pizza",EATS,30,5.5,20.0,5.0,0.0,completed,"Loring Ave, Brooklyn, NY, US"\n',
+      'earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,dropoff_area,run_uuid,trips_in_run\n' +
+        '2026-06-07,7:02 PM,"Joe\'s ""Best"" Pizza",EATS,30,5.5,20.0,5.0,0.0,completed,"Loring Ave, Brooklyn, NY, US",,\n',
+    );
+  });
+
+  it('writes the run uuid and trip count of a web-captured run in the trailing columns', () => {
+    // Arrange - synthetic two-leg run and a $0 unfulfilled run (0 trips).
+    const runs = [
+      webRun(
+        run(
+          '2026-06-04',
+          '6:41 PM',
+          'Taco Spot (12-34 Example Ave)',
+          'EATS Delivery',
+          62,
+          6.12,
+          '22.4',
+          '3.25',
+          '0.0',
+          'completed',
+          'Sample St, Queens, NY, US',
+        ),
+        '1b2c3d4e-2222-4333-8444-555566667777',
+        2,
+      ),
+      webRun(
+        run(
+          '2026-06-04',
+          '7:30 PM',
+          'Taco Spot (12-34 Example Ave)',
+          'EATS Delivery',
+          0,
+          0,
+          '0.0',
+          '0.0',
+          '0.0',
+          'unfulfilled',
+          'Sample St, Queens, NY, US',
+        ),
+        '2c3d4e5f-3333-4444-8555-666677778888',
+        0,
+      ),
+    ];
+
+    // Act
+    const csv = serializeRuns(runs);
+
+    // Assert
+    expect(csv).toBe(
+      `${RUNS_HEADER}\n` +
+        '2026-06-04,6:41 PM,Taco Spot (12-34 Example Ave),EATS Delivery,62,6.12,22.4,3.25,0.0,completed,"Sample St, Queens, NY, US",1b2c3d4e-2222-4333-8444-555566667777,2\n' +
+        '2026-06-04,7:30 PM,Taco Spot (12-34 Example Ave),EATS Delivery,0,0.0,0.0,0.0,0.0,unfulfilled,"Sample St, Queens, NY, US",2c3d4e5f-3333-4444-8555-666677778888,0\n',
     );
   });
 });
@@ -217,10 +278,31 @@ describe('serializeWeeks', () => {
 });
 
 describe('round-trip against the committed golden CSVs', () => {
-  it('load + serialize reproduces golden/runs.csv byte-for-byte', async () => {
-    const store = await loadDataStore(REPO_GOLDEN_DIR);
+  it('load + serialize reproduces golden/runs.csv widened to 13 columns with empty web cells', async () => {
+    // Arrange - golden/ keeps the legacy 11-column header; re-serializing must
+    // only append the two D6 columns, left empty on every row.
     const original = await readFile(path.join(REPO_GOLDEN_DIR, 'runs.csv'), 'utf8');
-    expect(serializeRuns(store.runs)).toBe(original);
+    const [header = '', ...rows] = original.trimEnd().split('\n');
+    const widened = [`${header},run_uuid,trips_in_run`, ...rows.map((row) => `${row},,`)].join(
+      '\n',
+    );
+
+    // Act
+    const store = await loadDataStore(REPO_GOLDEN_DIR);
+
+    // Assert
+    expect(header).toBe(LEGACY_RUNS_HEADER);
+    expect(serializeRuns(store.runs)).toBe(`${widened}\n`);
+  });
+
+  it('loads every legacy golden run with no run uuid and no trip count', async () => {
+    // Act
+    const store = await loadDataStore(REPO_GOLDEN_DIR);
+
+    // Assert
+    expect(store.runs.length).toBeGreaterThan(0);
+    expect(store.runs.filter((loaded) => loaded.runUuid !== undefined)).toStrictEqual([]);
+    expect(store.runs.filter((loaded) => loaded.tripsInRun !== undefined)).toStrictEqual([]);
   });
 
   it('load + serialize reproduces golden/days.csv byte-for-byte', async () => {
@@ -260,6 +342,58 @@ describe('loadDataStore', () => {
     // Act + Assert
     await expect(loadDataStore(dir)).rejects.toThrow(/runs\.csv:2/);
   });
+
+  it('loads a 13-column file: empty web cells read as absent, filled ones as the uuid and the whole count', async () => {
+    // Arrange - line 2 a legacy-style row with empty cells, line 3 a web row.
+    const dir = await tempDir();
+    await writeFile(
+      path.join(dir, 'runs.csv'),
+      `${RUNS_HEADER}\n` +
+        '2026-06-02,4:18 PM,Chick-fil-A,EATS,37,4.34,18.01,0.0,0.0,completed,South Richmond Hill,,\n' +
+        '2026-06-04,6:41 PM,Taco Spot (12-34 Example Ave),EATS Delivery,62,6.12,22.4,3.25,0.0,completed,"Sample St, Queens, NY, US",1b2c3d4e-2222-4333-8444-555566667777,2\n',
+    );
+
+    // Act
+    const store = await loadDataStore(dir);
+
+    // Assert
+    expect(store.runs.map((loaded) => [loaded.runUuid, loaded.tripsInRun])).toStrictEqual([
+      [undefined, undefined],
+      ['1b2c3d4e-2222-4333-8444-555566667777', 2],
+    ]);
+    expect(store.runs[0]).toStrictEqual(
+      run(
+        '2026-06-02',
+        '4:18 PM',
+        'Chick-fil-A',
+        'EATS',
+        37,
+        4.34,
+        '18.01',
+        '0.0',
+        '0.0',
+        'completed',
+        'South Richmond Hill',
+      ),
+    );
+  });
+
+  it.each([['2.5'], ['-1']])(
+    'rejects a trips_in_run of %s naming the file, line, and column',
+    async (tripsInRun) => {
+      // Arrange - the bad count sits on line 3, after a valid line 2.
+      const dir = await tempDir();
+      await writeFile(
+        path.join(dir, 'runs.csv'),
+        `${RUNS_HEADER}\n` +
+          '2026-06-02,4:18 PM,Chick-fil-A,EATS,37,4.34,18.01,0.0,0.0,completed,South Richmond Hill,,\n' +
+          `2026-06-04,6:41 PM,Taco Spot (12-34 Example Ave),EATS Delivery,62,6.12,22.4,3.25,0.0,completed,Sample St,1b2c3d4e-2222-4333-8444-555566667777,${tripsInRun}\n`,
+      );
+
+      // Act + Assert
+      await expect(loadDataStore(dir)).rejects.toThrow(/runs\.csv:3: .*trips_in_run/);
+    },
+  );
 
   it('rejects an unterminated quoted field naming the file', async () => {
     // Arrange - a lone opening quote never closes.
@@ -627,6 +761,86 @@ describe('mergeDataset', () => {
     // Assert
     expect(existing).toStrictEqual(existingSnapshot);
     expect(incoming).toStrictEqual(incomingSnapshot);
+  });
+});
+
+describe('mergeDataset + saveDataStore on the 13-column shape', () => {
+  it('round-trips a store holding legacy and web-captured runs byte-for-byte', async () => {
+    // Arrange - stored: a legacy Jun 2 run (empty web cells) and a web Jun 3
+    // run; incoming: a web Jun 4 batch (one completed run, one unfulfilled).
+    const dir = await tempDir();
+    const storedText =
+      `${RUNS_HEADER}\n` +
+      '2026-06-02,4:18 PM,Chick-fil-A,EATS,37,4.34,18.01,0.0,0.0,completed,South Richmond Hill,,\n' +
+      '2026-06-03,5:00 PM,Taco Spot (12-34 Example Ave),Courier,20,3.2,12.5,2.5,0.0,completed,"Sample St, Queens, NY, US",0a1b2c3d-1111-4222-8333-444455556666,1\n';
+    await writeFile(path.join(dir, 'runs.csv'), storedText);
+    const existing = await loadDataStore(dir);
+    const incomingRuns = [
+      webRun(
+        run(
+          '2026-06-04',
+          '7:30 PM',
+          'Taco Spot (12-34 Example Ave)',
+          'EATS Delivery',
+          0,
+          0,
+          '0.0',
+          '0.0',
+          '0.0',
+          'unfulfilled',
+          'Sample St, Queens, NY, US',
+        ),
+        '2c3d4e5f-3333-4444-8555-666677778888',
+        0,
+      ),
+      webRun(
+        run(
+          '2026-06-04',
+          '6:41 PM',
+          'Taco Spot (12-34 Example Ave)',
+          'EATS Delivery',
+          62,
+          6.12,
+          '22.4',
+          '3.25',
+          '0.0',
+          'completed',
+          'Sample St, Queens, NY, US',
+        ),
+        '1b2c3d4e-2222-4333-8444-555566667777',
+        2,
+      ),
+    ];
+    const incomingWeek = week(
+      '2026-06-01',
+      '2026-06-08',
+      300,
+      200,
+      4,
+      9,
+      '43.26',
+      '0.0',
+      '9.65',
+      '52.91',
+    );
+
+    // Act
+    const merged = mergeDataset(existing, {
+      runs: incomingRuns,
+      days: [],
+      week: incomingWeek,
+    });
+    await saveDataStore(dir, merged);
+    const savedText = await readFile(path.join(dir, 'runs.csv'), 'utf8');
+    const reloaded = await loadDataStore(dir);
+
+    // Assert
+    expect(savedText).toBe(
+      storedText +
+        '2026-06-04,6:41 PM,Taco Spot (12-34 Example Ave),EATS Delivery,62,6.12,22.4,3.25,0.0,completed,"Sample St, Queens, NY, US",1b2c3d4e-2222-4333-8444-555566667777,2\n' +
+        '2026-06-04,7:30 PM,Taco Spot (12-34 Example Ave),EATS Delivery,0,0.0,0.0,0.0,0.0,unfulfilled,"Sample St, Queens, NY, US",2c3d4e5f-3333-4444-8555-666677778888,0\n',
+    );
+    expect(reloaded.runs).toStrictEqual(merged.runs);
   });
 });
 

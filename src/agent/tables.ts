@@ -62,7 +62,9 @@ export const RUNS_TABLE: TableSpec<RunRow> = {
       'store name, or the pickup address when the app printed one (most canceled runs)',
     ),
     type: text('offer type as shown, e.g. EATS Delivery, Shop and pay'),
-    status: text('completed, customer_canceled_paid, or driver_canceled'),
+    status: text(
+      'completed, customer_canceled_paid, driver_canceled, or unfulfilled (accepted, listed at $0, never delivered)',
+    ),
     duration_min: integer('minutes from start to dropoff; 0 for a cancel'),
     miles: real('miles driven on the run'),
     total_cents: integer('payout including tip and toll reimbursement'),

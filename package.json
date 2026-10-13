@@ -30,6 +30,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.110.0",
+    "pdfjs-dist": "6.4.299",
     "zod": "^4.4.3"
   }
 }

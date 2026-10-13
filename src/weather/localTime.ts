@@ -12,6 +12,11 @@ export interface LocalDateHour {
   hour: number;
 }
 
+/** A local clock reading to the minute, for the web rows' day and label. */
+export interface LocalDateClock extends LocalDateHour {
+  minute: number;
+}
+
 const MS_PER_SECOND = 1000;
 const MS_PER_DAY = 86_400_000;
 const ISO_DATE_LENGTH = 'YYYY-MM-DD'.length;
@@ -29,16 +34,17 @@ function formatterFor(timeZone: string): Intl.DateTimeFormat {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
+    minute: '2-digit',
     hourCycle: 'h23',
   });
   formatterByZone.set(timeZone, formatter);
   return formatter;
 }
 
-/** Resolve a UTC epoch (seconds) to the local date and 0-23 hour in `timeZone`.
- * A repeated fall-back hour resolves to the same address twice; a spring-forward
- * hour never appears - callers own what that means for them. */
-export function localDateHourOf(epochSeconds: number, timeZone: string): LocalDateHour {
+/** Resolve a UTC epoch (seconds) to the local date, 0-23 hour and minute in
+ * `timeZone`. A repeated fall-back hour resolves to the same reading twice; a
+ * spring-forward hour never appears - callers own what that means for them. */
+export function localDateClockOf(epochSeconds: number, timeZone: string): LocalDateClock {
   const parts = formatterFor(timeZone).formatToParts(new Date(epochSeconds * MS_PER_SECOND));
   const partValue = (type: Intl.DateTimeFormatPartTypes): string => {
     const part = parts.find((candidate) => candidate.type === type);
@@ -50,7 +56,14 @@ export function localDateHourOf(epochSeconds: number, timeZone: string): LocalDa
   return {
     date: `${partValue('year')}-${partValue('month')}-${partValue('day')}`,
     hour: Number(partValue('hour')),
+    minute: Number(partValue('minute')),
   };
+}
+
+/** The (date, hour) address of an epoch: the weather store's resolution. */
+export function localDateHourOf(epochSeconds: number, timeZone: string): LocalDateHour {
+  const { date, hour } = localDateClockOf(epochSeconds, timeZone);
+  return { date, hour };
 }
 
 /** `date` moved by `days` calendar days (negative moves back), as YYYY-MM-DD.

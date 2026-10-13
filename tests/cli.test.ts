@@ -490,3 +490,73 @@ describe('parseArgs: eval-capability', () => {
     ).toThrow(/usage/);
   });
 });
+
+describe('parseArgs - set-day-minutes', () => {
+  it('parses the date and both minute counts and defaults the data dir to ./data', () => {
+    expect(parseArgs(['set-day-minutes', '2026-06-02', '190', '165'])).toStrictEqual({
+      command: 'set-day-minutes',
+      dataDir: path.resolve('data'),
+      date: '2026-06-02',
+      onlineMin: 190,
+      activeMin: 165,
+    });
+  });
+
+  it('honors --data with an explicit directory', () => {
+    expect(
+      parseArgs(['set-day-minutes', '2026-06-02', '190', '165', '--data', '/tmp/store']),
+    ).toStrictEqual({
+      command: 'set-day-minutes',
+      dataDir: path.resolve('/tmp/store'),
+      date: '2026-06-02',
+      onlineMin: 190,
+      activeMin: 165,
+    });
+  });
+
+  it('accepts an idle day: zero online and zero active minutes', () => {
+    expect(parseArgs(['set-day-minutes', '2026-06-02', '0', '0'])).toMatchObject({
+      onlineMin: 0,
+      activeMin: 0,
+    });
+  });
+
+  it('refuses a missing or extra positional with usage', () => {
+    expect(() => parseArgs(['set-day-minutes'])).toThrow(/usage/);
+    expect(() => parseArgs(['set-day-minutes', '2026-06-02', '190'])).toThrow(/usage/);
+    expect(() => parseArgs(['set-day-minutes', '2026-06-02', '190', '165', '12'])).toThrow(/usage/);
+  });
+
+  it('refuses a valueless --data and any other flag with usage', () => {
+    expect(() => parseArgs(['set-day-minutes', '2026-06-02', '190', '165', '--data'])).toThrow(
+      /usage/,
+    );
+    expect(() =>
+      parseArgs(['set-day-minutes', '2026-06-02', '190', '165', '--cache', '/tmp/c']),
+    ).toThrow(/usage/);
+    expect(() => parseArgs(['set-day-minutes', '2026-06-02', '190', '165', '--bogus'])).toThrow(
+      /usage/,
+    );
+    expect(() =>
+      parseArgs(['set-day-minutes', '2026-06-02', '190', '165', '--cache-only']),
+    ).toThrow(/usage/);
+  });
+
+  it('refuses a date that is not YYYY-MM-DD or not a real calendar date, naming it', () => {
+    expect(() => parseArgs(['set-day-minutes', '06/02/2026', '190', '165'])).toThrow('06/02/2026');
+    expect(() => parseArgs(['set-day-minutes', '2026-6-2', '190', '165'])).toThrow('2026-6-2');
+    expect(() => parseArgs(['set-day-minutes', '2026-02-31', '10', '5'])).toThrow('2026-02-31');
+  });
+
+  it('refuses minutes that are not a whole number, naming the value', () => {
+    expect(() => parseArgs(['set-day-minutes', '2026-06-02', '190.5', '165'])).toThrow('190.5');
+    expect(() => parseArgs(['set-day-minutes', '2026-06-02', 'abc', '165'])).toThrow('abc');
+    expect(() => parseArgs(['set-day-minutes', '2026-06-02', '190', '-5'])).toThrow('-5');
+  });
+
+  it('refuses active minutes above online minutes, naming both values', () => {
+    expect(() => parseArgs(['set-day-minutes', '2026-06-02', '165', '190'])).toThrow(
+      /(165.*190|190.*165)/,
+    );
+  });
+});

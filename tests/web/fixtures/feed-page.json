@@ -1,0 +1,75 @@
+{
+  "status": "success",
+  "data": {
+    "activities": [
+      {
+        "uuid": "0a1b2c3d-1111-4222-8333-444455556666",
+        "recognizedAt": 1780400000,
+        "activityTitle": "Pizza Place (12-34 Example Ave)",
+        "formattedTotal": "$14.82",
+        "routing": { "webview": { "path": "/trip/0a1b2c3d-1111-4222-8333-444455556666" } },
+        "breakdownDetails": { "formattedTip": "$3.25", "formattedSurge": null },
+        "tripMetaData": {
+          "formattedDuration": "43 min 58 sec",
+          "formattedDistance": "4.38 mi",
+          "pickupAddress": "12-34 Example Ave, Queens, NY 11101, USA",
+          "dropOffAddress": "56 Sample St, Queens, NY 11102, USA",
+          "mapUrl": "https://maps.example.test/static/0a1b2c3d.png"
+        },
+        "type": "TRIP",
+        "status": "COMPLETED",
+        "experimentFlag": true
+      },
+      {
+        "uuid": "1b2c3d4e-2222-4333-8444-555566667777",
+        "recognizedAt": 1780403600,
+        "activityTitle": "Noodle Shop (78 Placeholder Blvd)",
+        "formattedTotal": "$22.40",
+        "routing": null,
+        "breakdownDetails": { "formattedTip": "$3.25", "formattedSurge": "$1.50" },
+        "tripMetaData": {
+          "formattedDuration": "1 hr 2 min",
+          "formattedDistance": "6.12 mi",
+          "pickupAddress": "78 Placeholder Blvd, Queens, NY 11103, USA",
+          "dropOffAddress": "90 Fictional Rd, Queens, NY 11104, USA",
+          "mapUrl": null
+        },
+        "type": "CT",
+        "status": "COMPLETED"
+      },
+      {
+        "uuid": "2c3d4e5f-3333-4444-8555-666677778888",
+        "recognizedAt": 1780407200,
+        "activityTitle": "Taco Stand (5 Demo Ct)",
+        "formattedTotal": "$0.00",
+        "routing": null,
+        "breakdownDetails": null,
+        "tripMetaData": {
+          "formattedDuration": "4 min 10 sec",
+          "formattedDistance": "---",
+          "pickupAddress": "5 Demo Ct, Queens, NY 11105, USA",
+          "dropOffAddress": "Sample St, Queens, NY, USA"
+        },
+        "type": "TRIP",
+        "status": "DRIVER_CANCELED"
+      },
+      {
+        "uuid": "3d4e5f60-4444-4555-8666-777788889999",
+        "recognizedAt": 1780410800,
+        "activityTitle": "Adjustment",
+        "formattedTotal": "$5.00",
+        "routing": null,
+        "breakdownDetails": null,
+        "tripMetaData": null,
+        "type": "MISC",
+        "status": null
+      }
+    ],
+    "pagination": {
+      "hasMoreData": true,
+      "nextCursor": "1780300800|1780444444",
+      "lastProcessedDate": null
+    },
+    "isBeforeCutoff": false
+  }
+}

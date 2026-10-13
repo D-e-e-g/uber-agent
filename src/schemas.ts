@@ -28,7 +28,8 @@ export const IsoDateSchema = z
   .refine(isRealCalendarDate, { message: 'not a real calendar date' });
 const clockTime = z.string().regex(CLOCK_TIME_PATTERN, 'expected h:MM AM/PM');
 const cents = z.number().int().nonnegative();
-const wholeMinutes = z.number().int().nonnegative();
+/** Exported for the typed-minutes store, which shares the day summary's rule. */
+export const WholeMinutesSchema = z.number().int().nonnegative();
 const wholeCount = z.number().int().nonnegative();
 
 /** Extraction sentinel: the model writes this for a field cut off at the
@@ -51,7 +52,15 @@ const nonemptyString = z
     message: `must not contain the ${NOT_IN_FRAME} sentinel (in any casing)`,
   });
 
-export const RunStatusSchema = z.enum(['completed', 'customer_canceled_paid', 'driver_canceled']);
+// unfulfilled (web capture, M5): Uber lists the run at $0 with 0 minutes and
+// a real dropoff - accepted, never delivered. Not a cancel in the app's words,
+// but every non-completed rule (no tip, no $/hr) treats it as one.
+export const RunStatusSchema = z.enum([
+  'completed',
+  'customer_canceled_paid',
+  'driver_canceled',
+  'unfulfilled',
+]);
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
 const DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
@@ -80,6 +89,12 @@ const COMPONENTS_WITHIN_TOTAL_MESSAGE = 'tip plus toll cannot exceed total';
 const canceledRunsCarryNoTip = (row: PayingRow) => row.status === 'completed' || row.tipCents === 0;
 const CANCELED_TIP_MESSAGE = 'canceled runs carry no tip';
 
+// The web fields describe one captured row: a row with a uuid but no trip
+// count (or the reverse) is a hand edit, not a capture.
+const webFieldsTogether = (row: { runUuid?: string; tripsInRun?: number }) =>
+  (row.runUuid === undefined) === (row.tripsInRun === undefined);
+const WEB_FIELDS_TOGETHER_MESSAGE = 'run_uuid and trips_in_run come together or not at all';
+
 type MoneyBreakdown = {
   netFareCents: number;
   otherEarningsCents: number;
@@ -91,13 +106,14 @@ const breakdownSumsToTotal = (s: MoneyBreakdown) =>
 const BREAKDOWN_MESSAGE = 'net fare + other earnings + tip must equal total';
 
 type MinuteFields = { onlineMin: number; activeMin: number };
-const activeWithinOnline = (s: MinuteFields) => s.activeMin <= s.onlineMin;
-const ACTIVE_WITHIN_ONLINE_MESSAGE = 'active minutes cannot exceed online minutes';
+export const activeWithinOnline = (s: MinuteFields) => s.activeMin <= s.onlineMin;
+export const ACTIVE_WITHIN_ONLINE_MESSAGE = 'active minutes cannot exceed online minutes';
 
 // Shared by the storage AND extraction weekly schemas: a swapped-dates misread
 // must be refused at extraction time (so it is retried, not cached as good),
 // not first at assembly.
-type WeekBounds = { weekStart: string; weekEnd: string };
+/** A pay week's two dates; shared with the web client's feed request. */
+export type WeekBounds = { weekStart: string; weekEnd: string };
 const weekEndsAfterStart = (week: WeekBounds) => week.weekStart < week.weekEnd;
 const WEEK_ORDER_MESSAGE = 'week must end after it starts';
 
@@ -116,14 +132,19 @@ const runCore = {
 };
 
 // One row of runs.csv (live store and golden/ share the format): a RUN = one accepted offer with one payout,
-// bundling 1-8+ Uber "trips" (deliveries).
+// bundling 1-8+ Uber "trips" (deliveries). The two optional fields are the web
+// capture's (D6): the site's row uuid (the dedupe and re-pull key) and the
+// number of Uber trips the run bundled; screenshot-ingested rows have neither.
 export const RunSchema = z
   .object({
     earningsDate: IsoDateSchema,
     startTime: clockTime,
-    durationMin: wholeMinutes,
+    durationMin: WholeMinutesSchema,
     ...runCore,
+    runUuid: z.string().min(1).optional(),
+    tripsInRun: wholeCount.optional(),
   })
+  .refine(webFieldsTogether, { message: WEB_FIELDS_TOGETHER_MESSAGE })
   .refine(tipWithinTotal, { message: TIP_WITHIN_TOTAL_MESSAGE })
   .refine(tollWithinTotal, { message: TOLL_WITHIN_TOTAL_MESSAGE })
   .refine(componentsWithinTotal, { message: COMPONENTS_WITHIN_TOTAL_MESSAGE })
@@ -143,8 +164,8 @@ export const DaySummarySchema = z
   .object({
     date: IsoDateSchema,
     dayOfWeek: z.enum(DAYS_OF_WEEK),
-    onlineMin: wholeMinutes,
-    activeMin: wholeMinutes,
+    onlineMin: WholeMinutesSchema,
+    activeMin: WholeMinutesSchema,
     uberTripCount: wholeCount,
     completedRuns: wholeCount,
     ...summaryMoneyFields,
@@ -158,8 +179,8 @@ export const WeekSummarySchema = z
   .object({
     weekStart: IsoDateSchema,
     weekEnd: IsoDateSchema,
-    onlineMin: wholeMinutes,
-    activeMin: wholeMinutes,
+    onlineMin: WholeMinutesSchema,
+    activeMin: WholeMinutesSchema,
     uberTripCount: wholeCount,
     points: wholeCount,
     ...summaryMoneyFields,
@@ -237,8 +258,8 @@ const DailySummaryExtractionSchema = z
   .object({
     screenType: z.literal('daily_summary'),
     date: IsoDateSchema,
-    onlineMin: wholeMinutes,
-    activeMin: wholeMinutes,
+    onlineMin: WholeMinutesSchema,
+    activeMin: WholeMinutesSchema,
     uberTripCount: wholeCount,
     points: wholeCount.optional(),
     ...summaryMoneyFields,
@@ -251,8 +272,8 @@ const WeeklySummaryExtractionSchema = z
     screenType: z.literal('weekly_summary'),
     weekStart: IsoDateSchema,
     weekEnd: IsoDateSchema,
-    onlineMin: wholeMinutes,
-    activeMin: wholeMinutes,
+    onlineMin: WholeMinutesSchema,
+    activeMin: WholeMinutesSchema,
     uberTripCount: wholeCount,
     points: wholeCount,
     ...summaryMoneyFields,
