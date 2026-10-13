@@ -1,4 +1,4 @@
-import { DAY_START_MIN } from '../dayBoundary.js';
+import { DAY_START_MIN, MINUTES_PER_HOUR } from '../dayBoundary.js';
 import type { DayRow, RunRow, WeekRow } from './dataset.js';
 
 // The single column declaration of the read model: name, SQL type, and a
@@ -25,10 +25,9 @@ export interface TableSpec<Row> {
   readonly columns: TableColumns<Row>;
 }
 
-const MINUTES_PER_HOUR = 60;
 /** The day boundary as the model reads it, from the one constant that cuts
  * the day (dayBoundary.ts), so the description cannot drift. */
-const CUTOFF_LABEL = `${String(DAY_START_MIN / MINUTES_PER_HOUR)} AM`;
+const DAY_START_LABEL = `${String(DAY_START_MIN / MINUTES_PER_HOUR)} AM`;
 
 /** The count column an aggregate query must return (sample-size guard). */
 export const RUN_COUNT_COLUMN = 'n';
@@ -46,7 +45,7 @@ export const RUNS_TABLE: TableSpec<RunRow> = {
       'position in this dataset (by earnings day, then start); a handle for this session only',
     ),
     earnings_date: text(
-      `YYYY-MM-DD, the day the app files the run under (its shift day, cut ${CUTOFF_LABEL} to ${CUTOFF_LABEL} by this dataset)`,
+      `YYYY-MM-DD, the day the app files the run under (its shift day, cut ${DAY_START_LABEL} to ${DAY_START_LABEL} by this dataset)`,
     ),
     day_of_week: text('Mon..Sun of earnings_date'),
     calendar_date: text(
@@ -56,7 +55,7 @@ export const RUNS_TABLE: TableSpec<RunRow> = {
     start_minute: integer('minutes after midnight of calendar_date, 0-1439'),
     start_hour: integer('clock hour of the start, 0-23'),
     is_spillover: integer(
-      `1 when the start is after midnight but before ${CUTOFF_LABEL}, so the run is filed under the prior evening's earnings day (the app's own day starts at ${CUTOFF_LABEL})`,
+      `1 when the start is after midnight but before ${DAY_START_LABEL}, so the run is filed under the prior evening's earnings day (the app's own day starts at ${DAY_START_LABEL})`,
     ),
     merchant: text(
       'store name, or the pickup address when the app printed one (most canceled runs)',
@@ -111,7 +110,7 @@ export const DAYS_TABLE: TableSpec<DayRow> = {
     tip_cents: integer('tips'),
     total_cents: integer('net_fare_cents + other_earnings_cents + tip_cents'),
     shift_precip_mm: real(
-      `precipitation over the 24 hours of the shift window (${CUTOFF_LABEL} to ${CUTOFF_LABEL}), mm; NULL unless every hour is stored`,
+      `precipitation over the 24 hours of the shift window (${DAY_START_LABEL} to ${DAY_START_LABEL}), mm; NULL unless every hour is stored`,
     ),
     shift_rain_hours: integer(
       'hours of the shift window classed rain; NULL unless every hour is stored',

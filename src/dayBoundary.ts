@@ -7,9 +7,9 @@
 // earnings-date rule (normalize.ts). Clock times before the boundary sort
 // AFTER the evening rows and fall on the next calendar date.
 
-export const DAY_START_MIN = 4 * 60;
-export const MINUTES_PER_DAY = 24 * 60;
-const MINUTES_PER_HOUR = 60;
+export const MINUTES_PER_HOUR = 60;
+export const DAY_START_MIN = 4 * MINUTES_PER_HOUR;
+export const MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR;
 const HOURS_ON_A_CLOCK = 12;
 
 /** "4:18 PM" -> minutes since midnight (978); "12:05 AM" -> 5. */

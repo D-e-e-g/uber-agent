@@ -388,11 +388,17 @@ function parseCaptureWeekArgs(rest: readonly string[]): ParsedArgs {
   const [week] = weeks;
   const [out] = outs;
   if (week === undefined || weeks.length > 1 || outs.length > 1) throw new Error(USAGE);
-  return {
-    command: 'capture-week',
-    weekStart: weekOfMonday(week).weekStart,
-    outDir: out === undefined ? DEFAULT_CAPTURES_WEB_DIR : path.resolve(out),
-  };
+  const outDir = out === undefined ? DEFAULT_CAPTURES_WEB_DIR : path.resolve(out);
+  // Raw captures hold uuids, addresses, map URLs and the statement PDF: they
+  // never land in a committed fixture dir.
+  assertOutsideGoldenDir(outDir, 'pull');
+  if (isSameOrInside(outDir, GOLDEN_WEB_DATA_DIR)) {
+    throw new Error(
+      `--out ${outDir} is at or inside the committed web golden ${GOLDEN_WEB_DATA_DIR} - raw captures ` +
+        'stay in captures-web (the default, gitignored) or a directory outside the fixtures',
+    );
+  }
+  return { command: 'capture-week', weekStart: weekOfMonday(week).weekStart, outDir };
 }
 
 /** ingest-web takes one captured week dir and --data. */
@@ -466,6 +472,33 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   }
 }
 
+/** The attended pull. Only ever attaches to the driver's running, signed-in
+ * Chrome: without the flag the bridge would launch a browser of its own. */
+async function runCaptureWeek(weekStart: string, outDir: string): Promise<number> {
+  if (process.env.CHROME_DEVTOOLS_AXI_AUTO_CONNECT !== '1') {
+    throw new Error(
+      'capture-week attaches to your running Chrome through chrome-devtools-axi: set ' +
+        'CHROME_DEVTOOLS_AXI_AUTO_CONNECT=1 (and CHROME_DEVTOOLS_AXI_SESSION) and select the ' +
+        'earnings tab first',
+    );
+  }
+  const runner = createBridgeRunner();
+  const result = await captureWeek({
+    weekStart,
+    outDir,
+    rpc: createEarningsRpc({ runner }),
+    pageUrl: () => readPageUrl(runner),
+  });
+  console.log(result.report);
+  return 0;
+}
+
+async function runIngestWeb(capturesDir: string, dataDir: string): Promise<number> {
+  const result = await ingestWeb({ capturesDir, dataDir });
+  console.log(result.report);
+  return result.ok ? 0 : 1;
+}
+
 async function main(argv: readonly string[]): Promise<number> {
   try {
     const args = parseArgs(argv);
@@ -509,31 +542,8 @@ async function main(argv: readonly string[]): Promise<number> {
       console.log(result.report);
       return 0;
     }
-    if (args.command === 'capture-week') {
-      // Only ever attach to the driver's running, signed-in Chrome: without
-      // the flag the bridge would launch a browser of its own.
-      if (process.env.CHROME_DEVTOOLS_AXI_AUTO_CONNECT !== '1') {
-        throw new Error(
-          'capture-week attaches to your running Chrome through chrome-devtools-axi: set ' +
-            'CHROME_DEVTOOLS_AXI_AUTO_CONNECT=1 (and CHROME_DEVTOOLS_AXI_SESSION) and select the ' +
-            'earnings tab first',
-        );
-      }
-      const runner = createBridgeRunner();
-      const result = await captureWeek({
-        weekStart: args.weekStart,
-        outDir: args.outDir,
-        rpc: createEarningsRpc({ runner }),
-        pageUrl: () => readPageUrl(runner),
-      });
-      console.log(result.report);
-      return 0;
-    }
-    if (args.command === 'ingest-web') {
-      const result = await ingestWeb({ capturesDir: args.capturesDir, dataDir: args.dataDir });
-      console.log(result.report);
-      return result.ok ? 0 : 1;
-    }
+    if (args.command === 'capture-week') return runCaptureWeek(args.weekStart, args.outDir);
+    if (args.command === 'ingest-web') return runIngestWeb(args.capturesDir, args.dataDir);
     switch (args.command) {
       case 'extract': {
         const result = await extractAndShow({

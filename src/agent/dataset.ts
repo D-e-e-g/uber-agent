@@ -40,7 +40,7 @@ import { zoneLabelOf, type ZoneQuality } from './zoneLabels.js';
 //   session from the CSVs, so it is a handle within one session, never a
 //   stable key across sessions.
 // - shift window: the 24 weather rows closing an earnings day's clock hours
-//   from the cutoff to the next cutoff (weatherForDay).
+//   from the day boundary (4 AM) to the next (weatherForDay).
 
 /** One --data dir already loaded. */
 export interface DatasetSource {
@@ -66,7 +66,7 @@ export interface RunRow {
   start_minute: number;
   /** The clock hour of start_minute, 0-23. */
   start_hour: number;
-  /** 1 when the clock time is before the cutoff, so the run was filed under
+  /** 1 when the clock time is before the day boundary, so the run was filed under
    * the prior evening's earnings day. */
   is_spillover: 0 | 1;
   merchant: string;

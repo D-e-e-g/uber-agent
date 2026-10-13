@@ -452,6 +452,27 @@ describe('capture-week command', () => {
     expect(result.stderr).toContain('CHROME_DEVTOOLS_AXI_AUTO_CONNECT');
     await expect(access(outDir)).rejects.toThrow(/ENOENT/);
   });
+
+  it('refuses an --out at or inside a committed fixture dir before anything else, writing nothing', async () => {
+    // Act - raw captures (ids, addresses, the statement PDF) never land in golden/ or golden-web/
+    const golden = await runCli(
+      ['capture-week', '--week', '2026-06-01', '--out', 'golden'],
+      keylessEnv(),
+    );
+    const web = await runCli(
+      ['capture-week', '--week', '2026-06-01', '--out', 'golden-web/raw'],
+      keylessEnv(),
+    );
+
+    // Assert
+    expect(golden.code).toBe(1);
+    expect(golden.stderr).toContain('golden');
+    expect(golden.stderr).not.toContain('CHROME_DEVTOOLS_AXI_AUTO_CONNECT');
+    expect(web.code).toBe(1);
+    expect(web.stderr).toContain('golden-web');
+    await expect(access(path.join(REPO_ROOT, 'golden', '2026-06-01'))).rejects.toThrow();
+    await expect(access(path.join(REPO_ROOT, 'golden-web', 'raw'))).rejects.toThrow();
+  });
 });
 
 describe('ingest-web command', () => {

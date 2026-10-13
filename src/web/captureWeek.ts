@@ -1,12 +1,15 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { MARKET_TIMEZONE } from '../config.js';
-import { DAY_START_MIN } from '../dayBoundary.js';
+import { z } from 'zod';
+import { DAY_START_MIN, MINUTES_PER_DAY, MINUTES_PER_HOUR } from '../dayBoundary.js';
 import { IsoDateSchema, type WeekBounds } from '../schemas.js';
 import { localDateClockOf, shiftIsoDate } from '../weather/localTime.js';
 import type { EarningsRpc } from './bridge.js';
 import {
+  FeedActivitySchema,
   parseTripCard,
+  StatementSummarySchema,
   type FeedActivity,
   type StatementSummary,
   type TripCard,
@@ -33,8 +36,8 @@ export interface CaptureWeekResult {
   report: string;
 }
 
-export const EARNINGS_PAGE_PREFIX = 'https://drivers.uber.com/earnings/';
-export const EARNINGS_ACTIVITIES_URL = `${EARNINGS_PAGE_PREFIX}activities`;
+const EARNINGS_PAGE_PREFIX = 'https://drivers.uber.com/earnings/';
+const EARNINGS_ACTIVITIES_URL = `${EARNINGS_PAGE_PREFIX}activities`;
 const DAYS_PER_WEEK = 7;
 const MONTHS_PER_YEAR = 12;
 const SECONDS_PER_MINUTE = 60;
@@ -46,17 +49,22 @@ export const FEED_FILE = 'feed.json';
 export const TRIPS_DIR = 'trips';
 export const STATEMENT_FILE = 'statement.json';
 
-/** What feed.json holds: the week and its deduped rows in feed order. */
-export interface CapturedFeed extends WeekBounds {
-  pageCount: number;
-  activities: readonly FeedActivity[];
-}
+/** What feed.json holds: the week and its deduped rows in feed order. The
+ * one declaration of the capture file contract; ingest-web reads with it. */
+export const CapturedFeedSchema = z.object({
+  weekStart: IsoDateSchema,
+  weekEnd: IsoDateSchema,
+  pageCount: z.number().int().nonnegative(),
+  activities: z.array(FeedActivitySchema),
+});
+export type CapturedFeed = z.infer<typeof CapturedFeedSchema>;
 
 /** What statement.json holds. */
-export interface CapturedStatement {
-  summary: StatementSummary;
-  statementPdfBase64: string;
-}
+export const CapturedStatementSchema = z.object({
+  summary: StatementSummarySchema,
+  statementPdfBase64: z.string().min(1),
+});
+export type CapturedStatement = z.infer<typeof CapturedStatementSchema>;
 
 /** The pay week of a Monday: the site's feed body runs Monday to Monday. */
 export function weekOfMonday(weekStart: string): WeekBounds {
@@ -77,12 +85,15 @@ export function weekOfMonday(weekStart: string): WeekBounds {
 export function weekStartEpochOf(weekStart: string, timeZone = MARKET_TIMEZONE): number {
   const utcMidnight = Date.parse(`${weekStart}T00:00:00Z`) / 1000;
   // The market is west of UTC: its 4 AM is later than UTC midnight that day.
-  for (let offsetMin = 0; offsetMin <= 24 * 60; offsetMin += 1) {
+  for (let offsetMin = 0; offsetMin <= MINUTES_PER_DAY; offsetMin += 1) {
     const epoch = utcMidnight + offsetMin * SECONDS_PER_MINUTE;
     const clock = localDateClockOf(epoch, timeZone);
-    if (clock.date === weekStart && clock.hour * 60 + clock.minute === DAY_START_MIN) return epoch;
+    const minuteOfDay = clock.hour * MINUTES_PER_HOUR + clock.minute;
+    if (clock.date === weekStart && minuteOfDay === DAY_START_MIN) return epoch;
   }
-  throw new Error(`no ${String(DAY_START_MIN / 60)} AM on ${weekStart} in ${timeZone}`);
+  throw new Error(
+    `no ${String(DAY_START_MIN / MINUTES_PER_HOUR)} AM on ${weekStart} in ${timeZone}`,
+  );
 }
 
 async function assertEarningsPage(pageUrl: () => Promise<string>): Promise<void> {

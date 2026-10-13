@@ -176,7 +176,7 @@ describe('capability questions over the golden read model', () => {
     expect(eats.active_cents_per_hr).toBeCloseTo(3373.86, 2);
     expect(eats.cents_per_mile).toBeCloseTo(312.23, 2);
     // MAX(NULL, 0) is NULL in SQLite, so AVG skips each day's last run: 23 of
-    // the 28 EATS runs have a next run; their dead time after averages 49.13
+    // the 28 EATS runs have a next run; their dead time after averages 49.04
     // min (the Thu 5:01 AM run's 839-minute break until the evening shift
     // sits inside the same 4 AM earnings day), against 8.8 min over the 15
     // gapped Shop and pay runs

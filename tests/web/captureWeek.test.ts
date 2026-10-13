@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { EarningsRpc } from '../../src/web/bridge.js';
-import { captureWeek } from '../../src/web/captureWeek.js';
+import { captureWeek, weekStartEpochOf } from '../../src/web/captureWeek.js';
 import {
   FeedActivitySchema,
   parseFeedPage,
@@ -369,6 +369,24 @@ describe('captureWeek - resuming a pull', () => {
     expect(report.split('\n')[0]).toBe(
       'Week 2026-06-01 to 2026-06-08: 4 activities over 2 feed page(s); 3 trip cards (2 reused from a previous pull)',
     );
+  });
+});
+
+describe('weekStartEpochOf', () => {
+  it.each([
+    ['an ordinary Monday, 4:00 AM EDT', '2026-06-01', Date.UTC(2026, 5, 1, 8, 0) / 1000],
+    [
+      'the Monday after spring-forward, 4:00 AM EDT',
+      '2026-03-09',
+      Date.UTC(2026, 2, 9, 8, 0) / 1000,
+    ],
+    ['the Monday after fall-back, 4:00 AM EST', '2026-11-02', Date.UTC(2026, 10, 2, 9, 0) / 1000],
+  ])('stamps %s', (_label, monday, expected) => {
+    // Act
+    const epoch = weekStartEpochOf(monday);
+
+    // Assert
+    expect(epoch).toBe(expected);
   });
 });
 

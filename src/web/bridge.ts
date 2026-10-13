@@ -50,6 +50,8 @@ const BRIDGE_TIMEOUT_MS = 60_000;
 /** The statement PDF is 374 KB of base64 in one result line. */
 const BRIDGE_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
+/** A rate-limit failure body: the same body again after this pause, up to
+ * MAX_RATE_LIMIT_RETRIES times (four calls in all), then refusal. */
 const RATE_LIMIT_PAUSE_MS = 5000;
 const MAX_RATE_LIMIT_RETRIES = 3;
 const FEED_PAGE_SPACING_MS = 2000;

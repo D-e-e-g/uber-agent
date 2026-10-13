@@ -5,15 +5,19 @@ import { errorMessageOf } from '../errors.js';
 import { formatCentsToDisplayDollars } from '../money.js';
 import { assertOutsideGoldenDir } from '../paths.js';
 import { reconcile, type ReconcileReport } from '../pipeline/reconcile.js';
-import { describeZodIssues, IsoDateSchema } from '../schemas.js';
+import { describeZodIssues } from '../schemas.js';
 import { describeStoreTarget, loadDataStore, mergeDataset, saveDataStore } from '../store/csv.js';
 import { loadMinutes, minutesByDate } from '../store/minutes.js';
-import { FEED_FILE, STATEMENT_FILE, TRIPS_DIR } from './captureWeek.js';
+import {
+  CapturedFeedSchema,
+  CapturedStatementSchema,
+  FEED_FILE,
+  STATEMENT_FILE,
+  TRIPS_DIR,
+} from './captureWeek.js';
 import { normalizeWeek, type NormalizedWeek } from './normalize.js';
 import {
-  FeedActivitySchema,
   parseTripCard,
-  StatementSummarySchema,
   type FeedActivity,
   type StatementSummary,
   type TripCard,
@@ -45,18 +49,6 @@ export interface IngestWebResult {
 }
 
 // --- the captured files ---
-
-const CapturedFeedSchema = z.object({
-  weekStart: IsoDateSchema,
-  weekEnd: IsoDateSchema,
-  pageCount: z.number().int().nonnegative(),
-  activities: z.array(FeedActivitySchema),
-});
-
-const CapturedStatementSchema = z.object({
-  summary: StatementSummarySchema,
-  statementPdfBase64: z.string().min(1),
-});
 
 async function readJsonFile(file: string): Promise<unknown> {
   let text: string;
@@ -133,6 +125,25 @@ async function readCapturedWeek(capturesDir: string): Promise<CapturedWeek> {
 
 // --- the report ---
 
+/** The cards the feed's TRIP/CT rows name; a stray file in trips/ (a row
+ * the feed no longer lists after a re-pull) is reported, never counted. */
+function cardsNamedByFeed(captured: CapturedWeek): number {
+  return captured.activities.filter(
+    (activity) =>
+      (activity.type === 'TRIP' || activity.type === 'CT') && captured.cards.has(activity.uuid),
+  ).length;
+}
+
+function strayCardNotes(captured: CapturedWeek): string[] {
+  const named = new Set(captured.activities.map((activity) => activity.uuid));
+  const stray = [...captured.cards.keys()].filter((uuid) => !named.has(uuid));
+  return stray.length === 0
+    ? []
+    : [
+        `${String(stray.length)} trip card file(s) in ${TRIPS_DIR}/ belong to no row of ${FEED_FILE} (left by an earlier pull) and were ignored`,
+      ];
+}
+
 interface ReplayOutcome {
   capturesDir: string;
   captured: CapturedWeek;
@@ -153,7 +164,7 @@ const STATEMENT_CHECKS = new Set([
 function formatReport(outcome: ReplayOutcome): string {
   const { captured, normalized, days, week, gate } = outcome;
   const lines = [
-    `Replayed ${outcome.capturesDir}: ${String(captured.activities.length)} activities, ${String(captured.cards.size)} trip cards, statement ${captured.summary.formattedStartAt} - ${captured.summary.formattedEndAt}.`,
+    `Replayed ${outcome.capturesDir}: ${String(captured.activities.length)} activities, ${String(cardsNamedByFeed(captured))} trip cards, statement ${captured.summary.formattedStartAt} - ${captured.summary.formattedEndAt}.`,
     gate.ok ? 'Days landed:' : 'Days derived (not written):',
     ...days.map((day) => {
       const runCount = normalized.runs.filter((run) => run.earningsDate === day.date).length;
@@ -161,8 +172,9 @@ function formatReport(outcome: ReplayOutcome): string {
     }),
     `Week ${week.weekStart} to ${week.weekEnd}: $${formatCentsToDisplayDollars(week.totalCents)}.`,
   ];
-  if (normalized.notes.length > 0) {
-    lines.push('Notes:', ...normalized.notes.map((note) => `  ${note}`));
+  const notes = [...normalized.notes, ...strayCardNotes(captured)];
+  if (notes.length > 0) {
+    lines.push('Notes:', ...notes.map((note) => `  ${note}`));
   }
   if (gate.ok) {
     if (outcome.storeLine !== null) lines.push(outcome.storeLine);
