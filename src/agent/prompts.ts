@@ -37,7 +37,7 @@ const ANSWER_SHAPE = [
 
 const GRAIN_RULE = [
   'Grain rule. Real shift $/hr (= total_cents * 60.0 / online_min per day; SUM(total_cents) * 60.0 / SUM(online_min) pooled across a day-of-week) is honest only at day or day-of-week grain, from the days table: the app reports online time per day, never per window or zone.',
-  'Any finer slice (an hour window, a zone, a trip type, a payout or distance band) uses active $/hr (= total_cents * 60.0 / duration_min over completed runs with duration_min > 0) and must be named as active $/hr. Never report a window-level or zone-level real shift $/hr.',
+  "Any finer slice (an hour window, a zone, a trip type, a payout or distance band) uses active $/hr (= SUM(total_cents) * 60.0 / SUM(duration_min) pooled over the slice's completed runs with duration_min > 0, never the average of per-run rates) and must be named as active $/hr. Never report a window-level or zone-level real shift $/hr.",
   "Cancels (status driver_canceled, customer_canceled_paid or unfulfilled, $0 or a fee, 0 minutes) are excluded from $/hr and $/mile unless the driver asks about cancels; filter with status = 'completed' AND duration_min > 0.",
 ].join('\n');
 

@@ -480,7 +480,23 @@ describe('parseArgs: eval-capability', () => {
 
     expect(args.command).toBe('eval-capability');
     expect(args.command === 'eval-capability' ? args.reportPath : '').toMatch(
-      /uber-agent-workspace\/reports\/m4-capability-run\.md$/,
+      /uber-agent-workspace\/reports\/capability-run\.md$/,
+    );
+  });
+
+  it('labels a --data dir by its path relative to the working directory, so every spelling of the golden dir reads golden-web and the reference run cannot be skipped by a slash', () => {
+    // Act
+    const spellings = ['golden-web', 'golden-web/', './golden-web', path.resolve('golden-web')];
+    const labels = spellings.map((spelling) => {
+      const args = parseArgs(['eval-capability', '--data', spelling]);
+      return args.command === 'eval-capability' ? args.dataDirs.map((arg) => arg.label) : [];
+    });
+
+    // Assert
+    expect(labels).toStrictEqual([['golden-web'], ['golden-web'], ['golden-web'], ['golden-web']]);
+    const outside = parseArgs(['eval-capability', '--data', '/tmp/elsewhere']);
+    expect(outside.command === 'eval-capability' ? outside.dataDirs[0]?.label : '').toBe(
+      path.resolve('/tmp/elsewhere'),
     );
   });
 

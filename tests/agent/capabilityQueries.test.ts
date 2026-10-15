@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadGoldenSource } from './goldenSource.js';
 import { buildDataset } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
+import { referenceOf } from '../../src/eval/references.js';
 import {
   guardSampleSize,
   MIN_DAYS_PER_SLICE,
@@ -62,6 +63,16 @@ function rowWhere(rows: readonly QueryRow[], column: string, value: unknown): Qu
   return row;
 }
 
+/** A value pinned in src/eval/references.ts (M5 Task 15), where this
+ * file's number and the reference run's bar are the same number. */
+function pinnedValue(question: number, fact: number, alternative = 0): number {
+  const value = referenceOf(question)?.facts[fact]?.anyOf[alternative]?.value;
+  if (value === undefined) {
+    throw new Error(`no pin for Q${String(question)} fact ${String(fact)}`);
+  }
+  return value;
+}
+
 /** The index of the one row whose column holds the value. */
 function indexWhere(rows: readonly QueryRow[], column: string, value: unknown): number {
   return rows.indexOf(rowWhere(rows, column, value));
@@ -97,7 +108,7 @@ describe('capability questions over the golden read model', () => {
     expect(days.countColumn).toBe('n_days');
     expect(days.rows).toHaveLength(6);
     expect(days.rows[0]).toMatchObject({ day_of_week: 'Sat', n_days: 1, total_cents: 28408 });
-    expect(days.rows[0]?.shift_cents_per_hr).toBeCloseTo(4198.23, 2);
+    expect(days.rows[0]?.shift_cents_per_hr).toBeCloseTo(pinnedValue(1, 0), 2);
     expect(days.thinRows).toStrictEqual([0, 1, 2, 3, 4, 5]);
     expect(days.note).toMatch(NO_RANKING);
     // Assert: evening 17-20 leads the windows: 15 runs, 42340 cents over 757
@@ -110,7 +121,7 @@ describe('capability questions over the golden read model', () => {
     // Assert: Brooklyn (borough-wide) is the only zone with 5+ completed runs
     // (15 of its 17 runs completed); every other zone is thin
     expect(zones.rows[0]).toMatchObject({ dropoff_zone: 'Brooklyn', n: 15 });
-    expect(zones.rows[0]?.active_cents_per_hr).toBeCloseTo(3279.04, 2);
+    expect(zones.rows[0]?.active_cents_per_hr).toBeCloseTo(pinnedValue(3, 0), 2);
     expect(zones.thinRows).toStrictEqual(zones.rows.slice(1).map((_, index) => index + 1));
     // Golden has no completed run with an unreadable dropoff, so the NULL zone
     // group (which an answer would have to label as unknown) is not exercised
@@ -173,7 +184,7 @@ describe('capability questions over the golden read model', () => {
       ['Courier Saver', 1],
     ]);
     const eats = rowWhere(result.rows, 'type', 'EATS Delivery');
-    expect(eats.active_cents_per_hr).toBeCloseTo(3373.86, 2);
+    expect(eats.active_cents_per_hr).toBeCloseTo(pinnedValue(4, 0), 2);
     expect(eats.cents_per_mile).toBeCloseTo(312.23, 2);
     // MAX(NULL, 0) is NULL in SQLite, so AVG skips each day's last run: 23 of
     // the 28 EATS runs have a next run; their dead time after averages 49.04
@@ -183,7 +194,7 @@ describe('capability questions over the golden read model', () => {
     expect(eats.n_with_gap).toBe(23);
     expect(eats.avg_dead_after_min).toBeCloseTo(49.04, 2);
     const shopAndPay = rowWhere(result.rows, 'type', 'Shop and pay');
-    expect(shopAndPay.active_cents_per_hr).toBeCloseTo(2427.87, 2);
+    expect(shopAndPay.active_cents_per_hr).toBeCloseTo(pinnedValue(4, 1), 2);
     expect(shopAndPay.n_with_gap).toBe(15);
     expect(shopAndPay.avg_dead_after_min).toBeCloseTo(8.8, 2);
     expect(result.thinRows).toStrictEqual([2, 3, 4]);
@@ -272,7 +283,7 @@ describe('capability questions over the golden read model', () => {
     expect(shifts.countColumn).toBe('n_days');
     const rainyShift = rowWhere(shifts.rows, 'shift_weather', 'rain in shift');
     expect(rainyShift).toMatchObject({ n_days: 1, days: 'Sat' });
-    expect(rainyShift.shift_cents_per_hr).toBeCloseTo(4198.23, 2);
+    expect(rainyShift.shift_cents_per_hr).toBeCloseTo(pinnedValue(1, 0), 2);
     const dry = rowWhere(shifts.rows, 'shift_weather', 'no rain in shift');
     expect(dry).toMatchObject({ n_days: 5, days: 'Tue,Wed,Thu,Fri,Sun' });
     expect(dry.shift_cents_per_hr).toBeCloseTo(2587.46, 2);
@@ -426,7 +437,7 @@ describe('capability questions over the golden read model', () => {
       ['Thu', 449, 40, 10, 17160, 0],
       ['Fri', 419, 52, 9, 15387, 0],
     ]);
-    expect(result.rows[0]?.shift_cents_per_hr).toBeCloseTo(4198.23, 2);
+    expect(result.rows[0]?.shift_cents_per_hr).toBeCloseTo(pinnedValue(1, 0), 2);
     expect(result.rows.every((row) => row.n_days === 1)).toBe(true);
     expect(result.thinRows).toStrictEqual([0, 1, 2]);
     expect(result.note).toMatch(NO_RANKING);

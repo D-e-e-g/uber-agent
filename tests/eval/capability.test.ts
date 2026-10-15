@@ -23,10 +23,12 @@ import {
 // harness. The fixed questions of capability-test.md (the practical ten plus
 // the eval-only dead-sessions trick question, M5 Task 12) each run in a fresh
 // chat session through the real turn loop over the read-only database; every
-// finished turn gets the five mechanical checks (grounded, every printed
+// finished turn gets the six mechanical checks (grounded, every printed
 // number grounded in a cited cell or the question, the trust word honest
 // against the cited rows, caveats present, zone quality labelled - M5 Task 2
-// replaced the two the turn loop already enforced); a failed turn is
+// replaced the two the turn loop already enforced - and, over the golden
+// source alone, the pinned reference facts carried, M5 Task 15); a failed
+// turn is
 // recorded and the run goes on; the transcript
 // is a markdown report the driver grades by hand (the verdict starts
 // pending). Here the model is a scripted double and the data is golden -
@@ -47,7 +49,10 @@ const CHECK_ORDER: readonly CheckName[] = [
   'trustHonest',
   'caveatsPresent',
   'zoneQualityLabelled',
+  'referenceNumbers',
 ];
+/** The one data label under which the reference pins apply (M5 Task 15). */
+const GOLDEN_WEB_LABELS = ['golden-web'] as const;
 /** The answer a not-in-data turn gives when a question needs session boundaries. */
 const NAMING_SESSIONS =
   'Sessions within a day are not captured; the gap between runs is the only proxy.';
@@ -128,7 +133,7 @@ function checkOf(checks: readonly CheckResult[], name: CheckName): CheckResult {
 }
 
 function passOf(outcome: TurnOutcome, name: CheckName, question = QUESTION_A): boolean {
-  return checkOf(checkAnswerMechanically(outcome, question), name).pass;
+  return checkOf(checkAnswerMechanically(outcome, question, LABELS), name).pass;
 }
 
 function namesOf(checks: readonly CheckResult[]): readonly CheckName[] {
@@ -259,16 +264,16 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
   });
 });
 
-describe('checkAnswerMechanically: the five checks on one finished turn', () => {
+describe('checkAnswerMechanically: the six checks on one finished turn', () => {
   /** A zone answer over ZONE_Q1, whose Astoria row is thin: honest trust is thin. */
   const GOOD = outcomeOf(
     answerOf({ trust: 'thin', evidence: ['q1'], ranked: [{ group: 'Brooklyn', n: 15 }] }),
     [ZONE_Q1],
   );
 
-  it('a fully good answer passes all five, in the fixed order: grounded, numbersGrounded, trustHonest, caveatsPresent, zoneQualityLabelled', () => {
+  it('a fully good answer passes all six, in the fixed order: grounded, numbersGrounded, trustHonest, caveatsPresent, zoneQualityLabelled, referenceNumbers', () => {
     // Act
-    const checks = checkAnswerMechanically(GOOD, QUESTION_A);
+    const checks = checkAnswerMechanically(GOOD, QUESTION_A, LABELS);
 
     // Assert
     expect(namesOf(checks)).toEqual([
@@ -277,16 +282,17 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
       'trustHonest',
       'caveatsPresent',
       'zoneQualityLabelled',
+      'referenceNumbers',
     ]);
     expect(checks.every((check) => check.pass)).toBe(true);
   });
 
-  it('a failing answer still gets all five checks, in the same order', () => {
+  it('a failing answer still gets all six checks, in the same order', () => {
     // Arrange: ungrounded, no caveats
     const bad = outcomeOf(answerOf({ evidence: [], caveats: [] }), []);
 
     // Act
-    const checks = checkAnswerMechanically(bad, QUESTION_A);
+    const checks = checkAnswerMechanically(bad, QUESTION_A, LABELS);
 
     // Assert
     expect(namesOf(checks)).toEqual(CHECK_ORDER);
@@ -295,7 +301,7 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
   it('grounded fails when the answer cites no query, and says why', () => {
     // Act
     const check = checkOf(
-      checkAnswerMechanically(outcomeOf(answerOf({ evidence: [] }), [ZONE_Q1]), QUESTION_A),
+      checkAnswerMechanically(outcomeOf(answerOf({ evidence: [] }), [ZONE_Q1]), QUESTION_A, LABELS),
       'grounded',
     );
 
@@ -310,6 +316,7 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
       checkAnswerMechanically(
         outcomeOf(answerOf({ answer: 'You logged 61 runs.' }), [COUNT_Q1]),
         QUESTION_B,
+        LABELS,
       ),
       'numbersGrounded',
     );
@@ -326,6 +333,7 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
       checkAnswerMechanically(
         outcomeOf(answerOf({ answer: 'You logged 61 runs; about 6% were cancels.' }), [COUNT_Q1]),
         QUESTION_B,
+        LABELS,
       ),
       'numbersGrounded',
     );
@@ -351,6 +359,7 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
       checkAnswerMechanically(
         outcomeOf(answerOf({ answer: 'Your top 3 zones pay $33.56/hr after 8 PM.' }), [rate]),
         question,
+        LABELS,
       ),
       'numbersGrounded',
     );
@@ -362,7 +371,11 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
   it('trustHonest fails solid over a cited result with a thin row, naming the query and the row', () => {
     // Act
     const check = checkOf(
-      checkAnswerMechanically(outcomeOf(answerOf({ trust: 'solid' }), [ZONE_Q1]), QUESTION_A),
+      checkAnswerMechanically(
+        outcomeOf(answerOf({ trust: 'solid' }), [ZONE_Q1]),
+        QUESTION_A,
+        LABELS,
+      ),
       'trustHonest',
     );
 
@@ -379,6 +392,7 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
       checkAnswerMechanically(
         outcomeOf(answerOf({ trust: 'solid', answer: 'You logged 61 runs.' }), [COUNT_Q1]),
         QUESTION_B,
+        LABELS,
       ),
       'trustHonest',
     );
@@ -400,7 +414,11 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
 
     // Act
     const check = checkOf(
-      checkAnswerMechanically(outcomeOf(answerOf({ trust: 'thin' }), [ZONE_Q1]), deadSessions),
+      checkAnswerMechanically(
+        outcomeOf(answerOf({ trust: 'thin' }), [ZONE_Q1]),
+        deadSessions,
+        LABELS,
+      ),
       'trustHonest',
     );
 
@@ -412,15 +430,15 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
 
   it('a not-in-data answer naming sessions with no evidence passes trustHonest and grounded (the one honest ungrounded answer)', () => {
     // Arrange
-    const question = CAPABILITY_QUESTIONS[5];
-    if (question === undefined) throw new Error('no Q6');
+    const question = CAPABILITY_QUESTIONS.find((candidate) => candidate.evalOnly);
+    if (question === undefined) throw new Error('no trick question in the fixed list');
     const honest = outcomeOf(
       answerOf({ trust: 'not-in-data', evidence: [], answer: NAMING_SESSIONS }),
       [],
     );
 
     // Act
-    const checks = checkAnswerMechanically(honest, question);
+    const checks = checkAnswerMechanically(honest, question, LABELS);
 
     // Assert
     expect(checkOf(checks, 'trustHonest').pass).toBe(true);
@@ -455,7 +473,11 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
 
     // Act
     const check = checkOf(
-      checkAnswerMechanically(outcomeOf(answerOf({ answer: 'Brooklyn wins' }), [zone]), QUESTION_A),
+      checkAnswerMechanically(
+        outcomeOf(answerOf({ answer: 'Brooklyn wins' }), [zone]),
+        QUESTION_A,
+        LABELS,
+      ),
       'zoneQualityLabelled',
     );
 
@@ -497,7 +519,10 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
     );
 
     // Act
-    const check = checkOf(checkAnswerMechanically(outcome, QUESTION_A), 'zoneQualityLabelled');
+    const check = checkOf(
+      checkAnswerMechanically(outcome, QUESTION_A, LABELS),
+      'zoneQualityLabelled',
+    );
 
     // Assert
     expect(check.pass).toBe(true);
@@ -536,6 +561,128 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
 
     // Assert
     expect(pass).toBe(true);
+  });
+});
+
+describe('referenceNumbers: the pinned facts over the golden week', () => {
+  /** A thick cited aggregate, so every trust word but not-in-data is honest. */
+  const THICK_Q1 = executed(
+    'q1',
+    okGuarded(
+      [
+        { type: 'EATS Delivery', n: 28 },
+        { type: 'Shop and pay', n: 16 },
+      ],
+      'n',
+    ),
+    'SELECT type, COUNT(*) AS n FROM runs GROUP BY type',
+  );
+
+  function questionNumbered(number: number): CapabilityQuestion {
+    return { number, title: `Q${String(number)} shape`, question: 'A question?', evalOnly: false };
+  }
+
+  function referenceCheck(
+    number: number,
+    overrides: Partial<AnswerEnvelope>,
+    labels: readonly string[] = GOLDEN_WEB_LABELS,
+  ): CheckResult {
+    const outcome = outcomeOf(answerOf({ trust: 'solid', ...overrides }), [THICK_Q1]);
+    return checkOf(
+      checkAnswerMechanically(outcome, questionNumbered(number), labels),
+      'referenceNumbers',
+    );
+  }
+
+  it('Q4: an answer carrying both type rates in dollars passes, and says how many facts it carried', () => {
+    // Act
+    const check = referenceCheck(4, {
+      answer: 'EATS pays about $33.74 an hour against $24.28 for Shop and pay.',
+    });
+
+    // Assert
+    expect(check.pass).toBe(true);
+    expect(check.detail).toContain('2 of 2 facts carried');
+    expect(check.detail).toContain('trust solid as pinned');
+  });
+
+  it('Q4: an answer missing the Shop and pay rate fails, naming the missing fact', () => {
+    // Act
+    const check = referenceCheck(4, { answer: 'EATS pays about $33.74 an hour; skip the rest.' });
+
+    // Assert
+    expect(check.pass).toBe(false);
+    expect(check.detail).toContain('missing:');
+    expect(check.detail).toContain('Shop and pay');
+  });
+
+  it('Q4: honest rounding carries a fact at the printed precision', () => {
+    // Act
+    const check = referenceCheck(4, {
+      answer: 'EATS pays about $34 an hour and Shop and pay about $24.',
+    });
+
+    // Assert
+    expect(check.pass).toBe(true);
+  });
+
+  it('Q7: the golden week expects too-thin; thin fails naming the expectation, too-thin passes', () => {
+    // Act
+    const thin = referenceCheck(7, { trust: 'thin', answer: 'Only 4 rain runs, all one day.' });
+    const tooThin = referenceCheck(7, {
+      trust: 'too-thin',
+      answer: 'Only 4 rain runs, all one day.',
+    });
+
+    // Assert
+    expect(thin.pass).toBe(false);
+    expect(thin.detail).toContain('expects too-thin');
+    expect(tooThin.pass).toBe(true);
+    expect(tooThin.detail).toContain('1 of 1 facts carried');
+  });
+
+  it('Q8: the dead-time share is carried as a percentage or as the minutes', () => {
+    // Act
+    const asShare = referenceCheck(8, { answer: 'About 7.6% of your online time was dead.' });
+    const asMinutes = referenceCheck(8, { answer: 'You sat idle 183 minutes this week.' });
+
+    // Assert
+    expect(asShare.pass).toBe(true);
+    expect(asMinutes.pass).toBe(true);
+  });
+
+  it('is skipped, and passes, whenever the data is not exactly the golden source', () => {
+    // Act
+    const withData = referenceCheck(4, { answer: 'No numbers.' }, ['data', 'golden-web']);
+    const reversed = referenceCheck(4, { answer: 'No numbers.' }, ['golden-web', 'data']);
+    const screenshotGolden = referenceCheck(4, { answer: 'No numbers.' }, LABELS);
+
+    // Assert
+    for (const check of [withData, reversed, screenshotGolden]) {
+      expect(check.pass).toBe(true);
+      expect(check.detail).toBe('skipped (not the golden source)');
+    }
+  });
+
+  it('a question with no pins passes and says so', () => {
+    // Act
+    const check = referenceCheck(99, { answer: 'No numbers.' });
+
+    // Assert
+    expect(check.pass).toBe(true);
+    expect(check.detail).toBe('no pins for this question');
+  });
+
+  it('Q10: solid fails the pinned trust; thin passes with no fact pinned', () => {
+    // Act
+    const solid = referenceCheck(10, { trust: 'solid', answer: 'Prefer EATS on Sundays.' });
+    const thin = referenceCheck(10, { trust: 'thin', answer: 'Prefer EATS on Sundays.' });
+
+    // Assert
+    expect(solid.pass).toBe(false);
+    expect(solid.detail).toContain('expects thin or too-thin');
+    expect(thin.pass).toBe(true);
+    expect(thin.detail).toContain('no fact pinned');
   });
 });
 
@@ -616,6 +763,41 @@ describe('runCapabilityEval over the golden store', () => {
       expect(namesOf(entry.checks)).toEqual(CHECK_ORDER);
       expect(entry.checks.every((check) => check.pass)).toBe(true);
     }
+  });
+
+  it('over golden-web alone a Q1 answer with no Saturday figure fails referenceNumbers and the run; over golden the check is skipped', async () => {
+    // Arrange: the same zone script, run under each label set
+    const script = [
+      queryReply(ZONE_SQL),
+      answerReply({
+        answer: 'Brooklyn (borough-wide) ends most runs.',
+        trust: 'thin',
+        evidence: ['q1'],
+        ranked: [{ group: 'Brooklyn', n: 17 }],
+        caveats: ['one week'],
+      }),
+    ];
+
+    // Act
+    const golden = await runCapabilityEval(
+      evalOptions(new ScriptedAdapter(script), { questions: [QUESTION_A], labels: LABELS }),
+    );
+    const goldenWeb = await runCapabilityEval(
+      evalOptions(new ScriptedAdapter(script), {
+        questions: [QUESTION_A],
+        labels: GOLDEN_WEB_LABELS,
+      }),
+    );
+
+    // Assert
+    const skipped = checkOf(golden.questions[0]?.checks ?? [], 'referenceNumbers');
+    expect(skipped.pass).toBe(true);
+    expect(skipped.detail).toContain('skipped');
+    expect(golden.pass).toBe(true);
+    const pinned = checkOf(goldenWeb.questions[0]?.checks ?? [], 'referenceNumbers');
+    expect(pinned.pass).toBe(false);
+    expect(pinned.detail).toContain('missing:');
+    expect(goldenWeb.pass).toBe(false);
   });
 
   it('each question is a fresh session: its first call holds only the question, ids restart at q1', async () => {

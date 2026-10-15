@@ -150,7 +150,7 @@ const USAGE = [
   '       node dist/cli.js set-day-minutes <YYYY-MM-DD> <online-min> <active-min> [--data <data-dir>]',
   '       node dist/cli.js ingest-web <captures-web/week-dir> [--data <data-dir>]',
   '       node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]',
-  '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data and golden-web)',
+  '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data and golden-web; type why after an answer, exit to quit)',
   '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (same --data default as chat)',
   '     fallback path (screenshots):',
   '       node dist/cli.js ingest <captures-dir> [--data <data-dir>] [--cache <cache-dir>]',
@@ -210,7 +210,7 @@ const DEFAULT_CAPABILITY_REPORT = path.resolve(
   '..',
   'uber-agent-workspace',
   'reports',
-  'm4-capability-run.md',
+  'capability-run.md',
 );
 
 /** The --data dirs of a read-model command; with none, the live store and
@@ -223,7 +223,18 @@ function dataDirsOf(values: readonly string[]): readonly DataDirArg[] {
       { label: 'golden-web', dir: GOLDEN_WEB_DATA_DIR },
     ];
   }
-  return values.map((value) => ({ label: value, dir: path.resolve(value) }));
+  return values.map((value) => ({ label: labelOf(value), dir: path.resolve(value) }));
+}
+
+/** A --data dir's label: its path relative to the working directory, so
+ * `golden-web`, `golden-web/` and `./golden-web` all read golden-web (the
+ * reference run keys on that label); a dir outside the repo keeps its
+ * absolute path. */
+function labelOf(value: string): string {
+  const dir = path.resolve(value);
+  const relative = path.relative(process.cwd(), dir);
+  if (relative === '') return '.';
+  return relative.startsWith('..') ? dir : relative;
 }
 
 /** Flag/value pairs only; `allowed` names the flags the command takes. */
