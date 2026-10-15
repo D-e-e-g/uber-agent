@@ -11,7 +11,7 @@ import { HOURS_PER_DAY, hourKey, type WeatherHour } from '../weather/schema.js';
 
 // The weather half of the golden eval (the M3 exit test): every assembled run
 // must find every hour it drove in, and every earnings day must have its
-// whole shift window (cutoff hour to cutoff hour, across midnight) in the
+// whole shift window (day boundary to day boundary, across midnight) in the
 // store. A gap is a named FAIL, never a skip. The hours come from the
 // committed golden/weather.csv - the eval never touches the network.
 

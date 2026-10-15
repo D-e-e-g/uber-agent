@@ -1,4 +1,5 @@
 import { MARKET_TIMEZONE } from '../config.js';
+import { DAY_START_MIN } from '../dayBoundary.js';
 import { formatCentsToDisplayDollars, parseDollarsToCents } from '../money.js';
 import { RunSchema, type Run, type RunStatus } from '../schemas.js';
 import { localDateClockOf, shiftIsoDate } from '../weather/localTime.js';
@@ -11,9 +12,8 @@ import type {
 } from './schemas.js';
 
 // Feed rows and trip cards -> the store's Run rows and the day's other
-// earnings, pure. The web app's own day boundary dates every row (4 AM on
-// the market clock, D10: the screenshot path's 6 AM cutoff moves to 4 AM in
-// PR 3). Money comes from the trip card's settled breakdown, cross-checked
+// earnings, pure. The app's own day boundary dates every row (4 AM on the
+// market clock, dayBoundary.ts's DAY_START_MIN, D10). Money comes from the trip card's settled breakdown, cross-checked
 // against the feed row; text is normalized here so the store never sees the
 // site's double spaces or ", USA" suffixes. A completed run with a fact
 // missing (no trip metadata, no breakdown card, no total line) is refused by
@@ -58,14 +58,9 @@ export interface NormalizeInput {
 
 // --- clock rules ---
 
-/** The app's earnings day starts at 4 AM: a 3:59 AM row belongs to the
- * evening before. A wall-clock rule, so DST nights need no arithmetic.
- * SEAM (D10, PR 3): assemble.ts's SPILLOVER_CUTOFF_MIN is still 6 AM and
- * three readers assume it - the store's run sort (store/csv.ts), the weather
- * join's spillover dating (weather/join.ts) and the read model's gap to the
- * next run (agent/dataset.ts). PR 3 collapses the two constants into one
- * before ingest-web lands web rows in the store. */
-const WEB_DAY_START_MIN = 4 * 60;
+// The 4 AM boundary is dayBoundary.ts's DAY_START_MIN, the one rule every
+// path dates by; here it is applied to the market clock of an epoch rather
+// than to a clock label, so DST nights need no arithmetic.
 const MINUTES_PER_HOUR = 60;
 const SECONDS_PER_MINUTE = 60;
 const HOURS_ON_A_CLOCK = 12;
@@ -75,7 +70,7 @@ const HOURS_ON_A_CLOCK = 12;
 export function earningsDateOf(recognizedAt: number, timeZone = MARKET_TIMEZONE): string {
   const { date, hour, minute } = localDateClockOf(recognizedAt, timeZone);
   const minutes = hour * MINUTES_PER_HOUR + minute;
-  return minutes < WEB_DAY_START_MIN ? shiftIsoDate(date, -1) : date;
+  return minutes < DAY_START_MIN ? shiftIsoDate(date, -1) : date;
 }
 
 /** The app's clock label: "4:18 PM", "12:05 AM". */

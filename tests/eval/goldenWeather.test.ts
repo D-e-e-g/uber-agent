@@ -10,8 +10,8 @@ import { fullDayHours, makeDay, makeRun, withoutHour } from './fixtures.js';
 // in and an earnings day without its full shift window are named FAILs,
 // never skips.
 
-// Earnings day 2026-06-03's shift (6 AM 06-03 to 6 AM 06-04) is described by
-// the rows closing its hours, 06-03 7 AM through 06-04 6 AM, so the two
+// Earnings day 2026-06-03's shift (4 AM 06-03 to 4 AM 06-04) is described by
+// the rows closing its hours, 06-03 5 AM through 06-04 4 AM, so the two
 // calendar dates cover it in full. makeRun drives 30 minutes: the evening
 // run 7:02-7:32 PM (row 06-03 20), the spillover run 12:46-1:16 AM on 06-04
 // (rows 06-04 1 and 2).

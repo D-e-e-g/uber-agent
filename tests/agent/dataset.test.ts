@@ -148,6 +148,21 @@ describe('the dataset of golden/', () => {
     });
   });
 
+  it('the four Thu Jun 4 runs at 4:24, 4:49, 5:00 and 5:01 AM have calendar_date 2026-06-04 and is_spillover 0, while the 1:16 AM Jun 4 run keeps calendar_date 2026-06-05 and is_spillover 1', () => {
+    // The app's day starts at 4 AM (D10): a 4:24 AM run filed under Jun 4
+    // happened on the morning of Jun 4, not after the Jun 4 evening.
+    for (const startTime of ['4:24 AM', '4:49 AM', '5:00 AM', '5:01 AM']) {
+      expect(runRowAt(dataset, '2026-06-04', startTime), startTime).toMatchObject({
+        calendar_date: '2026-06-04',
+        is_spillover: 0,
+      });
+    }
+    expect(runRowAt(dataset, '2026-06-04', '1:16 AM')).toMatchObject({
+      calendar_date: '2026-06-05',
+      is_spillover: 1,
+    });
+  });
+
   // [earnings date, start, rain class, mm over its driven hours] - the same
   // runs goldenFixture.test.ts pins row by row
   it.each([
@@ -160,14 +175,14 @@ describe('the dataset of golden/', () => {
     });
   });
 
-  it('reads the Jun 4 4:24 AM run dry, with the readings of its first closing row (Jun 5 5 AM)', () => {
-    // Jun 5 5 AM: 64.1 F, feels 65.4 F, wind 1.4 mph (the 6 AM row reads 64.8 / 2.4)
+  it('reads the Jun 4 4:24 AM run dry, with the readings of its first closing row (Jun 4 5 AM)', () => {
+    // Jun 4 5 AM: 62.2 F, feels 60 F, wind 3 mph (the 6 AM row reads 62.1 / 2.3)
     expect(runRowAt(dataset, '2026-06-04', '4:24 AM')).toMatchObject({
       rain_class: 'dry',
       precip_mm: 0,
-      temp_f: 64.1,
-      apparent_f: 65.4,
-      wind_mph: 1.4,
+      temp_f: 62.2,
+      apparent_f: 60,
+      wind_mph: 3,
     });
   });
 
@@ -210,8 +225,8 @@ describe('the dataset of golden/', () => {
 
   // Derived by hand from golden/weather.csv (and cross-checked with
   // weatherForDay + rainClassOfCode): the shift window of earnings day D is
-  // the rows closing clock hours 6 AM D through 5 AM D+1, i.e. rows stamped D
-  // hours 7-23 and D+1 hours 0-6.
+  // the rows closing clock hours 4 AM D through 3 AM D+1, i.e. rows stamped D
+  // hours 5-23 and D+1 hours 0-4.
   // - Jun 6: rain (61) at 20, 21, 22; drizzle (51-55) at 15, 18, 19, 23;
   //   0.2 + 0.5 + 1.0 + 2.1 + 1.5 + 1.5 + 0.2 = 7.0 mm.
   // - Jun 7: drizzle (51) at Jun 7 12, 14, 16, 18 and Jun 8 4; no rain;
@@ -287,8 +302,8 @@ describe('weather that is not fully known', () => {
   });
 
   it('leaves the shift columns null on a day missing one of its 24 shift rows, while a full day still sums', () => {
-    // Arrange: Jun 3's shift window closes with the Jun 4 6 AM row; drop it.
-    // Jun 2's window (Jun 2 7 AM .. Jun 3 6 AM) needs Jun 2 rows, which are
+    // Arrange: Jun 3's shift window closes with the Jun 4 4 AM row; drop it.
+    // Jun 2's window (Jun 2 5 AM .. Jun 3 4 AM) needs Jun 2 rows, which are
     // not stored either - so use Jun 3 as the broken day and Jun 4 as the
     // full one by storing Jun 5 too.
     const threeDays = fullDayHours(['2026-06-03', '2026-06-04', '2026-06-05']);
@@ -300,7 +315,7 @@ describe('weather that is not fully known', () => {
           makeDay({ date: '2026-06-04', dayOfWeek: 'Thu' }),
         ],
       },
-      withoutHour(threeDays, '2026-06-04', 6),
+      withoutHour(threeDays, '2026-06-04', 4),
     );
 
     // Act

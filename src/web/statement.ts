@@ -58,16 +58,21 @@ interface AmountLine {
   amount: string;
 }
 
-/** A `<label> $<amount>` line, or null for any other text. A label that
- * itself holds an amount means two columns were joined into one row (a
- * layout this reader does not know): refuse, never degrade the anchors. */
+/** A `<label> $<amount>` line, or null for any other text. A line holding
+ * two amounts is a table row (the Transactions ledger prints date, label,
+ * amount and balance on one baseline) and is not an anchor - unless it
+ * STARTS with an anchor label, which means the breakdown itself was joined
+ * with another column: refuse that, never degrade the agreement check. */
 function amountLineOf(line: string): AmountLine | null {
   const match = AMOUNT_LINE_PATTERN.exec(line);
   if (match === null || match[1] === undefined || match[2] === undefined) return null;
   if (AMOUNT_INSIDE_LABEL_PATTERN.test(match[1])) {
-    throw new StatementError(
-      `statement line holds two amounts, a layout this reader does not know: ${JSON.stringify(line)}`,
-    );
+    if (ANCHOR_LINE_START_PATTERN.test(line)) {
+      throw new StatementError(
+        `statement anchor line holds two amounts, a layout this reader does not know: ${JSON.stringify(line)}`,
+      );
+    }
+    return null;
   }
   return { label: match[1], amount: match[2] };
 }
@@ -76,6 +81,9 @@ const FARE_LABEL = 'Fare';
 const OTHER_EARNINGS_LABEL = 'Other earnings';
 const TIP_LABEL = 'Tip';
 const TOTAL_LABEL = 'Your earnings';
+const ANCHOR_LINE_START_PATTERN = new RegExp(
+  `^(?:${[FARE_LABEL, OTHER_EARNINGS_LABEL, TIP_LABEL, TOTAL_LABEL].join('|')}) ${AMOUNT_TOKEN}`,
+);
 
 /** The amounts printed under exactly `label`, in order. */
 function amountsUnder(lines: readonly AmountLine[], label: string): string[] {

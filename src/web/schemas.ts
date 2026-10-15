@@ -12,10 +12,18 @@ import { describeZodIssues } from '../schemas.js';
 // --- the RPC envelope ---
 
 /** Every endpoint answers HTTP 200 with `{status, data}`; a failure (rate
- * limit, bad argument) is `status: "failure"` with the message in `data`. */
+ * limit, bad argument) is `status: "failure"` with the message in `data`.
+ * The bot defense answers HTTP 403 with a failure that has NO data and a
+ * `metadata.botdefense` block instead (seen 2026-10-12 after 28 trip cards
+ * at 1.5 s): typed here so the client can name it, never a shape error. */
 const RpcFailureSchema = z.looseObject({
   status: z.literal('failure'),
-  data: z.looseObject({ message: z.string(), code: z.string() }),
+  data: z.looseObject({ message: z.string(), code: z.string() }).nullish(),
+  metadata: z
+    .looseObject({
+      botdefense: z.looseObject({ state: z.string(), url: z.string() }).optional(),
+    })
+    .nullish(),
 });
 
 const RpcSuccessSchema = z.looseObject({ status: z.literal('success'), data: z.unknown() });
@@ -52,10 +60,16 @@ const FeedActivityStatusSchema = z.enum([
 ]);
 export type FeedActivityStatus = z.infer<typeof FeedActivityStatusSchema>;
 
+/** The site's row and trip ids are RFC 4122 uuids; the raw capture names a
+ * file after one, so nothing else may pass here. */
+const uuidText = z
+  .string()
+  .regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i, 'expected a uuid');
+
 /** One feed row. `breakdownDetails` is null on every cancel and on untipped
  * rows; `tripMetaData` is null on MISC rows; `status` is null on MISC. */
 export const FeedActivitySchema = z.looseObject({
-  uuid: z.string().min(1),
+  uuid: uuidText,
   recognizedAt: epochSeconds,
   activityTitle: z.string(),
   formattedTotal: formattedDollars,
@@ -199,7 +213,7 @@ export function parseTripCard(data: unknown): TripCard {
 /** The history serves its epochs as digit STRINGS ("1780300800"). */
 const epochText = z.string().regex(/^\d+$/, 'expected an epoch as digits');
 
-const StatementSummarySchema = z.looseObject({
+export const StatementSummarySchema = z.looseObject({
   startAt: epochText,
   endAt: epochText,
   token: z.string().min(1),

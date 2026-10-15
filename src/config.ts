@@ -14,6 +14,14 @@ export const CAPTURE_ROOT = path.join(
 // other dir default.
 export const GOLDEN_DATA_DIR = path.resolve('golden');
 
+// The web golden (M5 D9): the same week as the website serves it, landed
+// through capture-week + set-day-minutes + ingest-web + fetch-weather into
+// the store CSVs and committed. The settled totals (the late $2.58 Friday
+// tip) make it the agent's default golden source from M5 PR 3 on; golden/
+// stays the screenshot extractor's fixture. Built by the commands, so it is
+// not write-guarded the way golden/ is.
+export const GOLDEN_WEB_DATA_DIR = path.resolve('golden-web');
+
 // Golden-week capture fixtures, committed beside the golden CSVs (captain
 // decision 2026-08-25: private repo, fixtures in-tree) so local eval and CI
 // grade byte-identical screenshots. eval-golden and show-cache default here;

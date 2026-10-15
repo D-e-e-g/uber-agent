@@ -6,16 +6,16 @@
         "startAt": "1780300800",
         "endAt": "1780905600",
         "token": "c3ludGhldGljLXN0YXRlbWVudC10b2tlbi0x",
-        "formattedStartAt": "Jun 1",
-        "formattedEndAt": "Jun 8",
+        "formattedStartAt": "Jun 1, 4:00 AM",
+        "formattedEndAt": "Jun 8, 4:00 AM",
         "requiresAsync": false
       },
       {
         "startAt": "1780905600",
         "endAt": "1781510400",
         "token": "c3ludGhldGljLXN0YXRlbWVudC10b2tlbi0y",
-        "formattedStartAt": "Jun 8",
-        "formattedEndAt": "Jun 15",
+        "formattedStartAt": "Jun 8, 4:00 AM",
+        "formattedEndAt": "Jun 15, 4:00 AM",
         "requiresAsync": false
       }
     ],

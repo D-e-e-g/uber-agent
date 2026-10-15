@@ -38,9 +38,9 @@ const GOLDEN_DATES = [
 ];
 const GOLDEN_RUN_COUNT = 61;
 const GOLDEN_DAY_COUNT = 6;
-/** Every golden run with a clock time before the 6 AM cutoff: 12:05-5:01 AM
+/** Every golden run with a clock time before the 4 AM day start: 12:05-3:17 AM
  * on earnings days Jun 3, 4, and 5 (checked by hand in golden/runs.csv). */
-const GOLDEN_SPILLOVER_RUN_COUNT = 19;
+const GOLDEN_SPILLOVER_RUN_COUNT = 15;
 
 let runs: readonly Run[];
 let days: readonly DaySummary[];
@@ -90,10 +90,6 @@ describe('golden/weather.csv', () => {
   it.each([
     ['2026-06-03', '12:46 AM', 38, '2026-06-04', ['2026-06-04 1', '2026-06-04 2']],
     ['2026-06-04', '1:16 AM', 4, '2026-06-05', ['2026-06-05 2']],
-    ['2026-06-04', '4:24 AM', 40, '2026-06-05', ['2026-06-05 5', '2026-06-05 6']],
-    ['2026-06-04', '4:49 AM', 0, '2026-06-05', ['2026-06-05 5']],
-    ['2026-06-04', '5:00 AM', 0, '2026-06-05', ['2026-06-05 6']],
-    ['2026-06-04', '5:01 AM', 38, '2026-06-05', ['2026-06-05 6']],
     ['2026-06-05', '3:17 AM', 36, '2026-06-06', ['2026-06-06 4']],
   ])(
     'dates the %s %s (%i min) spillover run to calendar day %s, weathered by rows %j',
@@ -102,6 +98,24 @@ describe('golden/weather.csv', () => {
 
       expect(run.durationMin).toBe(durationMin);
       expect(calendarDateOf(run)).toBe(calendarDate);
+      expect(rowsOf(run)).toStrictEqual(closingRows);
+    },
+  );
+
+  // The app's day starts at 4 AM: these Jun 4 runs drove the morning of Jun 4.
+  it.each([
+    ['2026-06-04', '4:24 AM', 40, ['2026-06-04 5', '2026-06-04 6']],
+    ['2026-06-04', '4:49 AM', 0, ['2026-06-04 5']],
+    ['2026-06-04', '5:00 AM', 0, ['2026-06-04 6']],
+    ['2026-06-04', '5:01 AM', 38, ['2026-06-04 6']],
+  ])(
+    'keeps the %s %s (%i min) early-morning run on its own date, weathered by rows %j',
+    (earningsDate, startTime, durationMin, closingRows) => {
+      const run = goldenRun(earningsDate, startTime);
+
+      expect(run.durationMin).toBe(durationMin);
+      expect(isSpilloverRun(run)).toBe(false);
+      expect(calendarDateOf(run)).toBe(earningsDate);
       expect(rowsOf(run)).toStrictEqual(closingRows);
     },
   );
@@ -131,13 +145,13 @@ describe('golden/weather.csv', () => {
     expect(index.get(hourKey({ date, hour }))).toStrictEqual({ date, hour, ...values });
   });
 
-  it('reads the 4:24 AM Jun 4 run against Jun 5 5 and 6 AM: dry, partly cloudy', () => {
+  it('reads the 4:24 AM Jun 4 run against Jun 4 5 and 6 AM: dry, clear', () => {
     const weather = weatherForRun(goldenRun('2026-06-04', '4:24 AM'), index);
 
-    expect(weather?.hours.map((row) => row.tempF)).toStrictEqual([64.1, 64.8]);
+    expect(weather?.hours.map((row) => row.tempF)).toStrictEqual([62.2, 62.1]);
     expect(weather?.hours.map((row) => classifyWmoCode(row.wmoCode))).toStrictEqual([
-      'cloudy',
-      'cloudy',
+      'clear',
+      'clear',
     ]);
     expect(weather?.precipMm).toBe(0);
   });

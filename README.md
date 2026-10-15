@@ -1,9 +1,11 @@
 # uber-agent
 
-A personal tool for one Uber delivery driver. Phone screenshots of the app's
-earnings screens become a reconciled trip and shift dataset, hourly weather is
-joined to every run, and a chat agent answers "when, where, what to drive"
-questions from that history with grounded, query-backed answers.
+A personal tool for one Uber delivery driver. Each pay week is pulled from
+the earnings website in the driver's own signed-in Chrome (phone screenshots
+of the app remain the fallback) and becomes a reconciled trip and shift
+dataset, hourly weather is joined to every run, and a chat agent answers
+"when, where, what to drive" questions from that history with grounded,
+query-backed answers.
 
 Single-user by design. Requirements, decisions and status live in the agent
 workspace beside this repo (`../uber-agent-workspace/`), not here.
@@ -20,40 +22,56 @@ export UBER_AGENT_LLM_MODEL=...   # optional override; grok-* or claude-* ids on
 npm run build
 ```
 
-Keyless commands (`show-cache`, `eval-golden --cache-only`, `fetch-weather`)
-never need the key. Any command that calls the model refuses up front, naming
+Keyless commands (`capture-week`, `set-day-minutes`, `ingest-web`,
+`fetch-weather`, `show-cache`, `eval-golden --cache-only`) never need the key. Any command that calls the model refuses up front, naming
 the missing variable, before it reads or writes a file.
 
 ## Commands
 
+The web path (the default since M5): one attended pull per pay week from
+drivers.uber.com in your own signed-in Chrome, the two daily minutes typed,
+the week replayed through the gate.
+
 ```text
-node dist/cli.js ingest <captures-dir> [--data <data-dir>] [--cache <cache-dir>]
-node dist/cli.js eval-golden [captures-dir] [--data <data-dir>] [--cache <cache-dir>] [--cache-only]
-node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]
-node dist/cli.js show-cache [captures-dir] [--cache <cache-dir>]
-node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]
+node dist/cli.js capture-week --week <YYYY-MM-DD, a Monday> [--out <dir>]   (attaches to your signed-in Chrome)
 node dist/cli.js set-day-minutes <YYYY-MM-DD> <online-min> <active-min> [--data <data-dir>]
-node dist/cli.js chat [--data <data-dir>]...   (default: ./data and golden)
+node dist/cli.js ingest-web <captures-web/week-dir> [--data <data-dir>]
+node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]
+node dist/cli.js chat [--data <data-dir>]...   (default: ./data and golden-web)
 node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (same --data default as chat)
 ```
 
-- `ingest`: extract a week of screenshots, assemble runs, days and the week,
-  and land them in the live store (`./data`, gitignored) only when every day
-  and the week reconcile to the penny against the app's own summaries. A
-  partial week is refused and the store is left untouched.
-- `eval-golden`: the same pipeline over the committed golden week
-  (`golden/`), scored field by field against the verified CSVs.
-  `--cache-only` serves every extraction from the committed cache, so CI runs
-  it without a key.
-- `fetch-weather`: hourly weather from the Open-Meteo archive for the days in
-  the store, written to `weather.csv` beside the other CSVs.
+- `capture-week`: the pay week's feed rows, one trip card per run and the
+  weekly statement PDF, pulled as the site serves them into
+  `captures-web/<week>/` (gitignored: ids, addresses, map URLs). It runs
+  inside the earnings tab of your running Chrome through the
+  `chrome-devtools-axi` bridge, so your session cookies never leave the
+  browser: set `CHROME_DEVTOOLS_AXI_AUTO_CONNECT=1` (and a
+  `CHROME_DEVTOOLS_AXI_SESSION`), open `https://drivers.uber.com/earnings/activities`,
+  select that tab with `chrome-devtools-axi selectpage <id>`, then run it. It
+  refuses without the flag (it never launches a browser of its own), when the
+  selected tab is not an earnings page, and when the week's statement is not
+  published yet (pull after the week closes). About 70 calls a week, paced
+  (2 s between feed pages, 3 s between cards); if the site raises its bot
+  defense, wait a few minutes and run it again, it resumes from the cards
+  already saved.
 - `set-day-minutes`: the day's Online and Active minutes as the app shows
   them, typed once per worked day into `minutes.csv` beside the other CSVs
-  (replace by date). The web capture path (the next PR) needs them: the
-  earnings site serves the runs and the statement but no per-day minutes.
-  Keyless; refuses `golden/`.
+  (replace by date). The site serves the runs and the statement but no
+  per-day minutes, so `ingest-web` refuses a week with a worked day missing
+  here, naming the dates. Keyless; refuses `golden/`.
+- `ingest-web`: the keyless replay of a captured week: rows normalized (the
+  earnings day starts at 4 AM, money from the trip card's settled breakdown),
+  the statement PDF read for the week's Fare, Other earnings, Tip and Your
+  earnings, day rows derived from the rows with the typed minutes, and the
+  same reconcile gate as the screenshot path: the week's money must equal
+  the statement to the cent or nothing is written (re-pull after the tips
+  settle). Lands in `./data` by default.
+- `fetch-weather`: hourly weather from the Open-Meteo archive for the days in
+  the store, written to `weather.csv` beside the other CSVs.
 - `chat`: a session over the read model built from every `--data` dir
-  (default: `./data` and `golden`). The model writes one SQL query at a time
+  (default: `./data` and `golden-web`, the golden week as the website serves
+  it). The model writes one SQL query at a time
   against a read-only in-memory database; the harness runs it, marks thin
   groups, and prints each answer with its trust word (solid, thin, too-thin
   or not-in-data) and sample size, caveats and the queries it rests on. `exit` or end of input ends the session. Nothing is
@@ -69,10 +87,32 @@ node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (sam
   it holds real earnings numbers; it never belongs in this repo. This is a
   paid run: about one model call per query plus one per answer.
 
+### Fallback path (screenshots)
+
+Kept, tested and run in CI; used when the website cannot be pulled.
+
+```text
+node dist/cli.js ingest <captures-dir> [--data <data-dir>] [--cache <cache-dir>]
+node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]
+node dist/cli.js show-cache [captures-dir] [--cache <cache-dir>]
+node dist/cli.js eval-golden [captures-dir] [--data <data-dir>] [--cache <cache-dir>] [--cache-only]
+```
+
+- `ingest`: extract a week of screenshots, assemble runs, days and the week,
+  and land them in the live store (`./data`, gitignored) only when every day
+  and the week reconcile to the penny against the app's own summaries. A
+  partial week is refused and the store is left untouched.
+- `eval-golden`: the same pipeline over the committed golden week
+  (`golden/`), scored field by field against the verified CSVs.
+  `--cache-only` serves every extraction from the committed cache, so CI runs
+  it without a key.
+
 ## Trust boundary
 
-Screenshots and model output are untrusted. The reconcile gate decides what
-lands in the store; the CSVs on the far side are trusted. In chat, the model
+Screenshots, the website's JSON and model output are untrusted. The reconcile
+gate decides what lands in the store; the CSVs on the far side are trusted.
+On the web path the day rows are derived from the runs, so the gate's
+independent check is the week's money against Uber's own statement. In chat, the model
 proposes queries and answers; the harness runs the SQL read-only, refuses an
 answer that cites a query it never ran or ranks a group the data cannot
 support, and sends the refusal back to the model; when the model never
@@ -86,4 +126,5 @@ npx tsc --noEmit && npx eslint . && npx prettier --check .
 npm run build && node dist/cli.js eval-golden --cache-only
 ```
 
-Tests read only `golden/` and synthetic inputs, never `./data`.
+Tests read only `golden/`, `golden-web/` and synthetic inputs, never `./data`
+or `captures-web/`.

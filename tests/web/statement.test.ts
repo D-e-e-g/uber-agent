@@ -188,6 +188,22 @@ describe('parseStatementLines', () => {
     expect(refusal.message).toMatch(/1,?150\.88/);
   });
 
+  it('ignores a ledger row holding two amounts (date, label, amount, balance) - only anchor rows may not', () => {
+    // Arrange - the Transactions pages print one table row per baseline.
+    const lines = [
+      ...BREAKDOWN_PAGE,
+      'Mon, Jun 8 Tip $3.00 $3.00',
+      'Sun, Jun 7 EATS Delivery $12.00 $15.00',
+    ];
+
+    // Act
+    const money = parseStatementLines(lines);
+
+    // Assert - the anchors alone are read
+    expect(money.tipCents).toBe(16905);
+    expect(money.totalCents).toBe(115088);
+  });
+
   it('refuses a row that holds two amounts: side-by-side columns are a layout this reader does not know', () => {
     // Arrange - the summary page's two columns joined into one row.
     const lines = [...BREAKDOWN_PAGE, 'Your earnings $1,150.88 Refunds & Expenses $9.99'];

@@ -19,13 +19,18 @@ import {
 // (`eval --full`), so the request carries his session cookies and the page's
 // CSRF header and this process never holds a credential. The bridge is the
 // only thing here that touches the outside world and it sits behind
-// `BridgeRunner`, so every test runs without Chrome. Facts from the Task 4
+// `BridgeRunner`, so every test runs without Chrome. (Verified against the
+// real bridge 2026-10-12: `eval` prints the value's JSON text as a JSON
+// string; the fake spawns in the tests encode the same way.) Facts from the Task 4
 // spike (workspace research/web-capture-transport.md): `x-csrf-token: x` is
 // required, the `x-uber-earnings-web` token in the page's `$__keep-headers__$`
 // meta tag is optional and read inside the snippet when present; a feed page
 // body keeps the week's dates beside the cursor; the rate limit answers HTTP
 // 200 with a failure body and the retry is the same body after 5 s; 2 s
-// between feed pages holds, 1 s trips it.
+// between feed pages holds, 1 s trips it. The bot defense (first real pull,
+// 2026-10-12) answered HTTP 403 with a challenge body after 28 trip cards at
+// 1.5 s and cleared by itself minutes later: cards are paced 3 s apart, a
+// challenge refuses at once, and capture-week resumes from the cards on disk.
 
 /** Runs one snippet in the selected tab and resolves with its decoded value. */
 export type BridgeRunner = (snippet: string) => Promise<unknown>;
@@ -45,10 +50,12 @@ const BRIDGE_TIMEOUT_MS = 60_000;
 /** The statement PDF is 374 KB of base64 in one result line. */
 const BRIDGE_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
+/** A rate-limit failure body: the same body again after this pause, up to
+ * MAX_RATE_LIMIT_RETRIES times (four calls in all), then refusal. */
 const RATE_LIMIT_PAUSE_MS = 5000;
 const MAX_RATE_LIMIT_RETRIES = 3;
 const FEED_PAGE_SPACING_MS = 2000;
-const TRIP_CARD_SPACING_MS = 1500;
+const TRIP_CARD_SPACING_MS = 3000;
 
 const RATE_LIMIT_PATTERN = /rate limit/i;
 const RESULT_LINE_PATTERN = /^result: (.*)$/m;
@@ -89,8 +96,10 @@ export const execFileSpawn: SpawnLike = (file, args) =>
 
 // --- the runner ---
 
-/** The bridge prints `result: <JSON>`; the snippet returned `JSON.stringify(x)`,
- * so the JSON is a string holding JSON, decoded twice here. */
+/** The bridge prints `result: <JSON>` where the JSON is a STRING holding the
+ * returned value's own JSON text (it stringifies the value, then encodes that
+ * text as a JSON string), so the value comes back after two decodes. The
+ * snippets return plain values, never pre-stringified ones. */
 function decodeResult(stdout: string): unknown {
   const match = RESULT_LINE_PATTERN.exec(stdout);
   if (match === null || match[1] === undefined) {
@@ -164,7 +173,7 @@ export function feedPageBody(week: WeekBounds, cursor: string | null): FeedPageB
 /** The JavaScript run in the tab for one RPC. It POSTs the body with the
  * session cookies and the two required headers, adds the page's own extra
  * headers when the meta tag is present, and returns the HTTP status with the
- * raw response text (a 403 is plain text, not JSON) as one JSON string. The
+ * raw response text (a 403 is plain text, not JSON) as one object. The
  * body appears verbatim as a JSON object literal (valid JavaScript, so no
  * value can break out of it) and the page re-serializes it. */
 export function rpcSnippet(name: EarningsRpcName, body: unknown): string {
@@ -181,9 +190,20 @@ export function rpcSnippet(name: EarningsRpcName, body: unknown): string {
     `    body: JSON.stringify(${bodyJson}),`,
     '  });',
     '  const text = await response.text();',
-    '  return JSON.stringify({ httpStatus: response.status, text });',
+    '  return { httpStatus: response.status, text };',
     '}',
   ].join('\n');
+}
+
+/** The bridge's selected tab URL, through the same runner. */
+export async function readPageUrl(runner: BridgeRunner): Promise<string> {
+  const url = await runner('() => location.href');
+  if (typeof url !== 'string') {
+    throw new Error(
+      `the bridge did not return the page URL: ${quote(JSON.stringify(url) ?? 'undefined')}`,
+    );
+  }
+  return url;
 }
 
 // --- the paced, retrying RPC client ---
@@ -216,7 +236,21 @@ const SPACING_MS: Readonly<Record<PacedKind, number>> = {
 
 const defaultSleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-type RpcOutcome = { kind: 'success'; data: unknown } | { kind: 'failure'; message: string };
+type RpcOutcome =
+  | { kind: 'success'; data: unknown }
+  | { kind: 'failure'; message: string }
+  | { kind: 'bot-defense'; host: string };
+
+const BOT_DEFENSE_CHALLENGE = 'challenge';
+
+/** The host of the challenge URL alone: its query string is an opaque token. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return 'the challenge page';
+  }
+}
 
 /** One snippet, decoded and classified; the transport result must be the
  * `{httpStatus, text}` the snippet returns and the text must be JSON. */
@@ -242,9 +276,15 @@ async function callOnce(
     });
   }
   const envelope = parseRpcEnvelope(body, name);
-  return envelope.status === 'success'
-    ? { kind: 'success', data: envelope.data }
-    : { kind: 'failure', message: envelope.data.message };
+  if (envelope.status === 'success') return { kind: 'success', data: envelope.data };
+  const botdefense = envelope.metadata?.botdefense;
+  if (botdefense !== undefined && botdefense.state === BOT_DEFENSE_CHALLENGE) {
+    return { kind: 'bot-defense', host: hostOf(botdefense.url) };
+  }
+  return {
+    kind: 'failure',
+    message: envelope.data?.message ?? `HTTP ${String(httpStatus)} failure with no message`,
+  };
 }
 
 /** The same body again after a pause while the site reports its rate
@@ -258,6 +298,13 @@ async function callWithRetry(
   for (let retries = 0; ; retries += 1) {
     const outcome = await callOnce(runner, name, snippet);
     if (outcome.kind === 'success') return outcome.data;
+    if (outcome.kind === 'bot-defense') {
+      throw new Error(
+        `${name}: the site raised a bot-defense challenge (${outcome.host}) after a burst of calls - ` +
+          'wait a few minutes with the earnings tab still open, then run the command again; it resumes ' +
+          'from the cards already saved',
+      );
+    }
     if (!RATE_LIMIT_PATTERN.test(outcome.message)) {
       throw new Error(`${name} failed: ${outcome.message}`);
     }

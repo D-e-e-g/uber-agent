@@ -136,6 +136,42 @@ describe('parseRpcEnvelope', () => {
     });
   });
 
+  it('accepts the bot-defense failure: no data key, the challenge state and url under metadata.botdefense', () => {
+    // Arrange - the 403 body getTrip answered after 28 paced cards (synthetic token)
+    const body = {
+      status: 'failure',
+      metadata: {
+        botdefense: {
+          state: 'challenge',
+          url: 'https://def.uber.com/en/challenge?from_service=earnings-web&q=c3ludGhldGljLWNoYWxsZW5nZQ',
+        },
+      },
+    };
+
+    // Act
+    const envelope = parseRpcEnvelope(body, 'getTrip');
+
+    // Assert
+    if (envelope.status !== 'failure') throw new Error('expected a failure envelope');
+    expect(envelope.data ?? null).toBeNull();
+    expect(envelope.metadata?.botdefense?.state).toBe('challenge');
+    expect(envelope.metadata?.botdefense?.url).toBe(body.metadata.botdefense.url);
+  });
+
+  it('accepts a bare failure with neither data nor metadata, so it never reads as shape drift', () => {
+    // Arrange
+    const body = { status: 'failure' };
+
+    // Act
+    const envelope = parseRpcEnvelope(body, 'getTrip');
+
+    // Assert
+    expect(envelope.status).toBe('failure');
+    if (envelope.status !== 'failure') throw new Error('expected a failure envelope');
+    expect(envelope.data ?? null).toBeNull();
+    expect(envelope.metadata?.botdefense).toBeUndefined();
+  });
+
   it('refuses an envelope whose status is neither success nor failure, naming the endpoint', () => {
     // Arrange
     const body = { status: 'weird' };
@@ -247,6 +283,20 @@ describe('parseFeedPage', () => {
     // Assert
     expect(message.startsWith(FEED_PREFIX)).toBe(true);
     expect(message).toContain('activities.0.formattedTotal');
+  });
+
+  it('refuses a uuid that is not a uuid: the raw capture names a file after it', async () => {
+    // Arrange
+    const feed = withFirstActivity(await loadData<FeedFixture>('feed-page.json'), {
+      uuid: '../../escape',
+    });
+
+    // Act
+    const message = refusalOf(() => parseFeedPage(feed));
+
+    // Assert
+    expect(message.startsWith(FEED_PREFIX)).toBe(true);
+    expect(message).toContain('activities.0.uuid');
   });
 
   it('refuses a breakdown whose tip key is missing: a renamed key must not read as "no tip"', async () => {
