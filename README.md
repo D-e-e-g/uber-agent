@@ -71,21 +71,29 @@ node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (sam
   the store, written to `weather.csv` beside the other CSVs.
 - `chat`: a session over the read model built from every `--data` dir
   (default: `./data` and `golden-web`, the golden week as the website serves
-  it). The model writes one SQL query at a time
-  against a read-only in-memory database; the harness runs it, marks thin
-  groups, and prints each answer with its trust word (solid, thin, too-thin
-  or not-in-data) and sample size, caveats and the queries it rests on. `exit` or end of input ends the session. Nothing is
-  remembered across sessions.
-- `eval-capability`: the 10 questions of
-  `../uber-agent-workspace/prds/capability-test.md`, each in a fresh session
-  over the same `--data` dirs as `chat`, with the harness's mechanical checks
-  per answer (grounded; every number in the answer is a cell of a cited
-  result or a number from the question; the trust word is honest against the
-  cited rows; caveats present; zone quality labelled) and a transcript for
-  the driver to grade. The transcript defaults to the agent
-  workspace (`../uber-agent-workspace/reports/m4-capability-run.md`) because
-  it holds real earnings numbers; it never belongs in this repo. This is a
-  paid run: about one model call per query plus one per answer.
+  it). The model writes one SQL query at a time against a read-only
+  in-memory database; the harness runs it, marks thin groups, and prints
+  each answer the way an oracle would: one to three plain sentences, then
+  its trust line (`solid`, `thin`, `too-thin` or `not-in-data`, with the
+  sample size). Type `why` to see what the last answer rests on: its
+  caveats, the queries it cited with the guard's verdicts, and anything it
+  ranked. `exit` or end of input ends the session. Nothing is remembered
+  across sessions.
+- `eval-capability`: the ten practical questions of
+  `../uber-agent-workspace/prds/capability-test.md` plus its eval-only trick
+  question, each in a fresh session over the same `--data` dirs as `chat`,
+  with the harness's mechanical checks per answer (grounded; every number in
+  the answer is a cell of a cited result or a number from the question; the
+  trust word is honest against the cited rows; caveats present; zone quality
+  labelled) and a transcript for the driver to grade: the plain answers
+  first, then each question's details and a verdict line. Two modes by the
+  data given: over `--data golden-web` alone the `referenceNumbers` check
+  also requires the pinned facts of `src/eval/references.ts` (the reference
+  run); over any other data that check is skipped (the transcript the driver
+  grades). The transcript defaults to the agent workspace
+  (`../uber-agent-workspace/reports/capability-run.md`) because it holds
+  real earnings numbers; it never belongs in this repo. This is a paid run:
+  about one model call per query plus one per answer.
 
 ### Fallback path (screenshots)
 
@@ -112,11 +120,14 @@ node dist/cli.js eval-golden [captures-dir] [--data <data-dir>] [--cache <cache-
 Screenshots, the website's JSON and model output are untrusted. The reconcile
 gate decides what lands in the store; the CSVs on the far side are trusted.
 On the web path the day rows are derived from the runs, so the gate's
-independent check is the week's money against Uber's own statement. In chat, the model
-proposes queries and answers; the harness runs the SQL read-only, refuses an
-answer that cites a query it never ran or ranks a group the data cannot
-support, and sends the refusal back to the model; when the model never
-produces an accepted answer, the turn fails and the reasons are printed.
+independent check is the week's money against Uber's own statement. In chat,
+the model proposes queries and answers; the harness runs the SQL read-only,
+refuses an answer that cites a query it never ran or ranks a group the data
+cannot support, and sends the refusal back to the model; when the model
+never produces an accepted answer, the turn fails and the reasons are
+printed. The capability eval measures what the loop lets through: every
+number in an answer must be a cited cell, and the trust word must be honest
+against the rows; those checks live in the report only, so they can fail.
 
 ## Development
 

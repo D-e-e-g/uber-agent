@@ -57,6 +57,9 @@ export async function withDatasetDb<T>(
   }
 }
 
+/** Printed under the banner: the two words the session understands. */
+const HOW_TO_LINE = 'Type why after an answer for its caveats and evidence; exit to quit.';
+
 export function runChatCommand(options: ChatCommandOptions): Promise<void> {
   return withDatasetDb(options.dataDirs, (db, dataset) =>
     runChat({
@@ -65,7 +68,10 @@ export function runChatCommand(options: ChatCommandOptions): Promise<void> {
       system: buildSystemPrompt(),
       input: options.input,
       output: options.output,
-      startupBanner: buildBanner({ labels: options.dataDirs.map((arg) => arg.label), dataset }),
+      startupBanner: [
+        buildBanner({ labels: options.dataDirs.map((arg) => arg.label), dataset }),
+        HOW_TO_LINE,
+      ].join('\n'),
     }),
   );
 }

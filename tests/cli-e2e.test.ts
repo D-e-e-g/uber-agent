@@ -235,6 +235,7 @@ describe('chat command', () => {
 
     // Assert
     expect(result.code).toBe(0);
+    expect(result.stdout).toContain('Type why after an answer');
     expect(result.stdout).not.toContain('error:');
     expect(result.stderr).not.toContain('error:');
   });
