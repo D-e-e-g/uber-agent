@@ -3,7 +3,7 @@ import { access, mkdtemp, readdir, readFile, unlink, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { SYNTHETIC_DAY, writeSyntheticWeek } from './web/syntheticWeek.js';
 
 // The one E2E that runs the shipped artifact exactly the way the driver does:
@@ -20,6 +20,11 @@ const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve('.');
 const CLI_PATH = path.join(REPO_ROOT, 'dist', 'cli.js');
 const BUILD_TIMEOUT_MS = 120_000;
+/** A subprocess that loads a store and opens the read model takes seconds
+ * when the whole suite runs beside it; the default 5 s flaked once
+ * (2026-10-15) on `chat ... exit`. */
+const SUBPROCESS_TEST_TIMEOUT_MS = 30_000;
+vi.setConfig({ testTimeout: SUBPROCESS_TEST_TIMEOUT_MS });
 
 interface CliResult {
   code: number;
@@ -288,7 +293,7 @@ describe('eval-capability command', () => {
   it('a missing API key refuses with the env var named, before any file is read or written', async () => {
     // Arrange - the report would land in a directory that does not exist yet
     const outDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-capability-'));
-    const reportPath = path.join(outDir, 'reports', 'm4-capability-run.md');
+    const reportPath = path.join(outDir, 'reports', 'capability-run.md');
 
     // Act - the default model is grok-4.6, so the key is XAI_API_KEY
     const result = await runCli(
