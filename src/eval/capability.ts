@@ -49,8 +49,12 @@ import { citedOkQueries, trustProblems } from './trustCheck.js';
 //   says whose fault: 'turn' (the model ran out of attempts), 'provider'
 //   (the API failed), 'harness' (a bug in this code). Every kind is recorded
 //   and the run goes on, so paid answers already in hand are never lost.
-// - transcript: the markdown report, one section per question, with every
-//   query, the rendered answer, the checks, and a verdict line left pending.
+// - transcript: the markdown report (M5 D5): the ten plain answers first,
+//   exactly as the chat prints them, then one details section per question
+//   with its queries, its why (caveats, evidence, ranking), the checks, and
+//   a verdict line left pending - the machinery below the answers, never
+//   between two of them. The practical questions are tallied; the trick
+//   question is reported by its own verdict.
 
 export interface CapabilityQuestion {
   readonly number: number;
@@ -380,7 +384,7 @@ async function askQuestion(
 
 /** One word per question for the console and the transcript header. */
 export function verdictOf(run: QuestionRun): string {
-  if (run.outcome === null) return `ERROR (${run.error?.kind ?? 'harness'})`;
+  if (run.outcome === null) return `ERROR (${errorKindOf(run)})`;
   return questionPassed(run) ? 'PASS' : 'FAIL';
 }
 
@@ -429,70 +433,108 @@ function checksTableOf(checks: readonly CheckResult[]): string[] {
   ];
 }
 
-function questionSectionOf(run: QuestionRun): string {
-  const head = [
-    `## Q${String(run.question.number)}: ${run.question.title}`,
-    '',
-    run.question.question,
-    '',
-  ];
-  if (run.outcome === null) {
-    const queries =
-      run.failedTurnQueries.length === 0
-        ? []
-        : ['', '### Queries', '', ...run.failedTurnQueries.flatMap(queryLinesOf)];
-    return [
-      ...head,
-      `Calls: ${String(run.calls)}`,
-      ...queries,
-      '',
-      '### Error',
-      '',
-      `${run.error?.kind ?? 'harness'}: ${stripControlCharacters(run.error?.message ?? '')}`,
-    ].join('\n');
-  }
-  const { outcome } = run;
+const PENDING_VERDICT = '_pending_';
+
+function questionHeadingOf(run: QuestionRun): string {
+  return `### Q${String(run.question.number)}: ${run.question.title}`;
+}
+
+function errorKindOf(run: QuestionRun): ErrorKind {
+  return run.error?.kind ?? 'harness';
+}
+
+/** One question in the Answers section: its text and the chat's rendering,
+ * or one line pointing at the error in the details. */
+function answerSectionOf(run: QuestionRun): string {
+  const body =
+    run.outcome === null
+      ? [`_no answer: ${errorKindOf(run)} error, see Details_`]
+      : fencedText(renderAnswer(run.outcome));
+  return [questionHeadingOf(run), '', run.question.question, '', ...body].join('\n');
+}
+
+function errorDetailsOf(run: QuestionRun): string[] {
+  const queries =
+    run.failedTurnQueries.length === 0
+      ? []
+      : ['', '#### Queries', '', ...run.failedTurnQueries.flatMap(queryLinesOf)];
   return [
-    ...head,
+    `Calls: ${String(run.calls)}`,
+    ...queries,
+    '',
+    '#### Error',
+    '',
+    `${errorKindOf(run)}: ${stripControlCharacters(run.error?.message ?? '')}`,
+  ];
+}
+
+function outcomeDetailsOf(run: QuestionRun, outcome: TurnOutcome): string[] {
+  const queries = outcome.queries.length === 0 ? ['none'] : outcome.queries.flatMap(queryLinesOf);
+  return [
     `Calls: ${String(run.calls)}, rejected replies: ${String(outcome.rejectedReplies)}`,
     '',
-    '### Queries',
+    '#### Queries',
     '',
-    ...outcome.queries.flatMap(queryLinesOf),
+    ...queries,
     '',
-    '### Answer',
-    '',
-    ...fencedText(renderAnswer(outcome)),
-    '',
-    '### Why',
+    '#### Why',
     '',
     ...fencedText(renderDetails(outcome)),
     '',
-    '### Mechanical checks',
+    '#### Mechanical checks',
     '',
     ...checksTableOf(run.checks),
     '',
-    '### Driver verdict',
+    '#### Driver verdict',
     '',
-    '_pending_',
-  ].join('\n');
+    PENDING_VERDICT,
+  ];
 }
 
-/** The markdown transcript the driver grades. */
+/** One question in the Details section: the machinery behind its answer
+ * (or its error), and the verdict line the driver fills in. */
+function detailsSectionOf(run: QuestionRun): string {
+  const body = run.outcome === null ? errorDetailsOf(run) : outcomeDetailsOf(run, run.outcome);
+  return [questionHeadingOf(run), '', ...body].join('\n');
+}
+
+/** The tally lines: the practical questions counted, the trick question
+ * (when the run asked one) reported by its verdict. */
+function tallyLinesOf(run: CapabilityRun): string[] {
+  const practical = run.questions.filter((question) => !question.question.evalOnly);
+  const passed = practical.filter(questionPassed).length;
+  const trick = run.questions.filter((question) => question.question.evalOnly);
+  return [
+    `${String(passed)} of ${String(practical.length)} practical questions passed`,
+    ...trick.map((question) => `Trick question: ${verdictOf(question)}`),
+  ];
+}
+
+/** The markdown transcript the driver grades (M5 D5): the header, the
+ * plain answers first, then every question's details with its verdict
+ * line. */
 export function renderCapabilityReport(run: CapabilityRun): string {
-  const passed = run.questions.filter(questionPassed).length;
-  const total = run.questions.length;
   const calls = run.questions.reduce((sum, question) => sum + question.calls, 0);
   const header = [
-    '# M4 capability run',
+    '# Capability run',
     '',
     `Mechanical checks: ${run.pass ? 'PASS' : 'FAIL'}`,
-    'Driver verdict: _pending_ (process grading per prds/capability-test.md)',
-    `${String(passed)} of ${String(total)} questions passed`,
+    `Driver verdict: ${PENDING_VERDICT} (grading per prds/capability-test.md, one line per answered question under Details)`,
+    ...tallyLinesOf(run),
     `Model: ${run.model}`,
     `Data: ${run.labels.join(', ')}`,
     `Started: ${run.startedAt}`,
     `Total calls: ${String(calls)}`,
   ];
-  return [...header, '', ...run.questions.map(questionSectionOf)].join('\n');
+  return [
+    ...header,
+    '',
+    '## Answers',
+    '',
+    ...run.questions.map(answerSectionOf),
+    '',
+    '## Details',
+    '',
+    ...run.questions.map(detailsSectionOf),
+  ].join('\n');
 }

@@ -139,18 +139,42 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** The report text from one "## Q<n>:" heading up to the next one (or the end). */
-function sectionOf(report: string, number: number): string {
-  const start = report.indexOf(`## Q${String(number)}: `);
-  if (start === -1) throw new Error(`no section for Q${String(number)}`);
-  const next = report.indexOf('\n## Q', start + 1);
-  return next === -1 ? report.slice(start) : report.slice(start, next);
+const ANSWERS_HEADING = '## Answers';
+const DETAILS_HEADING = '## Details';
+
+/** Everything before the Answers section: the header. */
+function headerOf(report: string): string {
+  const first = report.indexOf(ANSWERS_HEADING);
+  return first === -1 ? report : report.slice(0, first);
 }
 
-/** Everything before the first question section. */
-function headerOf(report: string): string {
-  const first = report.indexOf('## Q');
-  return first === -1 ? report : report.slice(0, first);
+/** The Answers section: the plain answers, from its heading to Details. */
+function answersSectionOf(report: string): string {
+  const start = report.indexOf(ANSWERS_HEADING);
+  if (start === -1) throw new Error('no Answers section');
+  const end = report.indexOf(DETAILS_HEADING, start);
+  return end === -1 ? report.slice(start) : report.slice(start, end);
+}
+
+/** The Details section: from its heading to the end. */
+function detailsSectionOf(report: string): string {
+  const start = report.indexOf(DETAILS_HEADING);
+  if (start === -1) throw new Error('no Details section');
+  return report.slice(start);
+}
+
+/** One question's text within a section: from its "### Q<n>: " heading up
+ * to the next question heading (or the section's end). */
+function questionIn(section: string, number: number): string {
+  const start = section.indexOf(`### Q${String(number)}: `);
+  if (start === -1) throw new Error(`no Q${String(number)} in the section`);
+  const next = section.indexOf('\n### Q', start + 1);
+  return next === -1 ? section.slice(start) : section.slice(start, next);
+}
+
+/** A fenced block holding exactly the text. */
+function fenced(text: string): RegExp {
+  return new RegExp('```[a-z]*\\n' + escapeRegExp(text) + '\\n```');
 }
 
 describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
@@ -743,67 +767,84 @@ describe('runCapabilityEval over the golden store', () => {
     expect(run.pass).toBe(false);
   });
 
-  describe('renderCapabilityReport', () => {
-    it('a passing run: header verdict and tally, then per question its queries, answer, checks, and a pending verdict', async () => {
+  describe('renderCapabilityReport: the split transcript', () => {
+    /** The eval-only trick question (M5 Task 12), on a third fresh session. */
+    const QUESTION_T: CapabilityQuestion = {
+      number: 3,
+      title: 'Trick',
+      question: 'How often do I log on and get nothing?',
+      evalOnly: true,
+      expectedTrust: ['not-in-data'],
+    };
+
+    it('a passing run: the header tallies the practical questions, the Answers section holds each plain answer, the Details section holds its queries, why, checks and a pending verdict', async () => {
       // Arrange
       const { run } = await passingRun();
 
       // Act
       const report = renderCapabilityReport(run);
-      const lines = report.split('\n');
 
       // Assert: the header
       const header = headerOf(report);
-      expect(header).toContain('PASS');
+      expect(header.startsWith('# Capability run\n')).toBe(true);
+      expect(header).toContain('Mechanical checks: PASS');
       expect(header).not.toContain('FAIL');
-      expect(header).toContain('2 of 2 questions passed');
-      expect(header).toContain(MODEL);
-      expect(header).toContain('golden');
-      expect(header).toContain(STARTED_AT);
+      expect(header).toContain(
+        'Driver verdict: _pending_ (grading per prds/capability-test.md, one line per answered question under Details)',
+      );
+      expect(header).toContain('2 of 2 practical questions passed');
+      expect(header).not.toContain('Trick question:');
+      expect(header).toContain(`Model: ${MODEL}`);
+      expect(header).toContain('Data: golden');
+      expect(header).toContain(`Started: ${STARTED_AT}`);
       expect(header).toContain('Total calls: 4');
 
-      // Assert: one section per question, in order
-      expect(report.indexOf('## Q1: Zone test')).toBeGreaterThan(-1);
-      expect(report.indexOf('## Q2: Count test')).toBeGreaterThan(
-        report.indexOf('## Q1: Zone test'),
+      // Assert: Answers before Details, questions in order in both
+      expect(report.indexOf(ANSWERS_HEADING)).toBeLessThan(report.indexOf(DETAILS_HEADING));
+      const answers = answersSectionOf(report);
+      const details = detailsSectionOf(report);
+      expect(answers.indexOf('### Q1: Zone test')).toBeLessThan(
+        answers.indexOf('### Q2: Count test'),
+      );
+      expect(details.indexOf('### Q1: Zone test')).toBeLessThan(
+        details.indexOf('### Q2: Count test'),
       );
 
-      // Assert: Q1's section
-      const q1 = sectionOf(report, 1);
-      expect(q1).toContain(QUESTION_A.question);
-      expect(q1).toContain('Calls: 2, rejected replies: 0');
-      expect(q1).toContain('### Queries');
-      expect(q1.split('\n').some((line) => line.startsWith('q1 (25 rows, thin:'))).toBe(true);
-      expect(q1).toContain('Thin groups (under 5 runs');
-      expect(q1).toContain('### Answer');
+      // Assert: Q1's plain answer, nothing else beside it
       const outcome = run.questions[0]?.outcome;
       if (outcome === null || outcome === undefined) throw new Error('Q1 has no outcome');
-      expect(q1).toMatch(
-        new RegExp('```[a-z]*\\n' + escapeRegExp(renderAnswer(outcome)) + '\\n```'),
-      );
-      expect(q1).toContain('### Why');
-      expect(q1).toMatch(
-        new RegExp('```[a-z]*\\n' + escapeRegExp(renderDetails(outcome)) + '\\n```'),
-      );
-      expect(q1).toContain('### Mechanical checks');
-      expect(q1).toMatch(/^\| check \| pass \| detail \|$/m);
-      for (const name of CHECK_ORDER) {
-        expect(q1).toMatch(new RegExp(`^\\| ${name} \\| pass \\| .* \\|$`, 'm'));
-      }
-      expect(q1).toContain('### Driver verdict');
-      expect(q1).toContain('_pending_');
+      const a1 = questionIn(answers, 1);
+      expect(a1).toContain(QUESTION_A.question);
+      expect(a1).toMatch(fenced(renderAnswer(outcome)));
+      expect(answers).not.toContain('#### Queries');
+      expect(answers).not.toContain('Caveats:');
+      expect(answers).not.toContain('| check |');
 
-      // Assert: Q2's section shows its own q1
-      const q2 = sectionOf(report, 2);
-      expect(q2).toContain(QUESTION_B.question);
+      // Assert: Q1's details
+      const d1 = questionIn(details, 1);
+      expect(d1).toContain('Calls: 2, rejected replies: 0');
+      expect(d1).toContain('#### Queries');
+      expect(d1.split('\n').some((line) => line.startsWith('q1 (25 rows, thin:'))).toBe(true);
+      expect(d1).toContain('Thin groups (under 5 runs');
+      expect(d1).toContain('#### Why');
+      expect(d1).toMatch(fenced(renderDetails(outcome)));
+      expect(d1).toContain('#### Mechanical checks');
+      expect(d1).toMatch(/^\| check \| pass \| detail \|$/m);
+      for (const name of CHECK_ORDER) {
+        expect(d1).toMatch(new RegExp(`^\\| ${name} \\| pass \\| .* \\|$`, 'm'));
+      }
+      expect(d1).toContain('#### Driver verdict');
+      expect(d1).toContain('_pending_');
+
+      // Assert: Q2's details show its own q1; one pending verdict per answer
+      const d2 = questionIn(details, 2);
       expect(
-        q2
+        d2
           .split('\n')
           .some((line) => line.startsWith('q1 (1 ') && line.endsWith(`): ${COUNT_SQL}`)),
       ).toBe(true);
-      expect(q2).toContain('### Driver verdict');
-      expect(q2).toContain('_pending_');
-      expect(lines.filter((line) => line.trim() === '_pending_')).toHaveLength(2);
+      expect(d2).toContain('#### Driver verdict');
+      expect(report.split('\n').filter((line) => line.trim() === '_pending_')).toHaveLength(2);
     });
 
     it('a failed check reads "fail" in its table row', async () => {
@@ -823,13 +864,13 @@ describe('runCapabilityEval over the golden store', () => {
       const report = renderCapabilityReport(run);
 
       // Assert
-      expect(headerOf(report)).toContain('FAIL');
-      expect(headerOf(report)).toContain('0 of 1 questions passed');
+      expect(headerOf(report)).toContain('Mechanical checks: FAIL');
+      expect(headerOf(report)).toContain('0 of 1 practical questions passed');
       expect(report).toMatch(/^\| zoneQualityLabelled \| fail \| .* \|$/m);
       expect(report).toMatch(/^\| grounded \| pass \| .* \|$/m);
     });
 
-    it('a run with an errored question: FAIL, and the error in place of queries, answer, and checks', async () => {
+    it('a run with an errored question: FAIL, a one-line placeholder in Answers, the error in place of why, checks and verdict in Details', async () => {
       // Arrange
       const run = await failingRun();
       const message = run.questions[0]?.error?.message ?? '';
@@ -837,20 +878,68 @@ describe('runCapabilityEval over the golden store', () => {
       // Act
       const report = renderCapabilityReport(run);
 
-      // Assert
+      // Assert: the header
       const header = headerOf(report);
-      expect(header).toContain('FAIL');
-      expect(header).toContain('1 of 2 questions passed');
-      const q1 = sectionOf(report, 1);
-      expect(q1).toContain('### Error');
+      expect(header).toContain('Mechanical checks: FAIL');
+      expect(header).toContain('1 of 2 practical questions passed');
+
+      // Assert: Q1's placeholder in Answers, no fence
+      const a1 = questionIn(answersSectionOf(report), 1);
+      expect(a1).toContain(QUESTION_A.question);
+      expect(a1).toContain('_no answer: turn error, see Details_');
+      expect(a1).not.toContain('```');
+
+      // Assert: Q1's error in Details; Q2 whole
+      const details = detailsSectionOf(report);
+      const d1 = questionIn(details, 1);
+      expect(d1).toContain('#### Error');
       expect(message).not.toBe('');
-      expect(q1).toContain(message);
-      expect(q1).not.toContain('### Queries');
-      expect(q1).not.toContain('### Answer');
-      expect(q1).not.toContain('### Mechanical checks');
-      const q2 = sectionOf(report, 2);
-      expect(q2).toContain('### Answer');
-      expect(q2).not.toContain('### Error');
+      expect(d1).toContain(`turn: ${message}`);
+      expect(d1).not.toContain('#### Why');
+      expect(d1).not.toContain('#### Mechanical checks');
+      expect(d1).not.toContain('#### Driver verdict');
+      const d2 = questionIn(details, 2);
+      expect(d2).toContain('#### Why');
+      expect(d2).not.toContain('#### Error');
+      expect(report.split('\n').filter((line) => line.trim() === '_pending_')).toHaveLength(1);
+    });
+
+    it('the trick question is tallied on its own line, never among the practical questions', async () => {
+      // Arrange: the two practical questions pass; the trick question says not-in-data
+      const adapter = new ScriptedAdapter([
+        ...PASSING_SCRIPT,
+        answerReply({ trust: 'not-in-data', evidence: [], answer: NAMING_SESSIONS }),
+      ]);
+      const run = await runCapabilityEval(
+        evalOptions(adapter, { questions: [QUESTION_A, QUESTION_B, QUESTION_T] }),
+      );
+
+      // Act
+      const header = headerOf(renderCapabilityReport(run));
+
+      // Assert
+      expect(header).toContain('Mechanical checks: PASS');
+      expect(header).toContain('2 of 2 practical questions passed');
+      expect(header).toContain('Trick question: PASS');
+    });
+
+    it('a trick question answered thin fails its own line and the run, and leaves the practical tally alone', async () => {
+      // Arrange
+      const adapter = new ScriptedAdapter([
+        ...PASSING_SCRIPT,
+        answerReply({ trust: 'thin', evidence: [], answer: NAMING_SESSIONS }),
+      ]);
+      const run = await runCapabilityEval(
+        evalOptions(adapter, { questions: [QUESTION_A, QUESTION_B, QUESTION_T] }),
+      );
+
+      // Act
+      const header = headerOf(renderCapabilityReport(run));
+
+      // Assert
+      expect(header).toContain('Mechanical checks: FAIL');
+      expect(header).toContain('2 of 2 practical questions passed');
+      expect(header).toContain('Trick question: FAIL');
     });
   });
 });
