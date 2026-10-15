@@ -5,7 +5,7 @@ import { buildSystemPrompt } from '../agent/prompts.js';
 import type { LlmAdapter } from '../llm/adapter.js';
 import { renderCapabilityReport, runCapabilityEval, verdictOf } from './capability.js';
 
-// The eval-capability command: the real run of the 10 questions through the
+// The eval-capability command: the real run of the eleven questions through the
 // configured model, the transcript to the agent workspace. cli.ts parses the
 // arguments and builds the adapter first, so a missing key refuses before
 // any file is read or written; the report directory is made before the

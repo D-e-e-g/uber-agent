@@ -21,15 +21,14 @@ import { citedOkQueries, trustProblems } from './trustCheck.js';
 
 // The capability eval (M4 Task 11, D8; checks reworked in M5 Task 2, the
 // questions in M5 Task 13): the ten practical questions of
-// prds/capability-test.md plus its eval-only trick question, each asked in
-// a fresh session,
-// each answer put through the mechanical checks the harness can make, and
+// prds/capability-test.md plus its eval-only trick question, each asked
+// in a fresh session, each answer put through the mechanical checks the harness can make, and
 // the whole run written as a transcript the driver grades. Keyless with a
 // scripted adapter in CI; the paid runs with the real model are the bar.
 //
 // Vocabulary
 // - fresh session: a question starts with no history and query ids from q1,
-//   so the ten answers are independent of one another.
+//   so the answers are independent of one another.
 // - mechanical check: a pass/fail the harness decides from the turn alone,
 //   and that the turn loop does NOT already enforce, so each one measures
 //   the model's accepted answer and can fail (M5 D2): grounded, every
@@ -56,7 +55,7 @@ import { citedOkQueries, trustProblems } from './trustCheck.js';
 //   says whose fault: 'turn' (the model ran out of attempts), 'provider'
 //   (the API failed), 'harness' (a bug in this code). Every kind is recorded
 //   and the run goes on, so paid answers already in hand are never lost.
-// - transcript: the markdown report (M5 D5): the ten plain answers first,
+// - transcript: the markdown report (M5 D5): the plain answers first,
 //   exactly as the chat prints them, then one details section per question
 //   with its queries, its why (caveats, evidence, ranking), the checks, and
 //   a verdict line left pending - the machinery below the answers, never
@@ -531,6 +530,7 @@ function outcomeDetailsOf(run: QuestionRun, outcome: TurnOutcome): string[] {
   const queries = outcome.queries.length === 0 ? ['none'] : outcome.queries.flatMap(queryLinesOf);
   return [
     `Calls: ${String(run.calls)}, rejected replies: ${String(outcome.rejectedReplies)}`,
+    `Trust: ${outcome.answer.trust} - ${stripControlCharacters(outcome.answer.sampleSize)}`,
     '',
     '#### Queries',
     '',

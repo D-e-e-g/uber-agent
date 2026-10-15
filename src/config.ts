@@ -21,6 +21,9 @@ export const GOLDEN_DATA_DIR = path.resolve('golden');
 // stays the screenshot extractor's fixture. Built by the commands, so it is
 // not write-guarded the way golden/ is.
 export const GOLDEN_WEB_DATA_DIR = path.resolve('golden-web');
+/** The --data label of that dir (its path relative to the repo), which the
+ * capability eval's reference run keys on. */
+export const GOLDEN_WEB_LABEL = path.basename(GOLDEN_WEB_DATA_DIR);
 
 // Golden-week capture fixtures, committed beside the golden CSVs (captain
 // decision 2026-08-25: private repo, fixtures in-tree) so local eval and CI

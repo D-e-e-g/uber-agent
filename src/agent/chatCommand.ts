@@ -16,8 +16,9 @@ import { openQueryDb, type QueryDb } from './queryDb.js';
 // function. cli.ts only parses the arguments and builds the adapter (first,
 // so a missing key refuses before any file is read).
 
-/** One --data dir: the label is the path as typed, for the banner and
- * refusals; the dir is where it is loaded from. */
+/** One --data dir: the label is its path relative to the working directory
+ * (cli.ts labelOf), for the banner, refusals and the reference run's
+ * golden-source test; the dir is where it is loaded from. */
 export interface DataDirArg {
   readonly label: string;
   readonly dir: string;

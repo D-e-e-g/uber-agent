@@ -8,6 +8,7 @@ import {
   GOLDEN_CAPTURES_DIR,
   GOLDEN_DATA_DIR,
   GOLDEN_WEB_DATA_DIR,
+  GOLDEN_WEB_LABEL,
   LIVE_CACHE_DIR,
   LLM_MODEL,
 } from './config.js';
@@ -220,7 +221,7 @@ function dataDirsOf(values: readonly string[]): readonly DataDirArg[] {
   if (values.length === 0) {
     return [
       { label: 'data', dir: path.resolve('data') },
-      { label: 'golden-web', dir: GOLDEN_WEB_DATA_DIR },
+      { label: GOLDEN_WEB_LABEL, dir: GOLDEN_WEB_DATA_DIR },
     ];
   }
   return values.map((value) => ({ label: labelOf(value), dir: path.resolve(value) }));

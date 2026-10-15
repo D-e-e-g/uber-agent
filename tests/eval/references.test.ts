@@ -53,6 +53,16 @@ describe('GOLDEN_WEB_REFERENCES: the pins verified against the golden-web db', (
     expect(referenceOf(11)?.facts).toEqual([]);
   });
 
+  it('where a question pins its structural trust, the golden-week words are within it', () => {
+    // Assert
+    for (const question of CAPABILITY_QUESTIONS) {
+      if (question.expectedTrust === undefined) continue;
+      for (const word of referenceOf(question.number)?.trust ?? []) {
+        expect(question.expectedTrust).toContain(word);
+      }
+    }
+  });
+
   it('the rule question pins no number and never solid', () => {
     // Assert
     expect(referenceOf(10)?.facts).toEqual([]);
@@ -76,7 +86,8 @@ describe('GOLDEN_WEB_REFERENCES: the pins verified against the golden-web db', (
   it('every label states its pinned values as the driver reads them: cents as dollars, a share as a percent, a count as is', () => {
     // Arrange
     const asPrinted = (pinned: PinnedValue): string => {
-      if (pinned.column.endsWith('share')) return `${String(Math.round(pinned.value * 100))}%`;
+      if (pinned.column.endsWith('share'))
+        return `${(pinned.value * 100).toFixed(1).replace(/\.0$/, '')}%`;
       if (pinned.column.includes('cents')) return `$${(pinned.value / 100).toFixed(2)}`;
       return String(pinned.value);
     };

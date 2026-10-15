@@ -1,4 +1,5 @@
 import type { Trust } from '../agent/protocol.js';
+import { GOLDEN_WEB_LABEL } from '../config.js';
 
 // The reference pins (M5 Task 15, D1): per capability question, the
 // bucket-free facts a correct answer over the settled web golden
@@ -48,9 +49,7 @@ export interface QuestionReference {
   readonly facts: readonly ReferenceFact[];
 }
 
-/** The data label under which the pins apply: the eval's --data dirs must
- * be exactly this one. */
-export const GOLDEN_WEB_LABEL = 'golden-web';
+export { GOLDEN_WEB_LABEL };
 
 const COMPLETED = `status = 'completed' AND duration_min > 0`;
 const ACTIVE_CENTS_PER_HR = 'SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr';
@@ -161,7 +160,7 @@ export const GOLDEN_WEB_REFERENCES: readonly QuestionReference[] = [
     trust: ['solid', 'thin'],
     facts: [
       {
-        label: 'dead time over the week (183 minutes, or 8% of online time)',
+        label: 'dead time over the week (183 minutes, or 7.6% of online time)',
         anyOf: [
           {
             sql: 'SELECT SUM(dead_min) * 1.0 / SUM(online_min) AS dead_share FROM days',
@@ -182,7 +181,7 @@ export const GOLDEN_WEB_REFERENCES: readonly QuestionReference[] = [
     trust: ['solid', 'thin'],
     facts: [
       {
-        label: 'EATS Delivery tips ($3.86 average, or 68% of runs tipped)',
+        label: 'EATS Delivery tips ($3.86 average, or 67.9% of runs tipped)',
         anyOf: [
           {
             sql: `SELECT AVG(tip_cents) AS avg_tip_cents FROM runs WHERE ${COMPLETED} AND type = 'EATS Delivery'`,

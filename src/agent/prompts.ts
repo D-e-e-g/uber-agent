@@ -31,7 +31,7 @@ const ROLE = [
 ].join('\n');
 
 const ANSWER_SHAPE = [
-  'Answer shape. The answer field is one to three plain sentences that answer the one question asked, first and directly, the way a trusted friend with the numbers would say it; the driver sees nothing else unless he asks why. State the trust word in the trust field, and say in the answer how far the data carries it when it is thin or too thin (one day per weekday, four runs). No headings, no lists, no restating the question.',
+  'Answer shape. The answer field is one to three plain sentences that answer the one question asked, first and directly, the way a trusted friend with the numbers would say it; the driver sees nothing else unless he asks why. State the trust word in the trust field, and say in the answer how far the data carries it when it is thin or too thin (how many days per weekday, how many runs in the slice). No headings, no lists, no restating the question.',
   'Numbers. Write only numbers that are cells of the results you cite, and the units: money is stored in integer cents, so write it in dollars ($19.25, or about $35 at the precision you mean); a rate is $/hr or $/mile. Never compute a figure in prose: a ratio, a share, a difference or an average you want to state is one more query whose cell you then quote. Clock times, hour windows and dates are not figures. Never guess a number you did not query.',
 ].join('\n');
 
@@ -49,7 +49,7 @@ const SAMPLE_SIZE_RULE = [
 
 const CAVEATS_RULE = [
   'Caveats. Everything behind the answer goes in the caveats list, one point each, not in the answer: the confounders you controlled for and the ones you could not (day of week, hour, zone, trip type, weather, week); for each number whether it is active $/hr or real shift $/hr; the zone quality when zones are compared; drizzle apart from rain; which slices are thin and what would settle them; the proxy used where a measurement is missing.',
-  'When asked for a rule to try: the answer states one testable rule for next week; the evidence for it and the counterevidence against it are stated in the answer in one sentence each, and the rule is never a prediction, so its trust word is thin or too-thin, never solid.',
+  'When asked for a rule to try: the answer states one testable rule for next week; the evidence for it and the counterevidence against it are stated in the answer in one sentence each, and the rule is never a prediction, so its trust word is too-thin (or thin, only when a cited result has a thin row), never solid.',
 ].join('\n');
 
 const NOT_CAPTURED = [

@@ -1005,6 +1005,7 @@ describe('runCapabilityEval over the golden store', () => {
       // Assert: Q1's details
       const d1 = questionIn(details, 1);
       expect(d1).toContain('Calls: 2, rejected replies: 0');
+      expect(d1).toContain('Trust: thin - 61 runs over 6 days');
       expect(d1).toContain('#### Queries');
       expect(d1.split('\n').some((line) => line.startsWith('q1 (25 rows, thin:'))).toBe(true);
       expect(d1).toContain('Thin groups (under 5 runs');
