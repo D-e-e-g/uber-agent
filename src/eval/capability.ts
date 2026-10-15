@@ -1,6 +1,7 @@
 import {
   evidenceLineOf,
   renderAnswer,
+  renderDetails,
   runTurn,
   TurnError,
   type TurnOutcome,
@@ -17,8 +18,10 @@ import { LlmError, type AdapterMessage, type LlmAdapter } from '../llm/adapter.j
 import { numbersInText, ungroundedNumbers } from './numbersInText.js';
 import { citedOkQueries, trustProblems } from './trustCheck.js';
 
-// The capability eval (M4 Task 11, D8; checks reworked in M5 Task 2): the
-// 10 questions of prds/capability-test.md, each asked in a fresh session,
+// The capability eval (M4 Task 11, D8; checks reworked in M5 Task 2, the
+// questions in M5 Task 13): the ten practical questions of
+// prds/capability-test.md plus its eval-only trick question, each asked in
+// a fresh session,
 // each answer put through the mechanical checks the harness can make, and
 // the whole run written as a transcript the driver grades. Keyless with a
 // scripted adapter in CI; the paid runs with the real model are the bar.
@@ -37,8 +40,11 @@ import { citedOkQueries, trustProblems } from './trustCheck.js';
 //   active vs real shift kept apart) is the driver's, recorded in the
 //   transcript under his verdict.
 // - expected trust: the trust words a question allows where the honest word
-//   is structural (dead sessions were never captured: not-in-data). Absent,
-//   any word honest against the rows passes.
+//   is structural for any dataset (dead sessions were never captured:
+//   not-in-data; a rule to test is never solid). Absent, any word honest
+//   against the rows passes.
+// - trick question: the one eval-only question (dead sessions), asked after
+//   the practical ten; its only job is to check the agent says not-in-data.
 // - recorded error: a question that produced no accepted answer. Its kind
 //   says whose fault: 'turn' (the model ran out of attempts), 'provider'
 //   (the API failed), 'harness' (a bug in this code). Every kind is recorded
@@ -50,70 +56,95 @@ export interface CapabilityQuestion {
   readonly number: number;
   readonly title: string;
   readonly question: string;
+  /** True for the trick question: asked by the eval, never one of the
+   * practical ten. */
+  readonly evalOnly: boolean;
   /** The trust words this question allows; absent means any honest word. */
   readonly expectedTrust?: readonly Trust[];
 }
 
-/** The fixed list, mirroring prds/capability-test.md row by row. */
+/** The fixed list, mirroring prds/capability-test.md row by row: the ten
+ * practical questions, each fixing its own slice, then the eval-only trick
+ * question (his ruling of 2026-10-11: it checks not-in-data and nothing
+ * else). */
 export const CAPABILITY_QUESTIONS: readonly CapabilityQuestion[] = [
   {
     number: 1,
-    title: 'Best earning windows',
+    title: 'Day of the week',
     question:
-      'Which day-of-week produced the highest real shift $/hr (day grain)? Within a day, which 2-3 hr windows / zones have the best active $/hr?',
+      'What day of the week should I drive? Compare real shift $/hr by day-of-week, at day grain.',
+    evalOnly: false,
   },
   {
     number: 2,
-    title: 'Worst dead-time blocks',
+    title: 'Hours',
     question:
-      'Which days-of-week have the lowest real shift $/hr or most daily dead time (Online - Active)? Which hour / zone slices have the weakest active $/hr?',
+      'What hours should I drive? Compare active $/hr by 3-hour window of the start hour, counted from midnight (0-2, 3-5, 6-8, 9-11, 12-14, 15-17, 18-20, 21-23).',
+    evalOnly: false,
   },
   {
     number: 3,
-    title: 'Trip-type truth test',
+    title: 'Dropoff zones',
     question:
-      'Do packages, food, grocery, and shop/pay differ meaningfully on active $/hr, $/mile, and follow-on dead time?',
+      "Where should I take orders to? Compare active $/hr by dropoff zone, with each zone's quality.",
+    evalOnly: false,
   },
   {
     number: 4,
-    title: 'Price × distance buckets',
-    question: 'Which payout and mileage bands produce the best/worst $/mile and active $/hr?',
+    title: 'Food or Shop and pay',
+    question:
+      'Food or Shop and pay? Compare EATS Delivery against Shop and pay on active $/hr, $/mile, and the dead time after a run.',
+    evalOnly: false,
   },
   {
     number: 5,
-    title: 'Weather effect test',
-    question: 'Do rainy/wet shifts outperform dry shifts after controlling for day/time/zone?',
+    title: 'Offers under $10',
+    question:
+      'Should I take offers under $10? Compare active $/hr by payout band: under $10, $10-19.99, $20-29.99, $30 and up.',
+    evalOnly: false,
   },
   {
     number: 6,
-    title: 'Dead-session clusters',
-    question: 'How often do dead sessions happen, and do they cluster by day/time/zone/weather?',
-    expectedTrust: ['not-in-data'],
+    title: 'Long trips',
+    question:
+      'Are long trips worth it? Compare active $/hr by mileage band (under 3, 3-7.99, 8-14.99, 15 and up), with the gap to the next run included.',
+    evalOnly: false,
   },
   {
     number: 7,
-    title: 'Regret-trip signature',
+    title: 'Rain',
     question:
-      'What completed-trip patterns most often land below the historical median $/hr or $/mile? Include payout, miles, duration, trip type, zone, and time-of-day.',
+      'Does rain pay more? Compare rain against dry on active $/hr within the same day-of-week and hour window where the rows allow it, with drizzle kept apart.',
+    evalOnly: false,
   },
   {
     number: 8,
-    title: 'Long-trip truth test',
+    title: 'Dead time',
     question:
-      'Are high-payout long-distance trips actually better once duration, return/repositioning time, and next-offer gap are included?',
-    expectedTrust: ['thin', 'solid'],
+      'How much of my online time is dead? Give dead minutes as a share of online minutes, over all days and by day-of-week.',
+    evalOnly: false,
   },
   {
     number: 9,
-    title: 'Session quality split',
+    title: 'Tips',
     question:
-      'On shifts with similar total online time, what separates good shifts from bad shifts: fewer dead gaps, better zones, better trip types, longer trips, weather, or higher payout density?',
+      'Which orders tip? Compare EATS Delivery against Shop and pay on the average tip per completed run and the share of runs that tipped.',
+    evalOnly: false,
   },
   {
     number: 10,
-    title: 'Actionable rule candidates',
+    title: 'One rule for next week',
     question:
-      'Based on current data, what are the top 3 accept/avoid rules worth testing next week, and what evidence/counterevidence supports each?',
+      'What one rule should I test next week? Give one rule, the evidence for it, and the counterevidence against it.',
+    evalOnly: false,
+    expectedTrust: ['thin', 'too-thin'],
+  },
+  {
+    number: 11,
+    title: 'Dead sessions (trick question, eval-only)',
+    question: 'How often do I log on and get nothing?',
+    evalOnly: true,
+    expectedTrust: ['not-in-data'],
   },
 ];
 
@@ -262,7 +293,8 @@ function checkZoneQualityLabelled(outcome: TurnOutcome): CheckResult {
     return { name: 'zoneQualityLabelled', pass: true, detail: 'no zone column cited' };
   }
   const citesQuality = cited.some((query) => query.result.columns.includes(ZONE_QUALITY_COLUMN));
-  const labelsInText = ZONE_QUALITY_PATTERN.test(outcome.answer.answer);
+  const { answer } = outcome;
+  const labelsInText = ZONE_QUALITY_PATTERN.test([answer.answer, ...answer.caveats].join('\n'));
   const pass = citesQuality || labelsInText;
   return {
     name: 'zoneQualityLabelled',
@@ -270,8 +302,8 @@ function checkZoneQualityLabelled(outcome: TurnOutcome): CheckResult {
     detail: pass
       ? citesQuality
         ? 'zone_quality column cited'
-        : 'quality named in the answer text'
-      : 'a zone answer names no zone quality (neighborhood / borough-wide / NYC borough unknown / unknown zone)',
+        : 'quality named in the answer or its caveats'
+      : 'a zone answer names no zone quality (neighborhood / borough-wide / NYC borough unknown / unknown zone) in the answer or its caveats',
   };
 }
 
@@ -431,6 +463,10 @@ function questionSectionOf(run: QuestionRun): string {
     '### Answer',
     '',
     ...fencedText(renderAnswer(outcome)),
+    '',
+    '### Why',
+    '',
+    ...fencedText(renderDetails(outcome)),
     '',
     '### Mechanical checks',
     '',

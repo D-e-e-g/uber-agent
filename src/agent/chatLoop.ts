@@ -44,6 +44,13 @@ import { guardSampleSize } from './sampleSize.js';
 //   except a not-in-data answer, the one honest ungrounded answer
 //   (protocol's isUngrounded).
 // - trust line: `Trust: <word> - <sampleSize>`, right after the answer text.
+//   The answer and its trust line are all the chat prints for a turn (the
+//   oracle shape, M5 Task 13).
+// - details: what the answer rests on - caveats, the evidence footer with
+//   the guard's verdicts, the ranking - printed only when the driver types
+//   `why`, for the last accepted answer of the session. `why` is a session
+//   command: no model call, never carried into the history. An errored
+//   turn clears the last answer, so `why` never explains a stale one.
 // - startup banner: what was loaded, printed once before the first prompt.
 // Every model-written string is stripped of control characters before it
 // reaches the terminal: the model proposes text, the harness decides what
@@ -174,6 +181,9 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
 export const UNGROUNDED_LINE = 'UNGROUNDED: no query backs this answer';
 const PROMPT = '> ';
 const EXIT_COMMAND = 'exit';
+const WHY_COMMAND = 'why';
+const NO_ANSWER_YET_LINE = 'nothing to explain: no answer in this session yet';
+const LAST_TURN_FAILED_LINE = 'nothing to explain: the last question got no answer';
 
 function oneLine(sql: string): string {
   return stripControlCharacters(sql.replace(/\s+/g, ' ')).trim();
@@ -207,10 +217,20 @@ function rankedLabelOf(group: string | number | null): string {
   return group === null ? 'not known (NULL)' : stripControlCharacters(String(group));
 }
 
-/** The answer as the driver reads it: banner line when ungrounded, the
- * text, the trust line with the sample size, the caveats, the evidence
- * footer, the ranking. */
+/** The answer as the driver reads it: the ungrounded line when no query
+ * backs it, the text, the trust line with the sample size. */
 export function renderAnswer(outcome: TurnOutcome): string {
+  const { answer } = outcome;
+  return [
+    ...(isUngrounded(answer) ? [UNGROUNDED_LINE] : []),
+    stripControlCharacters(answer.answer, true),
+    `Trust: ${answer.trust} - ${stripControlCharacters(answer.sampleSize)}`,
+  ].join('\n');
+}
+
+/** What the answer rests on, for `why`: the caveats, the evidence footer
+ * (cited queries with their guard verdicts), the ranking. */
+export function renderDetails(outcome: TurnOutcome): string {
   const { answer } = outcome;
   const cited = citedQueriesOf(outcome);
   const caveats =
@@ -226,14 +246,7 @@ export function renderAnswer(outcome: TurnOutcome): string {
           'Ranked:',
           ...answer.ranked.map((entry) => `- ${rankedLabelOf(entry.group)} (n ${String(entry.n)})`),
         ];
-  return [
-    ...(isUngrounded(answer) ? [UNGROUNDED_LINE] : []),
-    stripControlCharacters(answer.answer, true),
-    `Trust: ${answer.trust} - ${stripControlCharacters(answer.sampleSize)}`,
-    ...caveats,
-    ...evidence,
-    ...ranked,
-  ].join('\n');
+  return [...caveats, ...evidence, ...ranked].join('\n');
 }
 
 /** What one finished turn adds to the session history: the question, then
@@ -264,6 +277,8 @@ export interface ChatOptions {
 interface SessionState {
   readonly history: readonly AdapterMessage[];
   readonly nextQueryNumber: number;
+  /** What `why` explains: the last accepted answer, or why there is none. */
+  readonly last: TurnOutcome | 'none' | 'failed';
 }
 
 /** The errors a turn reports and survives; anything else propagates. */
@@ -289,29 +304,40 @@ async function askOnce(
     return {
       history: [...state.history, ...carryForward(question, outcome)],
       nextQueryNumber: state.nextQueryNumber + outcome.queries.length,
+      last: outcome,
     };
   } catch (error: unknown) {
     if (!isReportedError(error)) throw error;
     options.output.write(`error: ${stripControlCharacters(error.message)}\n`);
     const spent = error instanceof TurnError ? error.queries.length : 0;
-    return { ...state, nextQueryNumber: state.nextQueryNumber + spent };
+    return { ...state, nextQueryNumber: state.nextQueryNumber + spent, last: 'failed' };
   }
 }
 
-/** Run the session to completion: a prompt, a line, a turn, until 'exit' or
- * the end of input. Provider and turn errors are printed and the loop goes
- * on; anything else propagates with the input released, never a hang. */
+/** The `why` command: the details of the last accepted answer, or one line
+ * saying why there is none. Never a model call. */
+function explainLast(state: SessionState): string {
+  if (state.last === 'none') return NO_ANSWER_YET_LINE;
+  if (state.last === 'failed') return LAST_TURN_FAILED_LINE;
+  return renderDetails(state.last);
+}
+
+/** Run the session to completion: a prompt, a line, a turn (or `why`),
+ * until 'exit' or the end of input. Provider and turn errors are printed
+ * and the loop goes on; anything else propagates with the input released,
+ * never a hang. */
 export async function runChat(options: ChatOptions): Promise<void> {
   const { input, output } = options;
   if (options.startupBanner !== undefined) output.write(`${options.startupBanner}\n`);
   const lines = createInterface({ input, crlfDelay: Infinity });
   try {
-    let state: SessionState = { history: [], nextQueryNumber: 1 };
+    let state: SessionState = { history: [], nextQueryNumber: 1, last: 'none' };
     output.write(PROMPT);
     for await (const raw of lines) {
       const line = raw.trim();
       if (line === EXIT_COMMAND) return;
-      if (line !== '') state = await askOnce(line, state, options);
+      if (line === WHY_COMMAND) output.write(`${explainLast(state)}\n`);
+      else if (line !== '') state = await askOnce(line, state, options);
       output.write(PROMPT);
     }
     output.write('\n');

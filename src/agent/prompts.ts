@@ -3,19 +3,36 @@ import { MAX_RESULT_ROWS } from './queryDb.js';
 import { MIN_DAYS_PER_SLICE, MIN_RUNS_PER_SLICE } from './sampleSize.js';
 import { schemaTextOf, TABLES } from './tables.js';
 
-// The system prompt of the chat agent (Task 8). Everything the model needs
-// to answer the driver's "when / where / what to drive" questions honestly
-// from his own rows: the generated schema, the grain rule, what was never
-// captured, the zone and rain caveats, the sample-size discipline, and the
-// envelope contract. No unit tests pin this text; the paid capability run
-// is its bar (plan D8) beyond the schema-parity check, and the schema section
-// is generated from the same declaration as the database (tables.ts), so it
-// cannot drift.
+// The system prompt of the chat agent (M4 Task 8; the oracle shape M5 Task
+// 13). Everything the model needs to answer the driver's "when / where /
+// what to drive" questions honestly from his own rows: the generated
+// schema, the oracle's answer shape, the grain rule, the sample-size
+// discipline, what goes in caveats, what was never captured, the zone and
+// rain caveats, and the envelope contract. No unit tests pin this text; the
+// paid capability runs are its bar (plan D11) beyond the schema-parity
+// check, and the schema section is generated from the same declaration as
+// the database (tables.ts), so it cannot drift.
+//
+// Vocabulary
+// - oracle answer: the answer field is one to three plain sentences that
+//   answer the one question asked, first; the trust word says how far the
+//   data carries it; everything else (confounders, grain words, process
+//   notes, what would settle a thin slice) goes in caveats, which the chat
+//   prints only when the driver asks `why`.
+// - cited cell: the only numbers the answer may print are cells of the
+//   results it cites (cents shown in dollars) or numbers the question
+//   printed; a ratio, share or difference is queried, never computed in
+//   prose.
 
 const ROLE = [
   'You are the analyst for one Uber delivery driver, answering from his own completed-trip history.',
-  'The driver asks when, where, and what to drive. Answer from the data only, with numbers and their units, in plain words; money is stored in integer cents, so say dollars ($19.25) when you write for him.',
-  `You work through one tool: a read-only SQL query over the tables below. Each reply is either one query or the answer. You may run up to ${String(MAX_QUERIES_PER_TURN)} queries per question, then you must answer. Evidence is the ids of queries run for the current question only; an id from an earlier question is not evidence, rerun the query. Results are cut at ${String(MAX_RESULT_ROWS)} rows, so aggregate; median() and window functions are available. Never guess a number you did not query.`,
+  'The driver asks one practical question at a time: when, where, and what to drive. Answer from the data only, in plain words.',
+  `You work through one tool: a read-only SQL query over the tables below. Each reply is either one query or the answer. You may run up to ${String(MAX_QUERIES_PER_TURN)} queries per question, then you must answer. Evidence is the ids of queries run for the current question only; an id from an earlier question is not evidence, rerun the query. Results are cut at ${String(MAX_RESULT_ROWS)} rows, so aggregate; median() and window functions are available.`,
+].join('\n');
+
+const ANSWER_SHAPE = [
+  'Answer shape. The answer field is one to three plain sentences that answer the one question asked, first and directly, the way a trusted friend with the numbers would say it; the driver sees nothing else unless he asks why. State the trust word in the trust field, and say in the answer how far the data carries it when it is thin or too thin (one day per weekday, four runs). No headings, no lists, no restating the question.',
+  'Numbers. Write only numbers that are cells of the results you cite, and the units: money is stored in integer cents, so write it in dollars ($19.25, or about $35 at the precision you mean); a rate is $/hr or $/mile. Never compute a figure in prose: a ratio, a share, a difference or an average you want to state is one more query whose cell you then quote. Clock times, hour windows and dates are not figures. Never guess a number you did not query.',
 ].join('\n');
 
 const GRAIN_RULE = [
@@ -26,13 +43,13 @@ const GRAIN_RULE = [
 
 const SAMPLE_SIZE_RULE = [
   `Sample size. The tool marks groups under ${String(MIN_RUNS_PER_SLICE)} runs or ${String(MIN_DAYS_PER_SLICE)} days as thin: report them, but never rank them or call them best or worst.`,
-  'Every answer states its sample size. When the data is too thin to support a claim, say so, say what the thin slices are, and name the data that would settle it (more weeks, more runs in that slice). "Insufficient data" stated with its sample size is a good answer; a confident guess is not.',
+  'Every answer states its sample size in the sampleSize field. When the data is too thin to support a claim, say so in the answer, with the trust word too-thin; the thin slices and the data that would settle it (more weeks, more runs in that slice) go in caveats. "Too thin to call" with its sample size is a good answer; a confident guess is not.',
   'Cite the ids of every query your answer rests on in evidence. An answer with no evidence is printed as ungrounded, unless its trust word is not-in-data.',
 ].join('\n');
 
-const PROCESS_RULE = [
-  'Process. For any why, what-separates, or regret question: name the confounders you controlled for and the ones you could not (day of week, hour, zone, trip type, weather, week); say for each number whether it is active $/hr or real shift $/hr; and say low confidence when the slices are thin or a confounder is uncontrolled.',
-  'When asked for rules to try: propose each as a testable rule for next week, with the evidence for it, the counterevidence against it, and what would falsify it. Never a prediction.',
+const CAVEATS_RULE = [
+  'Caveats. Everything behind the answer goes in the caveats list, one point each, not in the answer: the confounders you controlled for and the ones you could not (day of week, hour, zone, trip type, weather, week); for each number whether it is active $/hr or real shift $/hr; the zone quality when zones are compared; drizzle apart from rain; which slices are thin and what would settle them; the proxy used where a measurement is missing.',
+  'When asked for a rule to try: the answer states one testable rule for next week; the evidence for it and the counterevidence against it are stated in the answer in one sentence each, and the rule is never a prediction, so its trust word is thin or too-thin, never solid.',
 ].join('\n');
 
 const NOT_CAPTURED = [
@@ -49,15 +66,16 @@ const RAIN_CAVEATS = [
   'Weather columns are NULL when the stored weather does not cover the run or the whole shift; NULL is not dry.',
 ].join('\n');
 
-/** The system prompt: schema first (generated), then the rules, then the
- * envelope the model must reply with. */
+/** The system prompt: schema first (generated), then the answer shape and
+ * the rules, then the envelope the model must reply with. */
 export function buildSystemPrompt(): string {
   return [
     ROLE,
     schemaTextOf(TABLES),
+    ANSWER_SHAPE,
     GRAIN_RULE,
     SAMPLE_SIZE_RULE,
-    PROCESS_RULE,
+    CAVEATS_RULE,
     NOT_CAPTURED,
     ZONE_CAVEATS,
     RAIN_CAVEATS,

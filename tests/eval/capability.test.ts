@@ -6,7 +6,7 @@ import { buildDataset } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
 import type { GuardedResult } from '../../src/agent/sampleSize.js';
 import type { AnswerEnvelope, ExecutedQuery, Trust } from '../../src/agent/protocol.js';
-import { renderAnswer, type TurnOutcome } from '../../src/agent/chatLoop.js';
+import { renderAnswer, renderDetails, type TurnOutcome } from '../../src/agent/chatLoop.js';
 import {
   CAPABILITY_QUESTIONS,
   checkAnswerMechanically,
@@ -20,7 +20,8 @@ import {
 } from '../../src/eval/capability.js';
 
 // The capability eval, layer 1 (M4 Task 11, D8): the keyless proof of the
-// harness. The ten fixed questions of capability-test.md each run in a fresh
+// harness. The fixed questions of capability-test.md (the practical ten plus
+// the eval-only dead-sessions trick question, M5 Task 12) each run in a fresh
 // chat session through the real turn loop over the read-only database; every
 // finished turn gets the five mechanical checks (grounded, every printed
 // number grounded in a cited cell or the question, the trust word honest
@@ -55,11 +56,13 @@ const QUESTION_A: CapabilityQuestion = {
   number: 1,
   title: 'Zone test',
   question: 'Where do my runs end?',
+  evalOnly: false,
 };
 const QUESTION_B: CapabilityQuestion = {
   number: 2,
   title: 'Count test',
   question: 'How many runs did I log?',
+  evalOnly: false,
 };
 
 const BASE_ANSWER: AnswerEnvelope = {
@@ -151,50 +154,67 @@ function headerOf(report: string): string {
 }
 
 describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
+  /** The ten practical questions, then the eval-only trick question (M5
+   * Task 12: the dead-sessions question left the ten by the driver's ruling
+   * and stays in the eval to check that the agent says not-in-data). */
   const TITLES = [
-    'Best earning windows',
-    'Worst dead-time blocks',
-    'Trip-type truth test',
-    'Price × distance buckets',
-    'Weather effect test',
-    'Dead-session clusters',
-    'Regret-trip signature',
-    'Long-trip truth test',
-    'Session quality split',
-    'Actionable rule candidates',
+    'Day of the week',
+    'Hours',
+    'Dropoff zones',
+    'Food or Shop and pay',
+    'Offers under $10',
+    'Long trips',
+    'Rain',
+    'Dead time',
+    'Tips',
+    'One rule for next week',
+    'Dead sessions (trick question, eval-only)',
   ];
   /** One phrase per row that only that row's question text carries. */
   const DISTINGUISHING_PHRASES = [
-    'real shift $/hr',
-    'dead time',
-    'shop/pay',
-    'mileage bands',
-    'rainy/wet',
-    'dead sessions',
-    'historical median',
-    'next-offer gap',
-    'good shifts from bad shifts',
-    'top 3',
+    'day of the week',
+    'What hours',
+    'dropoff zone',
+    'Food or Shop and pay',
+    'under $10',
+    'long trips',
+    'Does rain pay',
+    'online time is dead',
+    'Which orders tip',
+    'one rule',
+    'How often do I log on',
   ];
 
-  it('holds the ten questions, numbered 1 to 10 in order, under their PRD titles', () => {
+  it('holds the ten practical questions and the trick question, numbered 1 to 11 in order, under their PRD titles', () => {
     // Assert
-    expect(CAPABILITY_QUESTIONS).toHaveLength(10);
+    expect(CAPABILITY_QUESTIONS).toHaveLength(11);
     expect(CAPABILITY_QUESTIONS.map((question) => question.number)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
     ]);
     expect(CAPABILITY_QUESTIONS.map((question) => question.title)).toEqual(TITLES);
   });
 
-  it("each question carries its table row's full question text", () => {
+  it("each question carries its table row's full question text, and only its own row carries its phrase", () => {
     // Assert
     CAPABILITY_QUESTIONS.forEach((question, index) => {
       expect(question.question.trim()).not.toBe('');
       expect(question.question).toContain(DISTINGUISHING_PHRASES[index]);
+      const carriers = CAPABILITY_QUESTIONS.filter((other) =>
+        other.question.includes(DISTINGUISHING_PHRASES[index] ?? ''),
+      );
+      expect(carriers).toEqual([question]);
     });
   });
 
-  it('Q6 expects not-in-data, Q8 expects thin or solid, the other eight expect nothing', () => {
+  it('only the eleventh question is eval-only: the practical ten are asked by the driver, the trick question by the eval alone', () => {
+    // Assert
+    expect(CAPABILITY_QUESTIONS.map((question) => question.evalOnly)).toEqual([
+      ...Array.from({ length: 10 }, () => false),
+      true,
+    ]);
+  });
+
+  it('Q10 expects thin or too-thin (a rule to test is never solid), Q11 expects not-in-data, the other nine expect nothing', () => {
     // Arrange
     const EXPECTED_TRUST: readonly (readonly Trust[] | undefined)[] = [
       undefined,
@@ -202,11 +222,12 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
       undefined,
       undefined,
       undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ['thin', 'too-thin'],
       ['not-in-data'],
-      undefined,
-      ['thin', 'solid'],
-      undefined,
-      undefined,
     ];
 
     // Assert
@@ -298,6 +319,7 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
       number: 3,
       title: 'Rate test',
       question: 'What do my top 3 zones pay per hour?',
+      evalOnly: false,
     };
 
     // Act
@@ -348,6 +370,7 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
       number: 6,
       title: 'Dead-session clusters',
       question: 'How often do dead sessions happen, and do they cluster by day/time/zone/weather?',
+      evalOnly: true,
       expectedTrust: ['not-in-data'],
     };
 
@@ -435,6 +458,26 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
         true,
       );
     }
+  });
+
+  it('zoneQualityLabelled passes a zone answer that names the quality only in a caveat (where the oracle prompt sends it)', () => {
+    // Arrange: the answer text has no quality word; a caveat does
+    const outcome = outcomeOf(
+      answerOf({
+        answer: 'Brooklyn ends most runs.',
+        trust: 'thin',
+        evidence: ['q1'],
+        caveats: ['Brooklyn is borough-wide, as coarse as all of Queens'],
+      }),
+      [ZONE_Q1],
+    );
+
+    // Act
+    const check = checkOf(checkAnswerMechanically(outcome, QUESTION_A), 'zoneQualityLabelled');
+
+    // Assert
+    expect(check.pass).toBe(true);
+    expect(check.detail).toContain('caveats');
   });
 
   it('zoneQualityLabelled passes when a cited result carries a zone_quality column', () => {
@@ -675,10 +718,10 @@ describe('runCapabilityEval over the golden store', () => {
     expect(run.pass).toBe(false);
   });
 
-  it('with no questions given it asks the ten fixed questions, in order, each verbatim', async () => {
-    // Arrange: ten ungrounded answers (accepted by the turn, failed by the checks)
+  it('with no questions given it asks the eleven fixed questions, in order, each verbatim', async () => {
+    // Arrange: eleven ungrounded answers (accepted by the turn, failed by the checks)
     const adapter = new ScriptedAdapter(
-      Array.from({ length: 10 }, () => answerReply({ evidence: [], answer: 'A vibe.' })),
+      Array.from({ length: 11 }, () => answerReply({ evidence: [], answer: 'A vibe.' })),
     );
 
     // Act
@@ -737,6 +780,10 @@ describe('runCapabilityEval over the golden store', () => {
       if (outcome === null || outcome === undefined) throw new Error('Q1 has no outcome');
       expect(q1).toMatch(
         new RegExp('```[a-z]*\\n' + escapeRegExp(renderAnswer(outcome)) + '\\n```'),
+      );
+      expect(q1).toContain('### Why');
+      expect(q1).toMatch(
+        new RegExp('```[a-z]*\\n' + escapeRegExp(renderDetails(outcome)) + '\\n```'),
       );
       expect(q1).toContain('### Mechanical checks');
       expect(q1).toMatch(/^\| check \| pass \| detail \|$/m);
