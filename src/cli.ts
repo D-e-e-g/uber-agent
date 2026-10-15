@@ -554,8 +554,13 @@ async function main(argv: readonly string[]): Promise<number> {
       console.log(result.report);
       return 0;
     }
-    if (args.command === 'capture-week') return runCaptureWeek(args.weekStart, args.outDir);
-    if (args.command === 'ingest-web') return runIngestWeb(args.capturesDir, args.dataDir);
+    // `return await`, not `return`: a bare return of the promise leaves the
+    // try before it settles, so a refusal skips the catch below and Node
+    // prints a source excerpt and a stack instead of the one Error line.
+    if (args.command === 'capture-week') {
+      return await runCaptureWeek(args.weekStart, args.outDir);
+    }
+    if (args.command === 'ingest-web') return await runIngestWeb(args.capturesDir, args.dataDir);
     switch (args.command) {
       case 'extract': {
         const result = await extractAndShow({

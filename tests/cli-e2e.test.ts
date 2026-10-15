@@ -456,6 +456,10 @@ describe('capture-week command', () => {
     expect(result.code).toBe(1);
     expect(result.stderr).not.toContain('usage');
     expect(result.stderr).toContain('CHROME_DEVTOOLS_AXI_AUTO_CONNECT');
+    // One `Error: ...` line, never Node's source excerpt and stack (the
+    // command's promise is awaited inside main's try)
+    expect(result.stderr.trim()).toMatch(/^Error: /);
+    expect(result.stderr).not.toMatch(/^ {4}at /m);
     await expect(access(outDir)).rejects.toThrow(/ENOENT/);
   });
 
