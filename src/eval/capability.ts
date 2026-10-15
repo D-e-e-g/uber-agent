@@ -136,9 +136,9 @@ export const CAPABILITY_QUESTIONS: readonly CapabilityQuestion[] = [
   },
   {
     number: 9,
-    title: 'Tips',
+    title: 'Tipped runs',
     question:
-      'Which orders tip? Compare EATS Delivery against Shop and pay on the average tip per completed run and the share of runs that tipped.',
+      'Do tipped runs actually pay more per hour than untipped ones? Compare active $/hr over completed runs that tipped against those that did not.',
     evalOnly: false,
   },
   {

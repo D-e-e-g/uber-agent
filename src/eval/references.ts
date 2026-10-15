@@ -181,34 +181,12 @@ export const GOLDEN_WEB_REFERENCES: readonly QuestionReference[] = [
     trust: ['solid', 'thin'],
     facts: [
       {
-        label: 'EATS Delivery tips ($3.86 average, or 67.9% of runs tipped)',
-        anyOf: [
-          {
-            sql: `SELECT AVG(tip_cents) AS avg_tip_cents FROM runs WHERE ${COMPLETED} AND type = 'EATS Delivery'`,
-            column: 'avg_tip_cents',
-            value: 385.89,
-          },
-          {
-            sql: `SELECT SUM(CASE WHEN tip_cents > 0 THEN 1 ELSE 0 END) * 1.0 / COUNT(*) AS tipped_share FROM runs WHERE ${COMPLETED} AND type = 'EATS Delivery'`,
-            column: 'tipped_share',
-            value: 0.6786,
-          },
-        ],
+        label: 'tipped runs active $/hr ($31.70/hr)',
+        anyOf: [activeRate('tip_cents > 0', 3170.04)],
       },
       {
-        label: 'Shop and pay tips ($3.12 average, or 50% of runs tipped)',
-        anyOf: [
-          {
-            sql: `SELECT AVG(tip_cents) AS avg_tip_cents FROM runs WHERE ${COMPLETED} AND type = 'Shop and pay'`,
-            column: 'avg_tip_cents',
-            value: 312.25,
-          },
-          {
-            sql: `SELECT SUM(CASE WHEN tip_cents > 0 THEN 1 ELSE 0 END) * 1.0 / COUNT(*) AS tipped_share FROM runs WHERE ${COMPLETED} AND type = 'Shop and pay'`,
-            column: 'tipped_share',
-            value: 0.5,
-          },
-        ],
+        label: 'untipped runs active $/hr ($25.47/hr)',
+        anyOf: [activeRate('tip_cents = 0', 2547.32)],
       },
     ],
   },

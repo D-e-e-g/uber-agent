@@ -195,7 +195,7 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
     'Long trips',
     'Rain',
     'Dead time',
-    'Tips',
+    'Tipped runs',
     'One rule for next week',
     'Dead sessions (trick question, eval-only)',
   ];
@@ -209,7 +209,7 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
     'long trips',
     'Does rain pay',
     'online time is dead',
-    'Which orders tip',
+    'tipped runs',
     'one rule',
     'How often do I log on',
   ];
