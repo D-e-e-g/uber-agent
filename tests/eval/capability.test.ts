@@ -125,7 +125,7 @@ function executed(id: string, result: GuardedResult, sql = ZONE_SQL): ExecutedQu
 }
 
 function outcomeOf(answer: AnswerEnvelope, queries: readonly ExecutedQuery[]): TurnOutcome {
-  return { answer, queries, rejectedReplies: 0 };
+  return { answer, queries, rejectedReplies: 0, truncatedReplies: 0 };
 }
 
 /** q1: a zone aggregate with one thick group (Brooklyn, 15) and one thin (Astoria, 4). */
@@ -799,6 +799,36 @@ describe('runCapabilityEval over the golden store', () => {
       expect(namesOf(entry.checks)).toEqual(CHECK_ORDER);
       expect(entry.checks.every((check) => check.pass)).toBe(true);
     }
+  });
+
+  it('a reply cut at the cap is asked for again, the question still passes, and its Calls line names the cut', async () => {
+    // Arrange: the first call of Q1 is cut (a thinking runaway), everything after follows the passing script
+    const scripted = new ScriptedAdapter(PASSING_SCRIPT);
+    let cut = false;
+    const adapter: LlmAdapter = {
+      complete: (system, messages) => {
+        if (!cut) {
+          cut = true;
+          return Promise.reject(
+            new LlmError('truncated', 'model output truncated at 16000 tokens'),
+          );
+        }
+        return scripted.complete(system, messages);
+      },
+    };
+
+    // Act
+    const run = await runCapabilityEval(evalOptions(adapter));
+    const report = renderCapabilityReport(run);
+
+    // Assert
+    expect(run.pass).toBe(true);
+    expect(run.questions[0]?.calls).toBe(3);
+    expect(run.questions[0]?.outcome?.truncatedReplies).toBe(1);
+    expect(run.questions[1]?.calls).toBe(2);
+    expect(report).toContain('Calls: 3, rejected replies: 0, replies cut at the cap: 1');
+    expect(report).toContain('Calls: 2, rejected replies: 0\n');
+    expect(report).toContain('Total calls: 5');
   });
 
   it('with the golden pins a Q1 answer with no Saturday figure fails referenceNumbers and the run; with no pins the check is skipped', async () => {

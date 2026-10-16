@@ -10,7 +10,7 @@ import {
 } from '../../src/llm/anthropic.js';
 
 // The Anthropic adapter against a stubbed beta stream: the request shape
-// (streaming, effort high, the 128000 cap, the 120000 task budget under
+// (streaming, effort high, the 16000 cap, the 120000 task budget under
 // its beta, adaptive thinking, image-before-text blocks), the usage hook,
 // and the explicit error surface. Never the network.
 
@@ -76,7 +76,7 @@ describe('AnthropicAdapter - request shape', () => {
     const params = paramsOf(stream);
     expect(params.model).toBe('claude-sonnet-5-5');
     expect(params.system).toBe('You read screenshots.');
-    expect(params.max_tokens).toBe(128000);
+    expect(params.max_tokens).toBe(16000);
     expect(params.thinking).toEqual({ type: 'adaptive' });
     expect(params.output_config).toEqual({
       effort: 'high',
@@ -150,7 +150,7 @@ describe('AnthropicAdapter - request shape', () => {
 
     await adapterWith(client, record).complete('sys', IMAGE_TURN);
     await expect(adapterWith(truncated.client, record).complete('sys', IMAGE_TURN)).rejects.toThrow(
-      /truncat/,
+      /cut at the 16000-token cap/,
     );
 
     expect(usages).toEqual([
@@ -159,21 +159,16 @@ describe('AnthropicAdapter - request shape', () => {
     ]);
   });
 
-  it('refuses a task budget above the reply cap at construction', () => {
+  it('refuses a task budget under the API minimum of 20000 at construction; the cap is independent of it', () => {
     const { client } = stubClient(() => Promise.resolve(messageResponse([])));
+    const options = { apiKey: 'k', model: 'claude-sonnet-5-5', maxOutputTokens: 1000 };
 
+    expect(() => new AnthropicAdapter({ ...options, taskBudgetTokens: 19999 }, client)).toThrow(
+      /task budget 19999 is under the API minimum 20000/,
+    );
     expect(
-      () =>
-        new AnthropicAdapter(
-          {
-            apiKey: 'k',
-            model: 'claude-sonnet-5-5',
-            maxOutputTokens: 1000,
-            taskBudgetTokens: 2000,
-          },
-          client,
-        ),
-    ).toThrow(/task budget 2000 exceeds the reply cap 1000/);
+      () => new AnthropicAdapter({ ...options, taskBudgetTokens: 20000 }, client),
+    ).not.toThrow();
   });
 });
 
@@ -227,14 +222,14 @@ describe('AnthropicAdapter - explicit error surface', () => {
     });
   });
 
-  it('treats a max_tokens-truncated response as malformed, naming the truncation', async () => {
+  it('reports a max_tokens-truncated response as kind "truncated", naming the cap', async () => {
     const { client } = stubClient(() =>
       Promise.resolve(messageResponse([{ type: 'text', text: '{"partial":' }], 'max_tokens')),
     );
 
     await expect(adapterWith(client).complete('sys', IMAGE_TURN)).rejects.toMatchObject({
-      kind: 'malformed_response',
-      message: expect.stringContaining('truncat') as string,
+      kind: 'truncated',
+      message: expect.stringContaining('cut at the 16000-token cap') as string,
     });
   });
 });

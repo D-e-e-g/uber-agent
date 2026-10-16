@@ -14,7 +14,7 @@ import {
   type AnswerEnvelope,
   type ExecutedQuery,
 } from '../../src/agent/protocol.js';
-import { runTurn, TurnError, type TurnOptions } from '../../src/agent/chatLoop.js';
+import { CAP_RETRIES, runTurn, TurnError, type TurnOptions } from '../../src/agent/chatLoop.js';
 
 // The tool protocol (M4 Task 7, plan D2): the model proposes, the harness
 // decides. Every model reply is one JSON envelope - a `query` (one SQL
@@ -535,15 +535,62 @@ describe('buildRetryFeedback and renderToolResult', () => {
 });
 
 describe('runTurn', () => {
-  it('lets a provider error propagate unchanged and uncounted', async () => {
+  it('lets a provider error propagate unchanged and uncounted, after one call: only a cut reply is asked for again', async () => {
     // Arrange: an adapter that fails the way the xAI client does
+    let calls = 0;
     const failing: LlmAdapter = {
-      complete: () => Promise.reject(new LlmError('api', 'xAI is down')),
+      complete: () => {
+        calls += 1;
+        return Promise.reject(new LlmError('api', 'xAI is down'));
+      },
     };
 
     // Act + Assert
     await expect(runTurn(turn(failing))).rejects.toThrow(LlmError);
     await expect(runTurn(turn(failing))).rejects.toThrow('xAI is down');
+    expect(calls).toBe(2);
+  });
+
+  it('asks the same call again once when the reply was cut at the cap, and counts the cut reply', async () => {
+    // Arrange: the first reply hits the provider's cap (a thinking runaway), the retry is the query
+    const { adapter, calls } = cutThenScripted(1, [
+      queryReply(ZONE_SQL),
+      answerReply({ evidence: ['q1'] }),
+    ]);
+
+    // Act
+    const outcome = await runTurn(turn(adapter));
+
+    // Assert
+    expect(outcome.truncatedReplies).toBe(1);
+    expect(outcome.rejectedReplies).toBe(0);
+    expect(outcome.answer.evidence).toEqual(['q1']);
+    expect(calls).toHaveLength(2 + CAP_RETRIES);
+    expect(calls[1]).toEqual(calls[0]);
+  });
+
+  it('a cut on a later call is asked for again with the tool result in place, and a turn that then fails carries the count', async () => {
+    // Arrange: the query runs, the reply to its result is cut once, then two bad replies end the turn
+    const { adapter, calls } = cutThenScriptedAt(2, [queryReply(ZONE_SQL), 'not json', 'not json']);
+
+    // Act
+    const error = await turnErrorOf(runTurn(turn(adapter, { maxAttempts: 2 })));
+
+    // Assert
+    expect(error.truncatedReplies).toBe(1);
+    expect(error.queries.map((query) => query.id)).toEqual(['q1']);
+    expect(calls).toHaveLength(4);
+    expect(calls[2]).toEqual(calls[1]);
+    expect(lastText(calls[2] ?? [])).toContain('"id":"q1"');
+  });
+
+  it('a second cut of the same call is the provider error, after exactly two calls', async () => {
+    // Arrange
+    const { adapter, calls } = cutThenScripted(CAP_RETRIES + 1, [queryReply(ZONE_SQL)]);
+
+    // Act + Assert
+    await expect(runTurn(turn(adapter))).rejects.toMatchObject({ kind: 'truncated' });
+    expect(calls).toHaveLength(CAP_RETRIES + 1);
   });
 
   const SYSTEM = 'You answer the driver from his own data.';
@@ -557,6 +604,40 @@ describe('runTurn', () => {
   afterAll(() => {
     db.close();
   });
+
+  /** An adapter that replays the script, except that one call (1-based)
+   * hits the provider's cap `cuts` times before its scripted reply. */
+  function cutThenScriptedAt(
+    cutCall: number,
+    replies: readonly string[],
+    cuts = 1,
+  ): { adapter: LlmAdapter; calls: (readonly AdapterMessage[])[] } {
+    const calls: (readonly AdapterMessage[])[] = [];
+    const adapter: LlmAdapter = {
+      complete: (_system, messages) => {
+        calls.push([...messages]);
+        const cutsSoFar = Math.max(0, Math.min(cuts, calls.length - cutCall + 1));
+        if (calls.length >= cutCall && calls.length < cutCall + cuts) {
+          return Promise.reject(
+            new LlmError('truncated', 'reply cut at the 16000-token cap (a thinking runaway)'),
+          );
+        }
+        const reply = replies[calls.length - cutsSoFar - 1];
+        return reply === undefined
+          ? Promise.reject(new Error('out of replies'))
+          : Promise.resolve(reply);
+      },
+    };
+    return { adapter, calls };
+  }
+
+  /** An adapter whose first `cuts` replies hit the provider's cap, then the script. */
+  function cutThenScripted(
+    cuts: number,
+    replies: readonly string[],
+  ): { adapter: LlmAdapter; calls: (readonly AdapterMessage[])[] } {
+    return cutThenScriptedAt(1, replies, cuts);
+  }
 
   function turn(adapter: LlmAdapter, overrides: Partial<TurnOptions> = {}): TurnOptions {
     return { adapter, db, system: SYSTEM, history: [], question: QUESTION, ...overrides };

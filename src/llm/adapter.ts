@@ -14,7 +14,9 @@ export interface AdapterMessage {
   images?: readonly VisionImage[];
 }
 
-export type LlmErrorKind = 'auth' | 'rate_limit' | 'malformed_response' | 'api';
+/** `truncated`: the reply hit the provider's output cap (stop reason
+ * max_tokens or length) - a runaway, retried once by the turn loop. */
+export type LlmErrorKind = 'auth' | 'rate_limit' | 'malformed_response' | 'truncated' | 'api';
 
 /** Raised for every provider failure, tagged so callers can branch without
  * ever importing a provider's own error classes. */

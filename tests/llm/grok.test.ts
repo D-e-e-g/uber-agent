@@ -207,14 +207,14 @@ describe('GrokAdapter - explicit error surface', () => {
     });
   });
 
-  it('treats a length-truncated completion as malformed, naming the truncation', async () => {
+  it('reports a length-truncated completion as kind "truncated", naming the truncation', async () => {
     const { fetchFn } = stubFetch(() =>
       Promise.resolve(okResponse(chatCompletion('{"partial":', 'length'))),
     );
 
     await expect(adapterWith(fetchFn).complete('sys', IMAGE_TURN)).rejects.toMatchObject({
-      kind: 'malformed_response',
-      message: expect.stringContaining('truncat') as string,
+      kind: 'truncated',
+      message: expect.stringContaining('cut at the 16000-token cap') as string,
     });
   });
 

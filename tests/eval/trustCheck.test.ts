@@ -46,7 +46,7 @@ function executed(id: string, result: GuardedResult, sql = ZONE_SQL): ExecutedQu
 }
 
 function outcomeOf(answer: AnswerEnvelope, queries: readonly ExecutedQuery[]): TurnOutcome {
-  return { answer, queries, rejectedReplies: 0 };
+  return { answer, queries, rejectedReplies: 0, truncatedReplies: 0 };
 }
 
 /** q1: a plain count, one thick row. */

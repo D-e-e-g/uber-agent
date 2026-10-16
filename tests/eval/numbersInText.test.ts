@@ -282,6 +282,54 @@ describe('ungroundedNumbers: the printed numbers of an answer that no cell and n
     ]);
   });
 
+  it('regression (snapshot pass 2026-10-16, Q2): a rate rounded to the dime but printed to the cent is ungrounded; the cell to the cent, or a whole dollar it rounds to, is grounded', () => {
+    // Arrange: active $/hr cells in cents per hour
+    const rates: readonly SqlValue[] = [2623.37, 2263.1, 2031.2];
+    const question = 'What hours should I drive?';
+
+    // Act + Assert: what the model wrote
+    expect(
+      ungroundedNumbers(
+        'Evenings about $26.20/hr, then about $22.60/hr and about $20.30/hr.',
+        question,
+        rates,
+      ).map((number) => number.raw),
+    ).toEqual(['$26.20', '$22.60', '$20.30']);
+    // Assert: the cells to the cent
+    expect(
+      ungroundedNumbers('Evenings $26.23/hr, then $22.63/hr and $20.31/hr.', question, rates),
+    ).toEqual([]);
+    // Assert: a whole dollar the cell rounds to
+    expect(ungroundedNumbers('Evenings about $26/hr.', question, rates)).toEqual([]);
+  });
+
+  it('regression (snapshot pass 2026-10-16, Q3): a count of rows the model made itself is ungrounded, however many rows there are', () => {
+    // Arrange: nine thick zones and 33 thin ones, as n cells
+    const counts: readonly SqlValue[] = [
+      61,
+      12,
+      10,
+      10,
+      9,
+      6,
+      5,
+      5,
+      5,
+      ...Array.from({ length: 33 }, (_, index) => (index % 4) + 1),
+    ];
+
+    // Act
+    const ungrounded = ungroundedNumbers(
+      'The other 33 zones have under 5 runs each, so they are reported but not ranked.',
+      'Where should I take orders to?',
+      [],
+      counts,
+    );
+
+    // Assert
+    expect(ungrounded.map((number) => number.value)).toEqual([33]);
+  });
+
   it("unit: a string cell with digits printed verbatim is the data's own label, not a claim", () => {
     // Assert: the hour_window label "17-20" and the start_time "6:30 PM" came from the cells
     expect(

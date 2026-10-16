@@ -31,6 +31,12 @@ import { guardSampleSize } from './sampleSize.js';
 //   database and the sample-size guard. A failing query is still executed:
 //   its failure goes back as the tool result and costs no attempt.
 // - query budget: the most queries one turn may run (MAX_QUERIES_PER_TURN).
+// - cut reply: a reply the provider cut at its output cap (LlmError kind
+//   truncated): a thinking runaway, sporadic (about 4% of calls in the
+//   paid passes of 2026-10-16) and bound to no budget. The same call is
+//   made once more, with the same messages; a second cut is the provider
+//   error. Counted apart from rejected replies: it costs no attempt, since
+//   the model never answered.
 // - query id: `q<number>`, numbered from firstQueryNumber so ids stay unique
 //   across a session (an answer may cite only its own turn's queries). A
 //   provider error loses its turn's queries, so the next turn may reuse
@@ -72,7 +78,12 @@ export interface TurnOutcome {
   readonly answer: AnswerEnvelope;
   readonly queries: readonly ExecutedQuery[];
   readonly rejectedReplies: number;
+  /** Replies the provider cut at its cap and the turn asked for again. */
+  readonly truncatedReplies: number;
 }
+
+/** How many times one call is made again after a cut reply. */
+export const CAP_RETRIES = 1;
 
 /** Raised when the model still has no accepted answer at the attempt limit. */
 export class TurnError extends Error {
@@ -80,13 +91,21 @@ export class TurnError extends Error {
   readonly problems: readonly string[];
   /** The queries the turn ran before giving up, so their ids stay spent. */
   readonly queries: readonly ExecutedQuery[];
+  /** Replies cut at the cap and asked for again before the turn failed. */
+  readonly truncatedReplies: number;
 
-  constructor(attempts: number, problems: readonly string[], queries: readonly ExecutedQuery[]) {
+  constructor(
+    attempts: number,
+    problems: readonly string[],
+    queries: readonly ExecutedQuery[],
+    truncatedReplies = 0,
+  ) {
     super(`no accepted answer after ${String(attempts)} attempts: ${problems.join('; ')}`);
     this.name = 'TurnError';
     this.attempts = attempts;
     this.problems = problems;
     this.queries = queries;
+    this.truncatedReplies = truncatedReplies;
   }
 }
 
@@ -100,7 +119,27 @@ interface TurnState {
   readonly messages: readonly AdapterMessage[];
   readonly queries: readonly ExecutedQuery[];
   readonly rejected: number;
+  readonly truncated: number;
   readonly lastProblems: readonly string[];
+}
+
+function isCutReply(error: unknown): boolean {
+  return error instanceof LlmError && error.kind === 'truncated';
+}
+
+/** The model's reply to the messages, the call made again after a cut
+ * reply up to CAP_RETRIES times; returns the cuts it took. */
+async function completeWithCapRetry(
+  options: TurnOptions,
+  messages: readonly AdapterMessage[],
+): Promise<{ readonly reply: string; readonly cuts: number }> {
+  for (let cuts = 0; ; cuts += 1) {
+    try {
+      return { reply: await options.adapter.complete(options.system, messages), cuts };
+    } catch (error: unknown) {
+      if (!isCutReply(error) || cuts >= CAP_RETRIES) throw error;
+    }
+  }
 }
 
 function judgeReply(reply: string, state: TurnState, options: TurnOptions): Verdict {
@@ -163,17 +202,24 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
     messages: [...options.history, { role: 'user', text: options.question }],
     queries: [],
     rejected: 0,
+    truncated: 0,
     lastProblems: [],
   };
   while (state.rejected < maxAttempts) {
-    const reply = await options.adapter.complete(options.system, state.messages);
+    const { reply, cuts } = await completeWithCapRetry(options, state.messages);
+    state = { ...state, truncated: state.truncated + cuts };
     const verdict = judgeReply(reply, state, options);
     if (verdict.kind === 'answer') {
-      return { answer: verdict.answer, queries: state.queries, rejectedReplies: state.rejected };
+      return {
+        answer: verdict.answer,
+        queries: state.queries,
+        rejectedReplies: state.rejected,
+        truncatedReplies: state.truncated,
+      };
     }
     state = advance(state, reply, verdict);
   }
-  throw new TurnError(state.rejected, state.lastProblems, state.queries);
+  throw new TurnError(state.rejected, state.lastProblems, state.queries, state.truncated);
 }
 
 // --- rendering ---

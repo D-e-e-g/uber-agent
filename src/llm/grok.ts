@@ -144,8 +144,8 @@ export class GrokAdapter implements LlmAdapter {
     const choice = completion.choices?.[0];
     if (choice?.finish_reason === 'length') {
       throw new LlmError(
-        'malformed_response',
-        `model output truncated at ${String(this.maxOutputTokens)} tokens - raise maxOutputTokens`,
+        'truncated',
+        `reply cut at the ${String(this.maxOutputTokens)}-token cap (a thinking runaway)`,
       );
     }
     const text = choice?.message?.content;

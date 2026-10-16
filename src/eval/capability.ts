@@ -194,6 +194,8 @@ export interface QuestionRun {
    * outcome holds them) or ran none. */
   readonly failedTurnQueries: readonly ExecutedQuery[];
   readonly calls: number;
+  /** Replies cut at the cap and asked for again, answered or not. */
+  readonly truncatedReplies: number;
   readonly checks: readonly CheckResult[];
 }
 
@@ -432,6 +434,7 @@ async function askQuestion(
       error: null,
       failedTurnQueries: [],
       calls: counting.calls(),
+      truncatedReplies: outcome.truncatedReplies,
       checks: checkAnswerMechanically(outcome, question, options.references?.questions),
     };
   } catch (error: unknown) {
@@ -441,6 +444,7 @@ async function askQuestion(
       error: recordError(error),
       failedTurnQueries: error instanceof TurnError ? error.queries : [],
       calls: counting.calls(),
+      truncatedReplies: error instanceof TurnError ? error.truncatedReplies : 0,
       checks: [],
     };
   }
@@ -524,7 +528,7 @@ function errorDetailsOf(run: QuestionRun): string[] {
       ? []
       : ['', '#### Queries', '', ...run.failedTurnQueries.flatMap(queryLinesOf)];
   return [
-    `Calls: ${String(run.calls)}`,
+    `Calls: ${String(run.calls)}${cutsSuffixOf(run)}`,
     ...queries,
     '',
     '#### Error',
@@ -533,10 +537,22 @@ function errorDetailsOf(run: QuestionRun): string[] {
   ];
 }
 
+/** A reply cut at the cap and asked for again is named on the Calls line,
+ * answered or not, since it is the one cost no check shows. */
+function cutsSuffixOf(run: QuestionRun): string {
+  return run.truncatedReplies === 0
+    ? ''
+    : `, replies cut at the cap: ${String(run.truncatedReplies)}`;
+}
+
+function callsLineOf(run: QuestionRun, outcome: TurnOutcome): string {
+  return `Calls: ${String(run.calls)}, rejected replies: ${String(outcome.rejectedReplies)}${cutsSuffixOf(run)}`;
+}
+
 function outcomeDetailsOf(run: QuestionRun, outcome: TurnOutcome): string[] {
   const queries = outcome.queries.length === 0 ? ['none'] : outcome.queries.flatMap(queryLinesOf);
   return [
-    `Calls: ${String(run.calls)}, rejected replies: ${String(outcome.rejectedReplies)}`,
+    callsLineOf(run, outcome),
     `Trust: ${outcome.answer.trust} - ${stripControlCharacters(outcome.answer.sampleSize)}`,
     '',
     '#### Queries',

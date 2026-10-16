@@ -3,23 +3,29 @@ import Anthropic from '@anthropic-ai/sdk';
 import { errorMessageOf } from '../errors.js';
 import { LlmError, type AdapterMessage, type LlmAdapter } from './adapter.js';
 
-// The Anthropic adapter (his order of 2026-10-16): every request streams
+// The Anthropic adapter (his orders of 2026-10-16): every request streams
 // through the beta Messages API and resolves to its final message, with
-// effort set high, the reply cap at the model's maximum and a task budget
-// below it, so the model knows how much it has and finishes before the
-// hard cutoff instead of being cut mid-thought (adaptive thinking shares
-// the cap with the text and is billed as output). Streaming is what the
-// SDK requires for a reply this large; no client timeout is set, so the
-// SDK's default ten minutes governs the wait for the response headers
-// only, and a stream that stalls mid-body is bounded by the server, not
-// here.
+// effort set high and a task budget (adaptive thinking shares the reply
+// cap with the text and is billed as output). No client timeout is set,
+// so the SDK's default ten minutes governs the wait for the response
+// headers only, and a stream that stalls mid-body is bounded by the
+// server, not here.
 //
 // Vocabulary
 // - reply cap (max_tokens): the hard cutoff per reply; a reply that hits
-//   it is reported as truncated, never returned as an answer.
+//   it is reported as truncated, never returned as an answer. Sized from
+//   the five paid passes of 2026-10-16 (160 calls): every real reply
+//   stayed under 3000 output tokens, and the six that did not ran to
+//   whatever the cap was (16000, 64000, 128000) at full speed, one of them
+//   before any rows came back - a sporadic thinking loop, about 4% of
+//   calls, that no budget ends. The cap is set at five times the largest
+//   real reply so a loop costs cents, and the turn loop asks once more.
 // - task budget: the beta `task-budgets` field, a soft budget the API
-//   counts down in the model's context so it paces itself; set under the
-//   cap so the pacing lands before the cutoff.
+//   counts down in the model's context so it paces itself. The API
+//   documents it as independent of the cap (it spans an agentic loop,
+//   the cap is per request) with a minimum of 20000; it is advisory and
+//   did not stop a loop.
+// - effort: how deeply the model reasons per step; high on his order.
 // - usage line: one line per completed call with the token counts, for the
 //   cost accounting of a paid run, written only through the hook the
 //   caller passes (the CLI wires it to ANTHROPIC_LOG=debug).
@@ -52,10 +58,13 @@ export interface AnthropicAdapterOptions {
   onUsage?: (usage: AnthropicUsage) => void;
 }
 
-/** Sonnet 5.5's maximum output on the Messages API; thinking shares it. */
-const DEFAULT_MAX_OUTPUT_TOKENS = 128000;
-/** The task budget the model paces itself to, under the cap. */
+/** The reply cap: five times the largest real reply seen (2990 tokens). */
+const DEFAULT_MAX_OUTPUT_TOKENS = 16000;
+/** The task budget the model paces itself to (his order: 120000). */
 const DEFAULT_TASK_BUDGET_TOKENS = 120000;
+/** The smallest task budget the API accepts; smaller is a 400 (per
+ * platform.claude.com/docs/en/build-with-claude/task-budgets, 2026-10-16). */
+const MIN_TASK_BUDGET_TOKENS = 20000;
 const EFFORT = 'high';
 const TASK_BUDGETS_BETA = 'task-budgets-2026-03-13';
 
@@ -99,10 +108,10 @@ export class AnthropicAdapter implements LlmAdapter {
     this.model = options.model;
     this.maxOutputTokens = options.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
     this.taskBudgetTokens = options.taskBudgetTokens ?? DEFAULT_TASK_BUDGET_TOKENS;
-    if (this.taskBudgetTokens > this.maxOutputTokens) {
+    if (this.taskBudgetTokens < MIN_TASK_BUDGET_TOKENS) {
       throw new LlmError(
         'api',
-        `task budget ${String(this.taskBudgetTokens)} exceeds the reply cap ${String(this.maxOutputTokens)}`,
+        `task budget ${String(this.taskBudgetTokens)} is under the API minimum ${String(MIN_TASK_BUDGET_TOKENS)}`,
       );
     }
     this.onUsage = options.onUsage ?? (() => undefined);
@@ -139,8 +148,8 @@ export class AnthropicAdapter implements LlmAdapter {
 
     if (response.stop_reason === 'max_tokens') {
       throw new LlmError(
-        'malformed_response',
-        `model output truncated at ${String(this.maxOutputTokens)} tokens - raise maxOutputTokens`,
+        'truncated',
+        `reply cut at the ${String(this.maxOutputTokens)}-token cap (a thinking runaway)`,
       );
     }
 
