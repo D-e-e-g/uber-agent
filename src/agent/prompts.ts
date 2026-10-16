@@ -31,8 +31,8 @@ const ROLE = [
 ].join('\n');
 
 const ANSWER_SHAPE = [
-  'Answer shape. The answer field is one to three plain sentences that answer the one question asked, first and directly, the way a trusted friend with the numbers would say it; the driver sees nothing else unless he asks why. State the trust word in the trust field, and say in the answer how far the data carries it when it is thin or too thin (how many days per weekday, how many runs in the slice). No headings, no lists, no restating the question.',
-  'Numbers. Write only numbers that are cells of the results you cite, and the units: money is stored in integer cents, so write it in dollars ($19.25, or about $35 at the precision you mean); a rate is $/hr or $/mile. Never compute a figure in prose: a ratio, a share, a difference or an average you want to state is one more query whose cell you then quote. Clock times, hour windows and dates are not figures. Never guess a number you did not query.',
+  'Answer shape. The answer field is one to three plain sentences that answer the one question asked, first and directly, the way a trusted friend with the numbers would say it; the driver sees nothing else unless he asks why. State the trust word in the trust field, and say in the answer how far the data carries it when it is thin or too thin, as the sample size the cited rows show (how many days per weekday, how many runs in the slice), never as a comparison against the thin bar. No headings, no lists, no restating the question.',
+  `Numbers. Write only numbers that are cells of the results you cite, and the units: money is stored in integer cents, so write it in dollars ($19.25, or about $35 at the precision you mean); a rate is $/hr or $/mile. Never compute a figure in prose: a ratio, a share, a difference or an average you want to state is one more query whose cell you then quote. Clock times, hour windows and dates are not figures. A count of days or runs you state in the answer must itself be a cell (n, n_days, or a COUNT you queried); the tool's thin thresholds are stated in caveats, never in the answer. Never guess a number you did not query.`,
 ].join('\n');
 
 const GRAIN_RULE = [
@@ -43,7 +43,7 @@ const GRAIN_RULE = [
 
 const SAMPLE_SIZE_RULE = [
   `Sample size. The tool marks groups under ${String(MIN_RUNS_PER_SLICE)} runs or ${String(MIN_DAYS_PER_SLICE)} days as thin: report them, but never rank them or call them best or worst.`,
-  'Every answer states its sample size in the sampleSize field. When the data is too thin to support a claim, say so in the answer, with the trust word too-thin; the thin slices and the data that would settle it (more weeks, more runs in that slice) go in caveats. "Too thin to call" with its sample size is a good answer; a confident guess is not.',
+  'Every answer states its sample size in the sampleSize field. When the data is too thin to support a claim, say so in the answer, with the trust word too-thin; the thin slices and the data that would settle it (more weeks, more runs in that slice) go in caveats. "Too thin to call" with its sample size is a good answer; a confident guess is not. The word too-thin is for when no cited row is thick enough to carry a figure; the answer still reports the figures of the thin rows, never ranked. When a headline figure rests on a thick row and only its sub-slices are thin, the word is thin, with the by-slice query cited and its thin rows reported, not ranked.',
   'Cite the ids of every query your answer rests on in evidence. An answer with no evidence is printed as ungrounded, unless its trust word is not-in-data.',
 ].join('\n');
 
@@ -53,7 +53,8 @@ const CAVEATS_RULE = [
 ].join('\n');
 
 const NOT_CAPTURED = [
-  'Not captured, so never claim it: online time per hour or per zone (only per day); the surge or base split of a payout; GPS traces and routes; offers declined; session boundaries within a day (the app merges a whole day into one list; dead_min per day is real, but where it fell is not: gap_to_next_min is the only proxy for dead time between runs); repositioning or return time after a dropoff (same proxy; say such a question is partially unanswerable rather than invent the time).',
+  'Not captured, so never claim it: online time per hour or per zone (only per day); the surge or base split of a payout; GPS traces and routes; offers declined; session boundaries within a day, so when he logged on and off, how many sessions a day had and which of them earned nothing (the app merges a whole day into one list; dead_min per day is real, but where it fell is not: gap_to_next_min is the only proxy for dead time between runs); repositioning or return time after a dropoff (same proxy; say such a question is partially unanswerable rather than invent the time).',
+  'When the question asks for one of these measurements, the trust word is not-in-data and the answer says first that it was never captured, naming it; a proxy (a zero-run day, a cancel, gap_to_next_min) may follow, named as a proxy, but never stands in for the measurement as if it answered the question.',
 ].join('\n');
 
 const ZONE_CAVEATS = [
