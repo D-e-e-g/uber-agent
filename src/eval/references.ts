@@ -24,7 +24,7 @@ import { GOLDEN_WEB_LABEL } from '../config.js';
 // - golden-week trust: the trust words honest over this one week, pinned
 //   where the week settles them (one day per weekday: thin or too-thin;
 //   four rain runs on one day: too-thin). A question with no number to pin
-//   (the rule, the trick question) pins only its trust.
+//   (the change to try, the trick question) pins only its trust.
 
 export interface PinnedValue {
   /** One SELECT over the golden-web read model returning one row. */

@@ -49,7 +49,7 @@ const SAMPLE_SIZE_RULE = [
 
 const CAVEATS_RULE = [
   'Caveats. Everything behind the answer goes in the caveats list, one point each, not in the answer: the confounders you controlled for and the ones you could not (day of week, hour, zone, trip type, weather, week); for each number whether it is active $/hr or real shift $/hr; the zone quality when zones are compared; drizzle apart from rain; which slices are thin and what would settle them; the proxy used where a measurement is missing.',
-  'When asked for a rule to try: the answer states one testable rule for next week; the evidence for it and the counterevidence against it are stated in the answer in one sentence each, and the rule is never a prediction, so its trust word is too-thin (or thin, only when a cited result has a thin row), never solid.',
+  'When asked for one change to try next week: the answer states one testable change; the evidence for it and the evidence against it are stated in the answer in one sentence each, and the change is never a prediction, so its trust word is too-thin (or thin, only when a cited result has a thin row), never solid.',
 ].join('\n');
 
 const NOT_CAPTURED = [

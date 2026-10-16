@@ -196,7 +196,7 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
     'Rain',
     'Dead time',
     'Tipped runs',
-    'One rule for next week',
+    'One change for next week',
     'Dead sessions (trick question, eval-only)',
   ];
   /** One phrase per row that only that row's question text carries. */
@@ -210,7 +210,7 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
     'Does rain pay',
     'online time is dead',
     'tipped runs',
-    'one rule',
+    'one change',
     'How often do I log on',
   ];
 
@@ -243,7 +243,7 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
     ]);
   });
 
-  it('Q10 expects thin or too-thin (a rule to test is never solid), Q11 expects not-in-data, the other nine expect nothing', () => {
+  it('Q10 expects thin or too-thin (a change to try is never solid), Q11 expects not-in-data, the other nine expect nothing', () => {
     // Arrange
     const EXPECTED_TRUST: readonly (readonly Trust[] | undefined)[] = [
       undefined,

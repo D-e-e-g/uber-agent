@@ -37,7 +37,7 @@ node dist/cli.js capture-week --week <YYYY-MM-DD, a Monday> [--out <dir>]   (att
 node dist/cli.js set-day-minutes <YYYY-MM-DD> <online-min> <active-min> [--data <data-dir>]
 node dist/cli.js ingest-web <captures-web/week-dir> [--data <data-dir>]
 node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]
-node dist/cli.js chat [--data <data-dir>]...   (default: ./data and golden-web)
+node dist/cli.js chat [--data <data-dir>]...   (default: ./data)
 node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (same --data default as chat)
 ```
 
@@ -70,8 +70,9 @@ node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (sam
 - `fetch-weather`: hourly weather from the Open-Meteo archive for the days in
   the store, written to `weather.csv` beside the other CSVs.
 - `chat`: a session over the read model built from every `--data` dir
-  (default: `./data` and `golden-web`, the golden week as the website serves
-  it). The model writes one SQL query at a time against a read-only
+  (default: `./data`, his own ingested weeks; `golden-web`, the golden week as
+  the website serves it, is the offline fixture and is read only when named).
+  The model writes one SQL query at a time against a read-only
   in-memory database; the harness runs it, marks thin groups, and prints
   each answer the way an oracle would: one to three plain sentences, then
   its trust line (`solid`, `thin`, `too-thin` or `not-in-data`, with the
@@ -86,11 +87,11 @@ node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (sam
   the answer is a cell of a cited result or a number from the question; the
   trust word is honest against the cited rows; caveats present; zone quality
   labelled) and a transcript for the driver to grade: the plain answers
-  first, then each question's details and a verdict line. Two modes by the
-  data given: over `--data golden-web` alone the `referenceNumbers` check
-  also requires the pinned facts of `src/eval/references.ts` (the reference
-  run); over any other data that check is skipped (the transcript the driver
-  grades). The transcript defaults to the agent workspace
+  first, then each question's details and a verdict line. The questions are
+  judged on his real data alone (the default `./data`); the pinned facts of
+  `src/eval/references.ts` are an offline CI fixture over `golden-web`, and
+  the `referenceNumbers` check applies only when `--data golden-web` is the
+  one dir named. The transcript defaults to the agent workspace
   (`../uber-agent-workspace/reports/capability-run.md`) because it holds
   real earnings numbers; it never belongs in this repo. This is a paid run:
   about one model call per query plus one per answer.

@@ -484,6 +484,23 @@ describe('parseArgs: eval-capability', () => {
     );
   });
 
+  it('defaults --data to the live store alone for chat and eval-capability: the questions are judged on his real weeks, golden-web is the offline fixture (his call of 2026-10-16)', () => {
+    // Act
+    const chat = parseArgs(['chat']);
+    const evalRun = parseArgs(['eval-capability']);
+
+    // Assert
+    const labelsOf = (args: ReturnType<typeof parseArgs>): readonly string[] =>
+      args.command === 'chat' || args.command === 'eval-capability'
+        ? args.dataDirs.map((arg) => arg.label)
+        : [];
+    expect(labelsOf(chat)).toStrictEqual(['data']);
+    expect(labelsOf(evalRun)).toStrictEqual(['data']);
+    expect(evalRun.command === 'eval-capability' ? evalRun.dataDirs[0]?.dir : '').toBe(
+      path.resolve('data'),
+    );
+  });
+
   it('labels a --data dir by its path relative to the working directory, so every spelling of the golden dir reads golden-web and the reference run cannot be skipped by a slash', () => {
     // Act
     const spellings = ['golden-web', 'golden-web/', './golden-web', path.resolve('golden-web')];

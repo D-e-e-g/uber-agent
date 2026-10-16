@@ -8,7 +8,6 @@ import {
   GOLDEN_CAPTURES_DIR,
   GOLDEN_DATA_DIR,
   GOLDEN_WEB_DATA_DIR,
-  GOLDEN_WEB_LABEL,
   LIVE_CACHE_DIR,
   LLM_MODEL,
 } from './config.js';
@@ -151,7 +150,7 @@ const USAGE = [
   '       node dist/cli.js set-day-minutes <YYYY-MM-DD> <online-min> <active-min> [--data <data-dir>]',
   '       node dist/cli.js ingest-web <captures-web/week-dir> [--data <data-dir>]',
   '       node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]',
-  '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data and golden-web; type why after an answer, exit to quit)',
+  '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data; type why after an answer, exit to quit)',
   '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (same --data default as chat)',
   '     fallback path (screenshots):',
   '       node dist/cli.js ingest <captures-dir> [--data <data-dir>] [--cache <cache-dir>]',
@@ -214,15 +213,13 @@ const DEFAULT_CAPABILITY_REPORT = path.resolve(
   'capability-run.md',
 );
 
-/** The --data dirs of a read-model command; with none, the live store and
- * the web golden week (M5 D9: the settled totals), in that order (D4). A dir
- * given twice is passed twice and refused by buildDataset. */
+/** The --data dirs of a read-model command; with none, the live store alone
+ * (his call of 2026-10-16: the questions are judged on his real weeks; the
+ * golden week is the offline CI fixture, read only when named). A dir given
+ * twice is passed twice and refused by buildDataset. */
 function dataDirsOf(values: readonly string[]): readonly DataDirArg[] {
   if (values.length === 0) {
-    return [
-      { label: 'data', dir: path.resolve('data') },
-      { label: GOLDEN_WEB_LABEL, dir: GOLDEN_WEB_DATA_DIR },
-    ];
+    return [{ label: 'data', dir: path.resolve('data') }];
   }
   return values.map((value) => ({ label: labelOf(value), dir: path.resolve(value) }));
 }

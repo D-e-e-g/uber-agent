@@ -443,8 +443,8 @@ describe('capability questions over the golden read model', () => {
     expect(result.note).toMatch(NO_RANKING);
   });
 
-  it('Q10: a rule candidate carries evidence and counterevidence - "prefer EATS" has thick support on three weekdays only, "avoid Shop and pay" has no thick day at all', () => {
-    // Arrange: the slice a falsifiable rule is tested on next week, type by
+  it('Q10: a change to try carries evidence for and against it - "prefer EATS" has thick support on three weekdays only, "avoid Shop and pay" has no thick day at all', () => {
+    // Arrange: the slice a falsifiable change is tried on next week, type by
     // weekday, with its size and rate so thick and thin support are visible
     const sql = `
       SELECT type, day_of_week, COUNT(*) AS n,
@@ -456,8 +456,8 @@ describe('capability questions over the golden read model', () => {
     const result = guarded(sql);
 
     // Assert: the thick slices are EATS on Sun (8), Fri (5), and Wed (5); every
-    // Shop and pay weekday is thin (Thu's 4 is its largest), so the rule stays
-    // a candidate with its counterevidence named, never a ranking
+    // Shop and pay weekday is thin (Thu's 4 is its largest), so the change stays
+    // a candidate with the evidence against it named, never a ranking
     const thick = result.rows.filter((_, index) => !result.thinRows.includes(index));
     expect(thick.map((row) => [row.type, row.day_of_week, row.n])).toStrictEqual([
       ['EATS Delivery', 'Sun', 8],

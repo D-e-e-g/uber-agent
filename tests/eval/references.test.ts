@@ -63,7 +63,7 @@ describe('GOLDEN_WEB_REFERENCES: the pins verified against the golden-web db', (
     }
   });
 
-  it('the rule question pins no number and never solid', () => {
+  it('the change-to-try question pins no number and never solid', () => {
     // Assert
     expect(referenceOf(10)?.facts).toEqual([]);
     expect(referenceOf(10)?.trust).not.toContain('solid');

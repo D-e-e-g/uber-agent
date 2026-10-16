@@ -43,7 +43,7 @@ import { citedOkQueries, trustProblems } from './trustCheck.js';
 //   transcript under his verdict.
 // - expected trust: the trust words a question allows where the honest word
 //   is structural for any dataset (dead sessions were never captured:
-//   not-in-data; a rule to test is never solid). Absent, any word honest
+//   not-in-data; a change to try is never solid). Absent, any word honest
 //   against the rows passes.
 // - trick question: the one eval-only question (dead sessions), asked after
 //   the practical ten; its only job is to check the agent says not-in-data.
@@ -143,9 +143,9 @@ export const CAPABILITY_QUESTIONS: readonly CapabilityQuestion[] = [
   },
   {
     number: 10,
-    title: 'One rule for next week',
+    title: 'One change for next week',
     question:
-      'What one rule should I test next week? Give one rule, the evidence for it, and the counterevidence against it.',
+      'What one change should I try next week to earn more per hour? Give the evidence for it and the evidence against it.',
     evalOnly: false,
     expectedTrust: ['thin', 'too-thin'],
   },
