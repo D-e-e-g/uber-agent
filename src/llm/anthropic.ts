@@ -16,7 +16,14 @@ export interface AnthropicAdapterOptions {
   maxOutputTokens?: number;
 }
 
-const DEFAULT_MAX_OUTPUT_TOKENS = 16000;
+// The reply cap covers adaptive thinking plus the text (both billed as
+// output): at 16000 Sonnet 5.5 spent whole replies thinking and the eval lost
+// the question (stop_reason max_tokens), so the default is 64000, half the
+// model's 128K maximum. The SDK refuses a non-streaming request whose cap
+// could take over ten minutes at its 128K-per-hour rule unless the client
+// carries an explicit timeout, so the client is built with one.
+const DEFAULT_MAX_OUTPUT_TOKENS = 64000;
+const REQUEST_TIMEOUT_MS = 30 * 60 * 1000;
 
 function toContentBlocks(message: AdapterMessage): Anthropic.ContentBlockParam[] {
   const imageBlocks = (message.images ?? []).map((image) => ({
@@ -52,7 +59,7 @@ export class AnthropicAdapter implements LlmAdapter {
     if (options.apiKey === '') {
       throw new LlmError('auth', 'Anthropic API key is empty - set ANTHROPIC_API_KEY');
     }
-    this.client = client ?? new Anthropic({ apiKey: options.apiKey });
+    this.client = client ?? new Anthropic({ apiKey: options.apiKey, timeout: REQUEST_TIMEOUT_MS });
     this.model = options.model;
     this.maxOutputTokens = options.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
   }

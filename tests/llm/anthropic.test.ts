@@ -51,7 +51,7 @@ describe('AnthropicAdapter - request shape', () => {
     const params = create.mock.calls[0]?.[0] as Anthropic.MessageCreateParams;
     expect(params.model).toBe('claude-opus-4-8');
     expect(params.system).toBe('You read screenshots.');
-    expect(params.max_tokens).toBeGreaterThan(0);
+    expect(params.max_tokens).toBe(64000);
     expect(params.messages).toEqual([
       {
         role: 'user',
