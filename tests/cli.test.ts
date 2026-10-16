@@ -474,6 +474,23 @@ describe('extractAndShow', () => {
   });
 });
 
+describe('parseArgs: pin-references', () => {
+  it('takes --data alone and defaults it to ./data', () => {
+    // Act
+    const defaulted = parseArgs(['pin-references']);
+    const named = parseArgs(['pin-references', '--data', 'data-snapshots/2026-10-16']);
+
+    // Assert
+    expect(defaulted).toEqual({ command: 'pin-references', dataDir: path.resolve('data') });
+    expect(named).toEqual({
+      command: 'pin-references',
+      dataDir: path.resolve('data-snapshots/2026-10-16'),
+    });
+    expect(() => parseArgs(['pin-references', 'extra'])).toThrow(/usage/i);
+    expect(() => parseArgs(['pin-references', '--cache', '/tmp/c'])).toThrow(/usage/i);
+  });
+});
+
 describe('parseArgs: eval-capability', () => {
   it('defaults the transcript to the agent workspace beside the repo', () => {
     const args = parseArgs(['eval-capability']);

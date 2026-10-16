@@ -1,3 +1,6 @@
 # Machine-local files prettier must skip: git ignores them via .git/info/exclude,
 # which prettier does not read (it derives ignores from .gitignore only).
 .stow-notes.md
+
+# Machine-written reference pins (pin-references); JSON.stringify layout, not prettier's
+**/references.json

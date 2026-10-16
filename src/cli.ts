@@ -2,6 +2,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runChatCommand, type DataDirArg } from './agent/chatCommand.js';
 import { runCapabilityCommand } from './eval/capabilityCommand.js';
+import { pinReferences } from './eval/pinReferences.js';
 import { loadScreenshots, resolveCaptureTarget } from './captures.js';
 import {
   GOLDEN_CACHE_DIR,
@@ -152,6 +153,7 @@ const USAGE = [
   '       node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]',
   '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data; type why after an answer, exit to quit)',
   '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (same --data default as chat)',
+  '       node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/references.json, the reference pins derived from that data)',
   '     fallback path (screenshots):',
   '       node dist/cli.js ingest <captures-dir> [--data <data-dir>] [--cache <cache-dir>]',
   '       node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]',
@@ -170,6 +172,7 @@ const KNOWN_COMMANDS = [
   'ingest-web',
   'chat',
   'eval-capability',
+  'pin-references',
 ] as const;
 type KnownCommand = (typeof KNOWN_COMMANDS)[number];
 
@@ -189,6 +192,7 @@ export type ParsedArgs =
   | { command: 'show-cache'; capturesDir: string; cacheDir: string }
   | { command: 'extract'; targets: readonly string[]; cacheDir: string }
   | { command: 'fetch-weather'; dataDir: string; range: WeatherDateRange | null }
+  | { command: 'pin-references'; dataDir: string }
   | { command: 'capture-week'; weekStart: string; outDir: string }
   | { command: 'ingest-web'; capturesDir: string; dataDir: string }
   | {
@@ -367,6 +371,14 @@ function parseFetchWeatherArgs(scanned: ScannedFlags): ParsedArgs {
   };
 }
 
+/** pin-references takes --data alone. */
+function parsePinReferencesArgs(scanned: ScannedFlags): ParsedArgs {
+  const { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly } = scanned;
+  if (positional.length > 0 || cacheDirFlag !== null || cacheOnly) throw new Error(USAGE);
+  if (fromFlag !== null || toFlag !== null) throw new Error(USAGE);
+  return { command: 'pin-references', dataDir: dataDirFlag ?? path.resolve('data') };
+}
+
 /** set-day-minutes takes exactly three positionals and --data; every value
  * is refused by name here, before any file is touched. */
 function parseSetDayMinutesArgs(scanned: ScannedFlags): ParsedArgs {
@@ -434,6 +446,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   const scanned = scanFlags(rest);
   const { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly } = scanned;
   if (command === 'fetch-weather') return parseFetchWeatherArgs(scanned);
+  if (command === 'pin-references') return parsePinReferencesArgs(scanned);
   if (command === 'set-day-minutes') return parseSetDayMinutesArgs(scanned);
   if (command === 'ingest-web') return parseIngestWebArgs(scanned);
   if (fromFlag !== null || toFlag !== null) throw new Error(USAGE);
@@ -543,6 +556,11 @@ async function main(argv: readonly string[]): Promise<number> {
     }
     if (args.command === 'fetch-weather') {
       const result = await fetchWeather({ dataDir: args.dataDir, range: args.range });
+      console.log(result.report);
+      return 0;
+    }
+    if (args.command === 'pin-references') {
+      const result = await pinReferences({ dataDir: args.dataDir });
       console.log(result.report);
       return 0;
     }

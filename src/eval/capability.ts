@@ -16,7 +16,12 @@ import type { QueryDb, SqlValue } from '../agent/queryDb.js';
 import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from '../agent/tables.js';
 import { LlmError, type AdapterMessage, type LlmAdapter } from '../llm/adapter.js';
 import { matchesCell, numbersInText, ungroundedNumbers } from './numbersInText.js';
-import { GOLDEN_WEB_LABEL, referenceOf, type ReferenceFact } from './references.js';
+import {
+  referenceOf,
+  type QuestionReference,
+  type ReferenceFact,
+  type ReferenceSet,
+} from './references.js';
 import { citedOkQueries, trustProblems } from './trustCheck.js';
 
 // The capability eval (M4 Task 11, D8; checks reworked in M5 Task 2, the
@@ -34,8 +39,8 @@ import { citedOkQueries, trustProblems } from './trustCheck.js';
 //   the model's accepted answer and can fail (M5 D2): grounded, every
 //   printed number grounded in a cited cell or the question, the trust word
 //   honest against the cited rows and the question's expectation, caveats
-//   present, zone answers labelled by quality, and - over the golden
-//   source alone - the pinned reference facts carried (M5 Task 15). What
+//   present, zone answers labelled by quality, and - over one data dir
+//   carrying its pins - the pinned reference facts carried (M5 Task 15). What
 //   the loop enforces
 //   (counts on aggregates, thin groups not ranked) is measured by the
 //   rejected-replies count instead. Process grading (confounders named,
@@ -47,10 +52,12 @@ import { citedOkQueries, trustProblems } from './trustCheck.js';
 //   against the rows passes.
 // - trick question: the one eval-only question (dead sessions), asked after
 //   the practical ten; its only job is to check the agent says not-in-data.
-// - reference run: an eval whose data labels are exactly the golden source
-//   (golden-web), so every answer can be held to references.ts: the trust
-//   word the week settles and the facts a correct answer must contain. Over
-//   any other data the check is skipped and passes, saying so.
+// - reference run: an eval over exactly one data dir that carries its
+//   references.json (golden-web in CI, a dated snapshot of his real weeks on
+//   his machine), so every answer can be held to the pins: the trust words
+//   the data settles and the facts a correct answer must contain. With no
+//   pins (two dirs, or a dir without the file) the check is skipped and
+//   passes, saying so.
 // - recorded error: a question that produced no accepted answer. Its kind
 //   says whose fault: 'turn' (the model ran out of attempts), 'provider'
 //   (the API failed), 'harness' (a bug in this code). Every kind is recorded
@@ -193,6 +200,8 @@ export interface QuestionRun {
 export interface CapabilityRun {
   readonly model: string;
   readonly labels: readonly string[];
+  /** Where the reference pins came from, or null when the run had none. */
+  readonly referencePins: string | null;
   readonly startedAt: string;
   readonly questions: readonly QuestionRun[];
   readonly pass: boolean;
@@ -204,6 +213,8 @@ export interface CapabilityEvalOptions {
   readonly system: string;
   readonly model: string;
   readonly labels: readonly string[];
+  /** The pins of the one data dir, when it carries them. */
+  readonly references?: ReferenceSet & { readonly source: string };
   readonly questions?: readonly CapabilityQuestion[];
   readonly now?: () => Date;
 }
@@ -322,12 +333,7 @@ function checkZoneQualityLabelled(outcome: TurnOutcome): CheckResult {
   };
 }
 
-const REFERENCE_SKIPPED = 'skipped (not the golden source)';
-
-/** Whether the eval's data is the golden source alone, so the pins apply. */
-function isGoldenSource(labels: readonly string[]): boolean {
-  return labels.length === 1 && labels[0] === GOLDEN_WEB_LABEL;
-}
+const REFERENCE_SKIPPED = 'skipped (no reference pins for this data)';
 
 /** A fact is carried when any printed number of the answer matches any of
  * its pinned values, by the numbers-in-text rule (printed precision, cents
@@ -337,21 +343,21 @@ function isCarried(fact: ReferenceFact, answerText: string): boolean {
   return fact.anyOf.some((pinned) => printed.some((number) => matchesCell(number, pinned.value)));
 }
 
-/** Over the golden source, the answer carries every pinned fact and its
- * trust word is one the week settles on. */
+/** Over pinned data, the answer carries every pinned fact and its trust
+ * word is one the data settles on. */
 function checkReferenceNumbers(
   outcome: TurnOutcome,
   question: CapabilityQuestion,
-  labels: readonly string[],
+  references: readonly QuestionReference[] | undefined,
 ): CheckResult {
   const name = 'referenceNumbers';
-  if (!isGoldenSource(labels)) return { name, pass: true, detail: REFERENCE_SKIPPED };
-  const reference = referenceOf(question.number);
+  if (references === undefined) return { name, pass: true, detail: REFERENCE_SKIPPED };
+  const reference = referenceOf(references, question.number);
   if (reference === undefined) return { name, pass: true, detail: 'no pins for this question' };
   const { trust, answer } = outcome.answer;
   const trustProblem = reference.trust.includes(trust)
     ? []
-    : [`trust ${trust} but the golden week expects ${reference.trust.join(' or ')}`];
+    : [`trust ${trust} but the pinned data expects ${reference.trust.join(' or ')}`];
   const missing = reference.facts
     .filter((fact) => !isCarried(fact, answer))
     .map((fact) => `missing: ${fact.label}`);
@@ -371,7 +377,7 @@ function checkReferenceNumbers(
 export function checkAnswerMechanically(
   outcome: TurnOutcome,
   question: CapabilityQuestion,
-  labels: readonly string[],
+  references: readonly QuestionReference[] | undefined,
 ): readonly CheckResult[] {
   return [
     checkGrounded(outcome),
@@ -379,7 +385,7 @@ export function checkAnswerMechanically(
     checkTrustHonest(outcome, question),
     checkCaveatsPresent(outcome),
     checkZoneQualityLabelled(outcome),
-    checkReferenceNumbers(outcome, question, labels),
+    checkReferenceNumbers(outcome, question, references),
   ];
 }
 
@@ -426,7 +432,7 @@ async function askQuestion(
       error: null,
       failedTurnQueries: [],
       calls: counting.calls(),
-      checks: checkAnswerMechanically(outcome, question, options.labels),
+      checks: checkAnswerMechanically(outcome, question, options.references?.questions),
     };
   } catch (error: unknown) {
     return {
@@ -460,6 +466,7 @@ export async function runCapabilityEval(options: CapabilityEvalOptions): Promise
   return {
     model: options.model,
     labels: options.labels,
+    referencePins: options.references?.source ?? null,
     startedAt,
     questions,
     pass: questions.every(questionPassed),
@@ -582,6 +589,7 @@ export function renderCapabilityReport(run: CapabilityRun): string {
     ...tallyLinesOf(run),
     `Model: ${run.model}`,
     `Data: ${run.labels.join(', ')}`,
+    `Reference pins: ${run.referencePins ?? 'none'}`,
     `Started: ${run.startedAt}`,
     `Total calls: ${String(calls)}`,
   ];

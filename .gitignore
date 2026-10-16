@@ -37,6 +37,11 @@
 # the repo goes public later. Only the golden/ fixtures live in git.
 /data/
 
+# Dated snapshots of the live store (his order of 2026-10-16): each holds his
+# real weeks frozen for a reference run, with the pins derived from them
+# (references.json). Never committed, like /data/.
+/data-snapshots/
+
 # Raw web captures (M5): feed rows, trip cards and statement PDFs pulled from
 # drivers.uber.com - uuids, addresses, map URLs. Replayed by ingest-web.
 /captures-web/

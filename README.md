@@ -39,6 +39,7 @@ node dist/cli.js ingest-web <captures-web/week-dir> [--data <data-dir>]
 node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]
 node dist/cli.js chat [--data <data-dir>]...   (default: ./data)
 node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (same --data default as chat)
+node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/references.json)
 ```
 
 - `capture-week`: the pay week's feed rows, one trip card per run and the
@@ -69,6 +70,21 @@ node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (sam
   settle). Lands in `./data` by default.
 - `fetch-weather`: hourly weather from the Open-Meteo archive for the days in
   the store, written to `weather.csv` beside the other CSVs.
+- `pin-references`: derives one data dir's reference pins from its own read
+  model (`src/eval/references.ts` holds the templates: fixed slices such as
+  EATS against Shop and pay, and leaders such as the best thick weekday,
+  window or zone) and writes them beside its CSVs as `references.json`.
+  `golden-web/references.json` is committed and verified in CI; his real
+  weeks are judged on a dated snapshot (`data-snapshots/<date>/`, a copy of
+  `./data` that stays out of git) pinned the same way and re-pinned when a
+  new snapshot is cut:
+
+  ```sh
+  cp -R data data-snapshots/2026-10-16
+  node dist/cli.js pin-references --data data-snapshots/2026-10-16
+  node dist/cli.js eval-capability --data data-snapshots/2026-10-16 --report ../uber-agent-workspace/reports/m5-capability-run.md
+  ```
+
 - `chat`: a session over the read model built from every `--data` dir
   (default: `./data`, his own ingested weeks; `golden-web`, the golden week as
   the website serves it, is the offline fixture and is read only when named).
@@ -87,11 +103,13 @@ node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (sam
   the answer is a cell of a cited result or a number from the question; the
   trust word is honest against the cited rows; caveats present; zone quality
   labelled) and a transcript for the driver to grade: the plain answers
-  first, then each question's details and a verdict line. The questions are
-  judged on his real data alone (the default `./data`); the pinned facts of
-  `src/eval/references.ts` are an offline CI fixture over `golden-web`, and
-  the `referenceNumbers` check applies only when `--data golden-web` is the
-  one dir named. The transcript defaults to the agent workspace
+  first, then each question's details and a verdict line. Over exactly one
+  `--data` dir that carries `references.json`, the `referenceNumbers` check
+  also holds every answer to that dir's pins (the facts a correct answer
+  must contain and the honest trust words), after reading every pin back
+  against the data: a stale file refuses the run before the first paid
+  call. With two dirs, or a dir without the file, the check is skipped and
+  says so. The transcript defaults to the agent workspace
   (`../uber-agent-workspace/reports/capability-run.md`) because it holds
   real earnings numbers; it never belongs in this repo. This is a paid run:
   about one model call per query plus one per answer.

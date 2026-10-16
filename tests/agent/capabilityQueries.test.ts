@@ -2,7 +2,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadGoldenSource } from './goldenSource.js';
 import { buildDataset } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
-import { referenceOf } from '../../src/eval/references.js';
+import {
+  deriveReferences,
+  referenceOf,
+  type QuestionReference,
+} from '../../src/eval/references.js';
 import {
   guardSampleSize,
   MIN_DAYS_PER_SLICE,
@@ -39,9 +43,11 @@ const COMPLETED_RUN_COUNT = 48;
 type GuardedOk = Extract<GuardedResult, { ok: true }>;
 
 let db: QueryDb;
+let pins: readonly QuestionReference[] = [];
 
 beforeAll(async () => {
   db = openQueryDb(buildDataset([await loadGoldenSource()]));
+  pins = deriveReferences(db);
 });
 
 afterAll(() => {
@@ -63,10 +69,11 @@ function rowWhere(rows: readonly QueryRow[], column: string, value: unknown): Qu
   return row;
 }
 
-/** A value pinned in src/eval/references.ts (M5 Task 15), where this
- * file's number and the reference run's bar are the same number. */
+/** A value the reference templates (src/eval/references.ts, M5 Task 15)
+ * pin over the golden week, where this file's number and the reference
+ * run's bar are the same number. */
 function pinnedValue(question: number, fact: number, alternative = 0): number {
-  const value = referenceOf(question)?.facts[fact]?.anyOf[alternative]?.value;
+  const value = referenceOf(pins, question)?.facts[fact]?.anyOf[alternative]?.value;
   if (value === undefined) {
     throw new Error(`no pin for Q${String(question)} fact ${String(fact)}`);
   }

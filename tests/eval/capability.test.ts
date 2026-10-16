@@ -7,6 +7,13 @@ import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryD
 import type { GuardedResult } from '../../src/agent/sampleSize.js';
 import type { AnswerEnvelope, ExecutedQuery, Trust } from '../../src/agent/protocol.js';
 import { renderAnswer, renderDetails, type TurnOutcome } from '../../src/agent/chatLoop.js';
+import { GOLDEN_WEB_DATA_DIR } from '../../src/config.js';
+import {
+  loadReferences,
+  referencesPathOf,
+  type QuestionReference,
+  type ReferenceSet,
+} from '../../src/eval/references.js';
 import {
   CAPABILITY_QUESTIONS,
   checkAnswerMechanically,
@@ -26,8 +33,8 @@ import {
 // finished turn gets the six mechanical checks (grounded, every printed
 // number grounded in a cited cell or the question, the trust word honest
 // against the cited rows, caveats present, zone quality labelled - M5 Task 2
-// replaced the two the turn loop already enforced - and, over the golden
-// source alone, the pinned reference facts carried, M5 Task 15); a failed
+// replaced the two the turn loop already enforced - and, over data that
+// carries its pins, the pinned reference facts carried, M5 Task 15); a failed
 // turn is
 // recorded and the run goes on; the transcript
 // is a markdown report the driver grades by hand (the verdict starts
@@ -51,8 +58,19 @@ const CHECK_ORDER: readonly CheckName[] = [
   'zoneQualityLabelled',
   'referenceNumbers',
 ];
-/** The one data label under which the reference pins apply (M5 Task 15). */
-const GOLDEN_WEB_LABELS = ['golden-web'] as const;
+/** The committed pins of the golden week (golden-web/references.json), the
+ * reference run's bar in CI (M5 Task 15). */
+let goldenPins: ReferenceSet & { readonly source: string };
+
+beforeAll(async () => {
+  const set = await loadReferences(GOLDEN_WEB_DATA_DIR);
+  if (set === null) throw new Error('golden-web carries no references.json');
+  goldenPins = { ...set, source: referencesPathOf(GOLDEN_WEB_DATA_DIR) };
+});
+
+function goldenQuestions(): readonly QuestionReference[] {
+  return goldenPins.questions;
+}
 /** The answer a not-in-data turn gives when a question needs session boundaries. */
 const NAMING_SESSIONS =
   'Sessions within a day are not captured; the gap between runs is the only proxy.';
@@ -133,7 +151,7 @@ function checkOf(checks: readonly CheckResult[], name: CheckName): CheckResult {
 }
 
 function passOf(outcome: TurnOutcome, name: CheckName, question = QUESTION_A): boolean {
-  return checkOf(checkAnswerMechanically(outcome, question, LABELS), name).pass;
+  return checkOf(checkAnswerMechanically(outcome, question, undefined), name).pass;
 }
 
 function namesOf(checks: readonly CheckResult[]): readonly CheckName[] {
@@ -273,7 +291,7 @@ describe('checkAnswerMechanically: the six checks on one finished turn', () => {
 
   it('a fully good answer passes all six, in the fixed order: grounded, numbersGrounded, trustHonest, caveatsPresent, zoneQualityLabelled, referenceNumbers', () => {
     // Act
-    const checks = checkAnswerMechanically(GOOD, QUESTION_A, LABELS);
+    const checks = checkAnswerMechanically(GOOD, QUESTION_A, undefined);
 
     // Assert
     expect(namesOf(checks)).toEqual([
@@ -292,7 +310,7 @@ describe('checkAnswerMechanically: the six checks on one finished turn', () => {
     const bad = outcomeOf(answerOf({ evidence: [], caveats: [] }), []);
 
     // Act
-    const checks = checkAnswerMechanically(bad, QUESTION_A, LABELS);
+    const checks = checkAnswerMechanically(bad, QUESTION_A, undefined);
 
     // Assert
     expect(namesOf(checks)).toEqual(CHECK_ORDER);
@@ -301,7 +319,11 @@ describe('checkAnswerMechanically: the six checks on one finished turn', () => {
   it('grounded fails when the answer cites no query, and says why', () => {
     // Act
     const check = checkOf(
-      checkAnswerMechanically(outcomeOf(answerOf({ evidence: [] }), [ZONE_Q1]), QUESTION_A, LABELS),
+      checkAnswerMechanically(
+        outcomeOf(answerOf({ evidence: [] }), [ZONE_Q1]),
+        QUESTION_A,
+        undefined,
+      ),
       'grounded',
     );
 
@@ -316,7 +338,7 @@ describe('checkAnswerMechanically: the six checks on one finished turn', () => {
       checkAnswerMechanically(
         outcomeOf(answerOf({ answer: 'You logged 61 runs.' }), [COUNT_Q1]),
         QUESTION_B,
-        LABELS,
+        undefined,
       ),
       'numbersGrounded',
     );
@@ -333,7 +355,7 @@ describe('checkAnswerMechanically: the six checks on one finished turn', () => {
       checkAnswerMechanically(
         outcomeOf(answerOf({ answer: 'You logged 61 runs; about 6% were cancels.' }), [COUNT_Q1]),
         QUESTION_B,
-        LABELS,
+        undefined,
       ),
       'numbersGrounded',
     );
@@ -359,7 +381,7 @@ describe('checkAnswerMechanically: the six checks on one finished turn', () => {
       checkAnswerMechanically(
         outcomeOf(answerOf({ answer: 'Your top 3 zones pay $33.56/hr after 8 PM.' }), [rate]),
         question,
-        LABELS,
+        undefined,
       ),
       'numbersGrounded',
     );
@@ -374,7 +396,7 @@ describe('checkAnswerMechanically: the six checks on one finished turn', () => {
       checkAnswerMechanically(
         outcomeOf(answerOf({ trust: 'solid' }), [ZONE_Q1]),
         QUESTION_A,
-        LABELS,
+        undefined,
       ),
       'trustHonest',
     );
@@ -392,7 +414,7 @@ describe('checkAnswerMechanically: the six checks on one finished turn', () => {
       checkAnswerMechanically(
         outcomeOf(answerOf({ trust: 'solid', answer: 'You logged 61 runs.' }), [COUNT_Q1]),
         QUESTION_B,
-        LABELS,
+        undefined,
       ),
       'trustHonest',
     );
@@ -417,7 +439,7 @@ describe('checkAnswerMechanically: the six checks on one finished turn', () => {
       checkAnswerMechanically(
         outcomeOf(answerOf({ trust: 'thin' }), [ZONE_Q1]),
         deadSessions,
-        LABELS,
+        undefined,
       ),
       'trustHonest',
     );
@@ -438,7 +460,7 @@ describe('checkAnswerMechanically: the six checks on one finished turn', () => {
     );
 
     // Act
-    const checks = checkAnswerMechanically(honest, question, LABELS);
+    const checks = checkAnswerMechanically(honest, question, undefined);
 
     // Assert
     expect(checkOf(checks, 'trustHonest').pass).toBe(true);
@@ -476,7 +498,7 @@ describe('checkAnswerMechanically: the six checks on one finished turn', () => {
       checkAnswerMechanically(
         outcomeOf(answerOf({ answer: 'Brooklyn wins' }), [zone]),
         QUESTION_A,
-        LABELS,
+        undefined,
       ),
       'zoneQualityLabelled',
     );
@@ -520,7 +542,7 @@ describe('checkAnswerMechanically: the six checks on one finished turn', () => {
 
     // Act
     const check = checkOf(
-      checkAnswerMechanically(outcome, QUESTION_A, LABELS),
+      checkAnswerMechanically(outcome, QUESTION_A, undefined),
       'zoneQualityLabelled',
     );
 
@@ -585,11 +607,15 @@ describe('referenceNumbers: the pinned facts over the golden week', () => {
   function referenceCheck(
     number: number,
     overrides: Partial<AnswerEnvelope>,
-    labels: readonly string[] = GOLDEN_WEB_LABELS,
+    references: readonly QuestionReference[] | 'no pins' = goldenQuestions(),
   ): CheckResult {
     const outcome = outcomeOf(answerOf({ trust: 'solid', ...overrides }), [THICK_Q1]);
     return checkOf(
-      checkAnswerMechanically(outcome, questionNumbered(number), labels),
+      checkAnswerMechanically(
+        outcome,
+        questionNumbered(number),
+        references === 'no pins' ? undefined : references,
+      ),
       'referenceNumbers',
     );
   }
@@ -626,7 +652,7 @@ describe('referenceNumbers: the pinned facts over the golden week', () => {
     expect(check.pass).toBe(true);
   });
 
-  it('Q7: the golden week expects too-thin; thin fails naming the expectation, too-thin passes', () => {
+  it('Q7: the pins expect too-thin; thin fails naming the expectation, too-thin passes', () => {
     // Act
     const thin = referenceCheck(7, { trust: 'thin', answer: 'Only 4 rain runs, all one day.' });
     const tooThin = referenceCheck(7, {
@@ -651,17 +677,13 @@ describe('referenceNumbers: the pinned facts over the golden week', () => {
     expect(asMinutes.pass).toBe(true);
   });
 
-  it('is skipped, and passes, whenever the data is not exactly the golden source', () => {
+  it('is skipped, and passes, whenever the run carries no pins', () => {
     // Act
-    const withData = referenceCheck(4, { answer: 'No numbers.' }, ['data', 'golden-web']);
-    const reversed = referenceCheck(4, { answer: 'No numbers.' }, ['golden-web', 'data']);
-    const screenshotGolden = referenceCheck(4, { answer: 'No numbers.' }, LABELS);
+    const check = referenceCheck(4, { answer: 'No numbers.' }, 'no pins');
 
     // Assert
-    for (const check of [withData, reversed, screenshotGolden]) {
-      expect(check.pass).toBe(true);
-      expect(check.detail).toBe('skipped (not the golden source)');
-    }
+    expect(check.pass).toBe(true);
+    expect(check.detail).toBe('skipped (no reference pins for this data)');
   });
 
   it('a question with no pins passes and says so', () => {
@@ -765,7 +787,7 @@ describe('runCapabilityEval over the golden store', () => {
     }
   });
 
-  it('over golden-web alone a Q1 answer with no Saturday figure fails referenceNumbers and the run; over golden the check is skipped', async () => {
+  it('with the golden pins a Q1 answer with no Saturday figure fails referenceNumbers and the run; with no pins the check is skipped', async () => {
     // Arrange: the same zone script, run under each label set
     const script = [
       queryReply(ZONE_SQL),
@@ -785,7 +807,8 @@ describe('runCapabilityEval over the golden store', () => {
     const goldenWeb = await runCapabilityEval(
       evalOptions(new ScriptedAdapter(script), {
         questions: [QUESTION_A],
-        labels: GOLDEN_WEB_LABELS,
+        labels: ['golden-web'],
+        references: goldenPins,
       }),
     );
 
