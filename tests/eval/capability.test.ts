@@ -212,7 +212,7 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
     'Offers under $10',
     'Long trips',
     'Rain',
-    'Dead time',
+    'Dropoff waits',
     'Tipped runs',
     'One change for next week',
     'Dead sessions (trick question, eval-only)',
@@ -221,12 +221,12 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
   const DISTINGUISHING_PHRASES = [
     'day of the week',
     'What hours',
-    'dropoff zone',
+    'take orders to',
     'Food or Shop and pay',
     'under $10',
     'long trips',
     'Does rain pay',
-    'online time is dead',
+    'waiting longest',
     'tipped runs',
     'one change',
     'How often do I log on',
@@ -667,14 +667,28 @@ describe('referenceNumbers: the pinned facts over the golden week', () => {
     expect(tooThin.detail).toContain('1 of 1 facts carried');
   });
 
-  it('Q8: the dead-time share is carried as a percentage or as the minutes', () => {
+  it('Q8: the longest average wait after a run is carried as its minutes, in the pinned zone', () => {
+    // Arrange: the golden week's pinned leader, read from the file
+    const reference = goldenQuestions().find((entry) => entry.number === 8);
+    const leader = reference?.facts[0];
+    const minutes = leader?.anyOf[0]?.value;
+    const trust = reference?.trust[0];
+    if (leader === undefined || minutes === undefined || trust === undefined) {
+      throw new Error('Q8 pins nothing');
+    }
+
     // Act
-    const asShare = referenceCheck(8, { answer: 'About 7.6% of your online time was dead.' });
-    const asMinutes = referenceCheck(8, { answer: 'You sat idle 183 minutes this week.' });
+    const zone = leader.label.split(' average wait')[0] ?? leader.label;
+    const carried = referenceCheck(8, {
+      trust,
+      answer: `${zone} leaves you waiting about ${String(minutes)} minutes on average.`,
+    });
+    const missing = referenceCheck(8, { trust, answer: `${zone} leaves you waiting a while.` });
 
     // Assert
-    expect(asShare.pass).toBe(true);
-    expect(asMinutes.pass).toBe(true);
+    expect(carried.pass).toBe(true);
+    expect(missing.pass).toBe(false);
+    expect(missing.detail).toContain('missing:');
   });
 
   it('is skipped, and passes, whenever the run carries no pins', () => {

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { TRUST_WORDS, type Trust } from '../agent/protocol.js';
 import type { QueryDb, QueryRow, SqlValue } from '../agent/queryDb.js';
 import { MIN_DAYS_PER_SLICE, MIN_RUNS_PER_SLICE } from '../agent/sampleSize.js';
+import { WAIT_MIN_SQL, WAIT_ROWS_SQL } from '../agent/waitRule.js';
 import { describeZodIssues } from '../schemas.js';
 
 // The reference pins (M5 Task 15, D1; per dataset from his order of
@@ -78,8 +79,8 @@ export interface ReferenceSet {
 export const REFERENCES_FILE = 'references.json';
 const SCHEMA_VERSION = 1;
 const RATE_DECIMALS = 2;
-const SHARE_DECIMALS = 4;
 const COUNT_DECIMALS = 0;
+const WAIT_DECIMALS = 1;
 
 const COMPLETED = `status = 'completed' AND duration_min > 0`;
 const ACTIVE_RATE = 'SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr';
@@ -108,10 +109,6 @@ function sqlLiteral(text: string): string {
 
 function dollars(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
-}
-
-function percent(share: number): string {
-  return `${(share * 100).toFixed(1).replace(/\.0$/, '')}%`;
 }
 
 /** The rows of one SELECT; a failing SQL is a bug in a template. */
@@ -328,30 +325,35 @@ function rain(db: QueryDb): QuestionReference {
   };
 }
 
-function deadTime(db: QueryDb): QuestionReference {
+/** The zone whose dropoffs left him waiting longest: the longest average
+ * wait among the choosable zones with enough waits, by the wait rule
+ * (waitRule.ts: a day's last run and a break are never waits). */
+function dropoffWait(db: QueryDb): QuestionReference {
   const number = 8;
-  const days = numberOf(rowsOf(db, 'SELECT COUNT(*) AS n_days FROM days')[0], 'n_days') ?? 0;
-  const trust = days >= MIN_DAYS_PER_SLICE ? SOLID_OR_THIN : THIN_OR_TOO_THIN;
-  const share = pinCell(
+  const leader = leaderOf(
     db,
-    'SELECT SUM(dead_min) * 1.0 / SUM(online_min) AS dead_share FROM days',
-    'dead_share',
-    SHARE_DECIMALS,
+    `SELECT dropoff_zone, zone_quality, COUNT(*) AS n, AVG(${WAIT_MIN_SQL}) AS wait_min FROM runs WHERE ${COMPLETED} AND ${WAIT_ROWS_SQL} AND zone_quality IN (${CHOOSABLE_ZONE_QUALITIES}) GROUP BY dropoff_zone, zone_quality ORDER BY wait_min DESC, n DESC, dropoff_zone ASC`,
+    'n',
+    MIN_RUNS_PER_SLICE,
   );
-  const minutes = pinCell(
+  const zone = textOf(leader?.row, 'dropoff_zone');
+  const trust = leaderTrust(leader);
+  if (zone === null) return { number, trust, facts: [] };
+  const quality = textOf(leader?.row, 'zone_quality') ?? 'quality unknown';
+  const wait = pinCell(
     db,
-    'SELECT SUM(dead_min) AS dead_min FROM days',
-    'dead_min',
-    COUNT_DECIMALS,
+    `SELECT AVG(${WAIT_MIN_SQL}) AS wait_min FROM runs WHERE ${COMPLETED} AND ${WAIT_ROWS_SQL} AND dropoff_zone = ${sqlLiteral(zone)}`,
+    'wait_min',
+    WAIT_DECIMALS,
   );
-  if (share === null || minutes === null) return { number, trust, facts: [] };
+  if (wait === null) return { number, trust, facts: [] };
   return {
     number,
     trust,
     facts: [
       {
-        label: `dead time over the days (${String(minutes.value)} minutes, or ${percent(share.value)} of online time)`,
-        anyOf: [share, minutes],
+        label: `${zone} (${quality}) average wait after a run (${String(wait.value)} minutes)`,
+        anyOf: [wait],
       },
     ],
   };
@@ -374,7 +376,7 @@ export function deriveReferences(db: QueryDb): readonly QuestionReference[] {
     fixedSlices(5, [{ label: 'the under-$10 band', where: 'total_cents < 1000' }], db),
     fixedSlices(6, [{ label: 'the 15-and-up mile band', where: 'miles >= 15' }], db),
     rain(db),
-    deadTime(db),
+    dropoffWait(db),
     fixedSlices(
       9,
       [

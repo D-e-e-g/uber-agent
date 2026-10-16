@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadGoldenSource } from './goldenSource.js';
 import { buildDataset } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
+import { BREAK_GAP_MIN } from '../../src/agent/waitRule.js';
 import {
   deriveReferences,
   referenceOf,
@@ -308,7 +309,7 @@ describe('capability questions over the golden read model', () => {
     const longGaps = `
       SELECT run_id, earnings_date, day_of_week, start_hour, type, dropoff_zone, rain_class,
              gap_to_next_min
-      FROM runs WHERE gap_to_next_min > 60 ORDER BY gap_to_next_min DESC`;
+      FROM runs WHERE gap_to_next_min > ${String(BREAK_GAP_MIN)} ORDER BY gap_to_next_min DESC`;
     const lastRuns = `SELECT COUNT(*) AS n FROM runs WHERE gap_to_next_min IS NULL`;
 
     // Act

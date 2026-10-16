@@ -2,7 +2,22 @@ import Anthropic from '@anthropic-ai/sdk';
 import { describe, expect, it, vi } from 'vitest';
 
 import { LlmError, type AdapterMessage } from '../../src/llm/adapter.js';
-import { AnthropicAdapter, type AnthropicClientLike } from '../../src/llm/anthropic.js';
+import {
+  AnthropicAdapter,
+  type AnthropicClientLike,
+  type AnthropicStreamParams,
+  type AnthropicUsage,
+} from '../../src/llm/anthropic.js';
+
+// The Anthropic adapter against a stubbed beta stream: the request shape
+// (streaming, effort high, the 128000 cap, the 120000 task budget under
+// its beta, adaptive thinking, image-before-text blocks), the usage hook,
+// and the explicit error surface. Never the network.
+
+type StreamParams = AnthropicStreamParams;
+type BetaMessage = Anthropic.Beta.Messages.BetaMessage;
+
+const USAGE = { input_tokens: 1200, output_tokens: 340 };
 
 // Builds a real SDK error instance without depending on the constructor
 // signature: instanceof checks in the adapter must match the real classes.
@@ -17,18 +32,28 @@ function sdkError(
   }) as InstanceType<typeof Anthropic.APIError>;
 }
 
-function messageResponse(content: readonly unknown[], stopReason = 'end_turn'): Anthropic.Message {
-  return { content, stop_reason: stopReason } as unknown as Anthropic.Message;
+function messageResponse(content: readonly unknown[], stopReason = 'end_turn'): BetaMessage {
+  return { content, stop_reason: stopReason, usage: USAGE } as unknown as BetaMessage;
 }
 
-function stubClient(impl: (params: Anthropic.MessageCreateParams) => Promise<Anthropic.Message>) {
-  const create = vi.fn(impl);
-  const client = { messages: { create } } as unknown as AnthropicClientLike;
-  return { client, create };
+/** A client whose beta stream resolves its final message from `impl`. */
+function stubClient(impl: (params: StreamParams) => Promise<BetaMessage>) {
+  const stream = vi.fn((params: StreamParams) => ({ finalMessage: () => impl(params) }));
+  const client = { beta: { messages: { stream } } } as unknown as AnthropicClientLike;
+  return { client, stream };
 }
 
-function adapterWith(client: AnthropicClientLike): AnthropicAdapter {
-  return new AnthropicAdapter({ apiKey: 'test-key', model: 'claude-opus-4-8' }, client);
+function adapterWith(
+  client: AnthropicClientLike,
+  onUsage?: (usage: AnthropicUsage) => void,
+): AnthropicAdapter {
+  return new AnthropicAdapter({ apiKey: 'test-key', model: 'claude-sonnet-5-5', onUsage }, client);
+}
+
+function paramsOf(stream: ReturnType<typeof stubClient>['stream']): StreamParams {
+  const params = stream.mock.calls[0]?.[0];
+  if (params === undefined) throw new Error('the stream was never called');
+  return params;
 }
 
 const IMAGE_TURN: AdapterMessage[] = [
@@ -40,18 +65,24 @@ const IMAGE_TURN: AdapterMessage[] = [
 ];
 
 describe('AnthropicAdapter - request shape', () => {
-  it('sends model, system, and the image-before-text content blocks', async () => {
-    const { client, create } = stubClient(() =>
+  it('streams one beta request: model, system, the cap, effort high, the task budget under its beta, adaptive thinking, image-before-text blocks', async () => {
+    const { client, stream } = stubClient(() =>
       Promise.resolve(messageResponse([{ type: 'text', text: '{"ok":true}' }])),
     );
 
     const result = await adapterWith(client).complete('You read screenshots.', IMAGE_TURN);
 
     expect(result).toBe('{"ok":true}');
-    const params = create.mock.calls[0]?.[0] as Anthropic.MessageCreateParams;
-    expect(params.model).toBe('claude-opus-4-8');
+    const params = paramsOf(stream);
+    expect(params.model).toBe('claude-sonnet-5-5');
     expect(params.system).toBe('You read screenshots.');
-    expect(params.max_tokens).toBe(64000);
+    expect(params.max_tokens).toBe(128000);
+    expect(params.thinking).toEqual({ type: 'adaptive' });
+    expect(params.output_config).toEqual({
+      effort: 'high',
+      task_budget: { type: 'tokens', total: 120000 },
+    });
+    expect(params.betas).toEqual(['task-budgets-2026-03-13']);
     expect(params.messages).toEqual([
       {
         role: 'user',
@@ -67,7 +98,7 @@ describe('AnthropicAdapter - request shape', () => {
   });
 
   it('maps a retry conversation: assistant echo turns and image-free user turns', async () => {
-    const { client, create } = stubClient(() =>
+    const { client, stream } = stubClient(() =>
       Promise.resolve(messageResponse([{ type: 'text', text: '{}' }])),
     );
     const conversation: AdapterMessage[] = [
@@ -78,7 +109,7 @@ describe('AnthropicAdapter - request shape', () => {
 
     await adapterWith(client).complete('sys', conversation);
 
-    const params = create.mock.calls[0]?.[0] as Anthropic.MessageCreateParams;
+    const params = paramsOf(stream);
     expect(params.messages[1]).toEqual({
       role: 'assistant',
       content: [{ type: 'text', text: 'not json' }],
@@ -104,30 +135,72 @@ describe('AnthropicAdapter - request shape', () => {
 
     expect(result).toBe('{"a":1}');
   });
+
+  it('reports the usage of every completed call through the hook, a truncated one included', async () => {
+    const usages: AnthropicUsage[] = [];
+    const record = (usage: AnthropicUsage): void => {
+      usages.push(usage);
+    };
+    const { client } = stubClient(() =>
+      Promise.resolve(messageResponse([{ type: 'text', text: 'ok' }])),
+    );
+    const truncated = stubClient(() =>
+      Promise.resolve(messageResponse([{ type: 'text', text: '{"partial":' }], 'max_tokens')),
+    );
+
+    await adapterWith(client, record).complete('sys', IMAGE_TURN);
+    await expect(adapterWith(truncated.client, record).complete('sys', IMAGE_TURN)).rejects.toThrow(
+      /truncat/,
+    );
+
+    expect(usages).toEqual([
+      { inputTokens: 1200, outputTokens: 340 },
+      { inputTokens: 1200, outputTokens: 340 },
+    ]);
+  });
+
+  it('refuses a task budget above the reply cap at construction', () => {
+    const { client } = stubClient(() => Promise.resolve(messageResponse([])));
+
+    expect(
+      () =>
+        new AnthropicAdapter(
+          {
+            apiKey: 'k',
+            model: 'claude-sonnet-5-5',
+            maxOutputTokens: 1000,
+            taskBudgetTokens: 2000,
+          },
+          client,
+        ),
+    ).toThrow(/task budget 2000 exceeds the reply cap 1000/);
+  });
 });
 
 describe('AnthropicAdapter - explicit error surface', () => {
   it('refuses to construct with an empty API key', () => {
-    expect(() => new AnthropicAdapter({ apiKey: '', model: 'claude-opus-4-8' })).toThrow(LlmError);
-    expect(() => new AnthropicAdapter({ apiKey: '', model: 'claude-opus-4-8' })).toThrow(
+    expect(() => new AnthropicAdapter({ apiKey: '', model: 'claude-sonnet-5-5' })).toThrow(
+      LlmError,
+    );
+    expect(() => new AnthropicAdapter({ apiKey: '', model: 'claude-sonnet-5-5' })).toThrow(
       /ANTHROPIC_API_KEY/,
     );
   });
 
   it('maps AuthenticationError to LlmError kind "auth"', async () => {
     const { client } = stubClient(() =>
-      Promise.reject(sdkError(Anthropic.AuthenticationError.prototype, 401, 'invalid x-api-key')),
+      Promise.reject(sdkError(Anthropic.AuthenticationError.prototype, 401, 'bad key')),
     );
 
-    const attempt = adapterWith(client).complete('sys', IMAGE_TURN);
-
-    await expect(attempt).rejects.toBeInstanceOf(LlmError);
-    await expect(attempt).rejects.toMatchObject({ kind: 'auth' });
+    await expect(adapterWith(client).complete('sys', IMAGE_TURN)).rejects.toMatchObject({
+      kind: 'auth',
+      message: expect.stringContaining('bad key') as string,
+    });
   });
 
   it('maps RateLimitError to LlmError kind "rate_limit"', async () => {
     const { client } = stubClient(() =>
-      Promise.reject(sdkError(Anthropic.RateLimitError.prototype, 429, 'rate limited')),
+      Promise.reject(sdkError(Anthropic.RateLimitError.prototype, 429, 'slow down')),
     );
 
     await expect(adapterWith(client).complete('sys', IMAGE_TURN)).rejects.toMatchObject({
@@ -137,12 +210,12 @@ describe('AnthropicAdapter - explicit error surface', () => {
 
   it('maps other API errors to LlmError kind "api" and keeps the message', async () => {
     const { client } = stubClient(() =>
-      Promise.reject(sdkError(Anthropic.InternalServerError.prototype, 529, 'overloaded')),
+      Promise.reject(sdkError(Anthropic.APIError.prototype, 500, 'server exploded')),
     );
 
     await expect(adapterWith(client).complete('sys', IMAGE_TURN)).rejects.toMatchObject({
       kind: 'api',
-      message: expect.stringContaining('overloaded') as string,
+      message: expect.stringContaining('server exploded') as string,
     });
   });
 

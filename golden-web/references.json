@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pinnedAt": "2026-10-16T16:53:52.454Z",
+  "pinnedAt": "2026-10-16T17:56:59.179Z",
   "questions": [
     {
       "number": 1,
@@ -161,24 +161,18 @@
     {
       "number": 8,
       "trust": [
-        "solid",
-        "thin"
+        "thin",
+        "too-thin"
       ],
       "facts": [
         {
-          "label": "dead time over the days (183 minutes, or 7.6% of online time)",
+          "label": "Brooklyn (borough-wide) average wait after a run (11.4 minutes)",
           "anyOf": [
             {
-              "sql": "SELECT SUM(dead_min) * 1.0 / SUM(online_min) AS dead_share FROM days",
-              "column": "dead_share",
-              "value": 0.0757,
-              "decimals": 4
-            },
-            {
-              "sql": "SELECT SUM(dead_min) AS dead_min FROM days",
-              "column": "dead_min",
-              "value": 183,
-              "decimals": 0
+              "sql": "SELECT AVG(MAX(gap_to_next_min, 0)) AS wait_min FROM runs WHERE status = 'completed' AND duration_min > 0 AND gap_to_next_min IS NOT NULL AND gap_to_next_min <= 60 AND dropoff_zone = 'Brooklyn'",
+              "column": "wait_min",
+              "value": 11.4,
+              "decimals": 1
             }
           ]
         }

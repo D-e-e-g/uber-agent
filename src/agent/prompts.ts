@@ -2,6 +2,7 @@ import { ENVELOPE_CONTRACT, MAX_QUERIES_PER_TURN } from './protocol.js';
 import { MAX_RESULT_ROWS } from './queryDb.js';
 import { MIN_DAYS_PER_SLICE, MIN_RUNS_PER_SLICE } from './sampleSize.js';
 import { schemaTextOf, TABLES } from './tables.js';
+import { BREAK_GAP_MIN, WAIT_MIN_SQL, WAIT_ROWS_SQL } from './waitRule.js';
 
 // The system prompt of the chat agent (M4 Task 8; the oracle shape M5 Task
 // 13). Everything the model needs to answer the driver's "when / where /
@@ -41,6 +42,10 @@ const GRAIN_RULE = [
   "Cancels (status driver_canceled, customer_canceled_paid or unfulfilled, $0 or a fee, 0 minutes) are excluded from $/hr and $/mile unless the driver asks about cancels; filter with status = 'completed' AND duration_min > 0.",
 ].join('\n');
 
+const WAIT_RULE = [
+  `Wait after a run. When asked where a dropoff leaves him waiting, the wait is ${WAIT_MIN_SQL} over completed runs WHERE ${WAIT_ROWS_SQL} (a stacked next run is a wait of zero); the day's last runs (NULL gap) and the gaps over ${String(BREAK_GAP_MIN)} minutes (breaks) are left out, and the answer says how many of each it left out. Compare zones by their average wait with each zone's quality named, and by time of day only where a zone has enough waits in a window.`,
+].join('\n');
+
 const SAMPLE_SIZE_RULE = [
   `Sample size. The tool marks groups under ${String(MIN_RUNS_PER_SLICE)} runs or ${String(MIN_DAYS_PER_SLICE)} days as thin: report them, but never rank them or call them best or worst.`,
   'Every answer states its sample size in the sampleSize field. When the data is too thin to support a claim, say so in the answer, with the trust word too-thin; the thin slices and the data that would settle it (more weeks, more runs in that slice) go in caveats. "Too thin to call" with its sample size is a good answer; a confident guess is not. The word too-thin is for when no cited row is thick enough to carry a figure; the answer still reports the figures of the thin rows, never ranked. When a headline figure rests on a thick row and only its sub-slices are thin, the word is thin, with the by-slice query cited and its thin rows reported, not ranked.',
@@ -53,7 +58,7 @@ const CAVEATS_RULE = [
 ].join('\n');
 
 const NOT_CAPTURED = [
-  'Not captured, so never claim it: online time per hour or per zone (only per day); the surge or base split of a payout; GPS traces and routes; offers declined; session boundaries within a day, so when he logged on and off, how many sessions a day had and which of them earned nothing (the app merges a whole day into one list; dead_min per day is real, but where it fell is not: gap_to_next_min is the only proxy for dead time between runs); repositioning or return time after a dropoff (same proxy; say such a question is partially unanswerable rather than invent the time).',
+  'Not captured, so never claim it: online time per hour or per zone (only per day); the surge or base split of a payout; GPS traces and routes; offers declined; session boundaries within a day, so when he logged on and off, how many sessions a day had and which of them earned nothing (the app merges a whole day into one list; dead_min per day is real, but where it fell is not: gap_to_next_min is the only proxy for dead time between runs); the drive back toward a busy area after a dropoff (repositioning, return time: not captured; the wait for the next offer after a dropoff IS captured, as gap_to_next_min under the wait rule, so a question about where he waits longest is answerable).',
   'When the question asks for one of these measurements, the trust word is not-in-data and the answer says first that it was never captured, naming it; a proxy (a zero-run day, a cancel, gap_to_next_min) may follow, named as a proxy, but never stands in for the measurement as if it answered the question.',
 ].join('\n');
 
@@ -75,6 +80,7 @@ export function buildSystemPrompt(): string {
     schemaTextOf(TABLES),
     ANSWER_SHAPE,
     GRAIN_RULE,
+    WAIT_RULE,
     SAMPLE_SIZE_RULE,
     CAVEATS_RULE,
     NOT_CAPTURED,

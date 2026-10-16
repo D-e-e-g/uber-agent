@@ -136,9 +136,9 @@ export const CAPABILITY_QUESTIONS: readonly CapabilityQuestion[] = [
   },
   {
     number: 8,
-    title: 'Dead time',
+    title: 'Dropoff waits',
     question:
-      'How much of my online time is dead? Give dead minutes as a share of online minutes, over all days and by day-of-week.',
+      'Which dropoff areas leave me waiting longest for my next run? Compare the wait after a run by dropoff zone, by time of day where the rows allow it.',
     evalOnly: false,
   },
   {
