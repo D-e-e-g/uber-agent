@@ -75,6 +75,18 @@ function answerReply(overrides: Partial<AnswerEnvelope>): string {
   return JSON.stringify(answerOf(overrides));
 }
 
+/** The one answer a turn accepts before any query ran: not-in-data, the
+ * measurement named, nothing cited (every other first-call answer is
+ * refused and sent to query first). */
+function answerFromNothing(overrides: Partial<AnswerEnvelope> = {}): string {
+  return answerReply({
+    trust: 'not-in-data',
+    sampleSize: 'no rows: never captured',
+    evidence: [],
+    ...overrides,
+  });
+}
+
 /** Each element is one line the driver typed; the stream then ends (EOF). */
 function inputOf(lines: readonly string[]): Readable {
   return Readable.from(lines.map((line) => `${line}\n`));
@@ -206,7 +218,7 @@ describe('runChat over the golden store', () => {
       queryReply(ZONE_SQL),
       queryReply(COUNT_SQL),
       answerReply({ evidence: ['q1', 'q2'], ranked: [{ group: 'Brooklyn', n: 17 }] }),
-      answerReply({ answer: 'Second answer.', evidence: [] }),
+      answerFromNothing({ answer: 'Second answer.' }),
     ]);
 
     // Act
@@ -225,7 +237,9 @@ describe('runChat over the golden store', () => {
     expect(details).toContain(`q2 (1 row): ${COUNT_SQL}`);
     expect(details).toContain('Ranked:');
     expect(details).toContain('- Brooklyn (n 17)');
-    expect(details.indexOf('- Brooklyn (n 17)')).toBeLessThan(details.indexOf('Second answer.'));
+    const secondAt = details.findIndex((line) => line.endsWith('Second answer.'));
+    expect(secondAt).toBeGreaterThan(-1);
+    expect(details.indexOf('- Brooklyn (n 17)')).toBeLessThan(secondAt);
 
     // Assert: the next turn's history holds the question and the answer, never `why`
     const nextTurn = callMessages(adapter, 3);
@@ -256,7 +270,7 @@ describe('runChat over the golden store', () => {
       queryReply(COUNT_SQL),
       answerReply({ answer: 'First.', evidence: ['q1'], caveats: ['first caveat'] }),
       new LlmError('api', 'xAI is down'),
-      answerReply({ answer: 'Third.', evidence: [], caveats: ['third caveat'] }),
+      answerFromNothing({ answer: 'Third.', caveats: ['third caveat'] }),
     ]);
 
     // Act
@@ -276,8 +290,8 @@ describe('runChat over the golden store', () => {
   });
 
   it('an ungrounded answer prints the banner', async () => {
-    // Arrange
-    const adapter = new ScriptedAdapter([answerReply({ evidence: [] })]);
+    // Arrange: a query ran, so the answer citing nothing is accepted and flagged
+    const adapter = new ScriptedAdapter([queryReply(COUNT_SQL), answerReply({ evidence: [] })]);
 
     // Act
     const output = await chat(adapter, ['Where do my runs end?']);
@@ -297,17 +311,18 @@ describe('runChat over the golden store', () => {
   });
 
   it("on a second scripted turn the adapter receives the first turn's question and answer, and a fresh session receives neither", async () => {
-    // Arrange: turn 1 answers from nothing; turn 2 runs one query (q1: turn 1
-    // ran none) and cites it; turn 3 just answers
+    // Arrange: turn 1 answers from nothing (not-in-data, the one answer
+    // accepted without a query); turn 2 runs one query (q1: turn 1 ran
+    // none) and cites it; turn 3 again answers from nothing
     const answerA = 'Answer A: no query needed.';
     const answerB = 'Answer B: 61 runs in all.';
     const answerC = 'Answer C: done.';
     const questions = ['Question one?', 'Question two?', 'Question three?'];
     const adapter = new ScriptedAdapter([
-      answerReply({ answer: answerA, evidence: [] }),
+      answerFromNothing({ answer: answerA }),
       queryReply(COUNT_SQL),
       answerReply({ answer: answerB, evidence: ['q1'] }),
-      answerReply({ answer: answerC, evidence: [] }),
+      answerFromNothing({ answer: answerC }),
     ]);
 
     // Act
@@ -337,7 +352,7 @@ describe('runChat over the golden store', () => {
     expect(output).not.toContain(`q1 (1 row): ${COUNT_SQL}`);
 
     // Act: a fresh session
-    const fresh = new ScriptedAdapter([answerReply({ evidence: [] })]);
+    const fresh = new ScriptedAdapter([answerFromNothing()]);
     await chat(fresh, ['A new question?']);
 
     // Assert: it starts from nothing
@@ -369,7 +384,7 @@ describe('runChat over the golden store', () => {
     // Arrange
     const adapter = new ScriptedAdapter([
       new LlmError('api', 'xAI is down'),
-      answerReply({ answer: 'Back up: Brooklyn.', evidence: [] }),
+      answerFromNothing({ answer: 'Back up: Brooklyn.' }),
     ]);
 
     // Act
@@ -387,7 +402,7 @@ describe('runChat over the golden store', () => {
       'garbage',
       'garbage',
       'garbage',
-      answerReply({ answer: 'Later answer.', evidence: [] }),
+      answerFromNothing({ answer: 'Later answer.' }),
     ]);
 
     // Act
@@ -401,7 +416,7 @@ describe('runChat over the golden store', () => {
 
   it("'exit' ends the session before later lines", async () => {
     // Arrange
-    const adapter = new ScriptedAdapter([answerReply({ evidence: [] })]);
+    const adapter = new ScriptedAdapter([answerFromNothing()]);
 
     // Act
     const output = await chat(adapter, ['exit', 'never asked']);
@@ -413,7 +428,7 @@ describe('runChat over the golden store', () => {
 
   it('a blank line is not a turn', async () => {
     // Arrange
-    const adapter = new ScriptedAdapter([answerReply({ evidence: [] })]);
+    const adapter = new ScriptedAdapter([answerFromNothing()]);
 
     // Act
     await chat(adapter, ['', '   ', 'A real question?']);

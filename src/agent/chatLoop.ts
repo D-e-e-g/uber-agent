@@ -34,9 +34,9 @@ import { guardSampleSize } from './sampleSize.js';
 // - cut reply: a reply the provider cut at its output cap (LlmError kind
 //   truncated): a thinking runaway, sporadic (about 4% of calls in the
 //   paid passes of 2026-10-16) and bound to no budget. The same call is
-//   made once more, with the same messages; a second cut is the provider
-//   error. Counted apart from rejected replies: it costs no attempt, since
-//   the model never answered.
+//   made again, with the same messages, up to CAP_RETRIES times; the cut
+//   after the last retry is the provider error. Counted apart from
+//   rejected replies: it costs no attempt, since the model never answered.
 // - query id: `q<number>`, numbered from firstQueryNumber so ids stay unique
 //   across a session (an answer may cite only its own turn's queries). A
 //   provider error loses its turn's queries, so the next turn may reuse
@@ -82,8 +82,10 @@ export interface TurnOutcome {
   readonly truncatedReplies: number;
 }
 
-/** How many times one call is made again after a cut reply. */
-export const CAP_RETRIES = 1;
+/** How many times one call is made again after a cut reply: two, his
+ * ruling of 2026-10-16 after a question was cut twice in a row (a third
+ * cut is the error). */
+export const CAP_RETRIES = 2;
 
 /** Raised when the model still has no accepted answer at the attempt limit. */
 export class TurnError extends Error {

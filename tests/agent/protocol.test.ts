@@ -312,9 +312,38 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
     expect(hasProblem(problemsOf(check), 'q2', /failed/)).toBe(true);
   });
 
-  it('accepts an answer with no evidence (ungrounded is flagged by the chat, not refused)', () => {
+  it('accepts an answer with no evidence once a query ran (ungrounded is flagged by the chat, not refused)', () => {
     // Act
     const check = checkAnswer(answerOf({ evidence: [] }), [ZONE_Q1]);
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('accepts an answer with no evidence when the only query that ran failed', () => {
+    // Act
+    const check = checkAnswer(answerOf({ evidence: [] }), [FAILED_Q2]);
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('refuses an answer that cites no query when the turn ran none, and sends the model to query first (his ruling of 2026-10-16)', () => {
+    // Act: Q7's shape in the second snapshot pass, answered on the first call
+    const check = checkAnswer(answerOf({ trust: 'too-thin', evidence: [] }), []);
+
+    // Assert
+    expect(check.ok).toBe(false);
+    const problems = problemsOf(check);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/no query/);
+    expect(problems[0]).toMatch(/query first/);
+    expect(problems[0]).toMatch(/not-in-data/);
+  });
+
+  it('accepts a not-in-data answer that cites nothing before any query ran: the one honest ungrounded answer', () => {
+    // Act
+    const check = checkAnswer(answerOf({ trust: 'not-in-data', evidence: [] }), []);
 
     // Assert
     expect(check).toEqual({ ok: true });
@@ -551,7 +580,7 @@ describe('runTurn', () => {
     expect(calls).toBe(2);
   });
 
-  it('asks the same call again once when the reply was cut at the cap, and counts the cut reply', async () => {
+  it('asks the same call again when the reply was cut at the cap, and counts the cut reply', async () => {
     // Arrange: the first reply hits the provider's cap (a thinking runaway), the retry is the query
     const { adapter, calls } = cutThenScripted(1, [
       queryReply(ZONE_SQL),
@@ -565,8 +594,28 @@ describe('runTurn', () => {
     expect(outcome.truncatedReplies).toBe(1);
     expect(outcome.rejectedReplies).toBe(0);
     expect(outcome.answer.evidence).toEqual(['q1']);
-    expect(calls).toHaveLength(2 + CAP_RETRIES);
+    expect(calls).toHaveLength(3);
     expect(calls[1]).toEqual(calls[0]);
+  });
+
+  it('a reply cut twice is asked for a third time, with the same messages (his ruling of 2026-10-16: Q6 was cut twice)', async () => {
+    // Arrange
+    expect(CAP_RETRIES).toBe(2);
+    const { adapter, calls } = cutThenScripted(2, [
+      queryReply(ZONE_SQL),
+      answerReply({ evidence: ['q1'] }),
+    ]);
+
+    // Act
+    const outcome = await runTurn(turn(adapter));
+
+    // Assert
+    expect(outcome.truncatedReplies).toBe(2);
+    expect(outcome.rejectedReplies).toBe(0);
+    expect(outcome.answer.evidence).toEqual(['q1']);
+    expect(calls).toHaveLength(4);
+    expect(calls[1]).toEqual(calls[0]);
+    expect(calls[2]).toEqual(calls[0]);
   });
 
   it('a cut on a later call is asked for again with the tool result in place, and a turn that then fails carries the count', async () => {
@@ -584,13 +633,13 @@ describe('runTurn', () => {
     expect(lastText(calls[2] ?? [])).toContain('"id":"q1"');
   });
 
-  it('a second cut of the same call is the provider error, after exactly two calls', async () => {
+  it('a third cut of the same call is the provider error, after exactly three calls', async () => {
     // Arrange
-    const { adapter, calls } = cutThenScripted(CAP_RETRIES + 1, [queryReply(ZONE_SQL)]);
+    const { adapter, calls } = cutThenScripted(3, [queryReply(ZONE_SQL)]);
 
     // Act + Assert
     await expect(runTurn(turn(adapter))).rejects.toMatchObject({ kind: 'truncated' });
-    expect(calls).toHaveLength(CAP_RETRIES + 1);
+    expect(calls).toHaveLength(3);
   });
 
   const SYSTEM = 'You answer the driver from his own data.';
@@ -616,12 +665,13 @@ describe('runTurn', () => {
     const adapter: LlmAdapter = {
       complete: (_system, messages) => {
         calls.push([...messages]);
-        const cutsSoFar = Math.max(0, Math.min(cuts, calls.length - cutCall + 1));
         if (calls.length >= cutCall && calls.length < cutCall + cuts) {
           return Promise.reject(
             new LlmError('truncated', 'reply cut at the 16000-token cap (a thinking runaway)'),
           );
         }
+        // The cuts already taken before this call, so the script is not skipped
+        const cutsSoFar = calls.length >= cutCall ? cuts : 0;
         const reply = replies[calls.length - cutsSoFar - 1];
         return reply === undefined
           ? Promise.reject(new Error('out of replies'))
@@ -782,6 +832,44 @@ describe('runTurn', () => {
     expect(third.at(-2)).toEqual({ role: 'assistant', text: thinAnswer });
     expect(lastText(third)).toContain('Flushing');
     expect(lastText(third)).toMatch(/thin/);
+  });
+
+  it('refuses an answer given before any query ran, sends the model to query first, then accepts the answer that follows the query', async () => {
+    // Arrange: Q7's shape (answered too-thin on the first call), then the query, then an ungrounded answer
+    const early = answerReply({ trust: 'too-thin', evidence: [] });
+    const adapter = new ScriptedAdapter([
+      early,
+      queryReply(COUNT_SQL),
+      answerReply({ evidence: [] }),
+    ]);
+
+    // Act
+    const outcome = await runTurn(turn(adapter));
+
+    // Assert: one attempt spent, the feedback names the rule, the later answer stands (ungrounded, not refused)
+    expect(outcome.rejectedReplies).toBe(1);
+    expect(outcome.queries.map((query) => query.id)).toEqual(['q1']);
+    expect(outcome.answer.evidence).toEqual([]);
+    expect(adapter.calls).toHaveLength(3);
+    const second = callMessages(adapter, 1);
+    expect(second.at(-2)).toEqual({ role: 'assistant', text: early });
+    expect(lastText(second)).toMatch(/no query/);
+    expect(lastText(second)).toMatch(/query first/);
+  });
+
+  it('three answers before any query ran exhaust the turn with the no-query problem', async () => {
+    // Arrange
+    const early = answerReply({ trust: 'thin', evidence: [] });
+    const adapter = new ScriptedAdapter([early, early, early]);
+
+    // Act
+    const error = await turnErrorOf(runTurn(turn(adapter)));
+
+    // Assert
+    expect(error.attempts).toBe(3);
+    expect(error.problems).toHaveLength(1);
+    expect(error.problems[0]).toMatch(/no query/);
+    expect(error.queries).toEqual([]);
   });
 
   it('feeds a failed query back as its result without counting it as a rejected reply', async () => {

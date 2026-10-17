@@ -19,7 +19,8 @@ import { LlmError, type AdapterMessage, type LlmAdapter } from './adapter.js';
 //   whatever the cap was (16000, 64000, 128000) at full speed, one of them
 //   before any rows came back - a sporadic thinking loop, about 4% of
 //   calls, that no budget ends. The cap is set at five times the largest
-//   real reply so a loop costs cents, and the turn loop asks once more.
+//   real reply so a loop costs cents, and the turn loop asks again (up
+//   to twice).
 // - task budget: the beta `task-budgets` field, a soft budget the API
 //   counts down in the model's context so it paces itself. The API
 //   documents it as independent of the cap (it spans an agentic loop,

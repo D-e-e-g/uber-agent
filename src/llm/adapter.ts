@@ -15,7 +15,8 @@ export interface AdapterMessage {
 }
 
 /** `truncated`: the reply hit the provider's output cap (stop reason
- * max_tokens or length) - a runaway, retried once by the turn loop. */
+ * max_tokens or length) - a runaway, asked for again by the turn loop
+ * (chatLoop's CAP_RETRIES). */
 export type LlmErrorKind = 'auth' | 'rate_limit' | 'malformed_response' | 'truncated' | 'api';
 
 /** Raised for every provider failure, tagged so callers can branch without

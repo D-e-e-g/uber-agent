@@ -14,8 +14,13 @@ import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from './tables.js';
 //   sample-size statement, a trust word, a caveats list, the ids of the
 //   queries it rests on (evidence), and the groups it ranks.
 // - evidence: query ids executed in THIS turn whose result was ok. An empty
-//   list is allowed here; the chat prints such an answer under an
-//   UNGROUNDED banner, except a not-in-data answer (isUngrounded).
+//   list is allowed once the turn has run a query; the chat prints such an
+//   answer under an UNGROUNDED banner, except a not-in-data answer
+//   (isUngrounded). Before any query ran, an answer citing nothing is
+//   refused and the model sent to query first (his ruling of 2026-10-16,
+//   after Q7 of the second snapshot pass answered on its first call), with
+//   not-in-data again the one exception: there is no query to run for a
+//   measurement that was never captured.
 // - ranked entry: `{ group, n }`. The group is the value of the FIRST column
 //   that is not the count column in some row of a cited result, and n is
 //   that row's count (driver ruling 2026-10-10). A row the guard marked
@@ -89,7 +94,7 @@ export const ENVELOPE_CONTRACT = [
   'Reply with exactly one JSON object and nothing else.',
   'To run a query: {"action":"query","sql":"<one SELECT statement>"}.',
   'To answer: {"action":"answer","answer":"<text for the driver>","sampleSize":"<how many runs or days the answer rests on>","trust":"<solid | thin | too-thin | not-in-data>","caveats":["<each caveat>"],"evidence":["<id of every query of THIS turn the answer rests on, e.g. q1>"],"ranked":[{"group":<the value in a cited result\'s first column that is not n or n_days, exactly as shown: numbers unquoted, null for NULL>,"n":<that row\'s n or n_days>}]}.',
-  'trust is one word about how far the data carries the answer: solid when every cited result has rows and none of them is thin; thin when any cited result has a thin row (report it, never rank it); too-thin when the data cannot carry the claim yet (a cited result is empty, or the rows are too few for the claim), so you make none; not-in-data when the measurement the question needs was never captured, in which case name that measurement in the answer and cite nothing if no query bears on it.',
+  'trust is one word about how far the data carries the answer: solid when every cited result has rows and none of them is thin; thin when any cited result has a thin row (report it, never rank it); too-thin when the data cannot carry the claim yet (a cited result is empty, or the rows are too few for the claim), so you make none; not-in-data when the measurement the question needs was never captured, in which case name that measurement in the answer and cite nothing if no query bears on it. Every other answer comes after at least one query: an answer citing nothing when no query ran this turn is refused, and you are sent to query first.',
   "A tool result names its thin groups by 1-based row position (thinRowPositions) and in its note. ranked lists the groups you call best, worst, or in order, in rank order; leave it empty when you rank nothing. group is the value of the FIRST non-count column of a row in a cited aggregate result, with its type kept (a number stays a number), and n is that row's n or n_days; put the group column first in your SELECT. A group the tool marked thin may be reported but never ranked.",
 ].join(' ');
 
@@ -183,6 +188,16 @@ function groupColumnOf(result: OkResult): string | null {
   );
 }
 
+/** An answer before any query ran, citing nothing, is refused unless its
+ * trust word is not-in-data: the model is sent to query first. A failed
+ * query still counts as run (its failure went back as the tool result). */
+function noQueryProblems(answer: AnswerEnvelope, executed: readonly ExecutedQuery[]): string[] {
+  if (executed.length > 0 || !isUngrounded(answer)) return [];
+  return [
+    'no query was run this turn and the answer cites none: query first, then answer citing the query (only a not-in-data answer, naming the measurement that was never captured, may cite nothing)',
+  ];
+}
+
 function evidenceProblems(answer: AnswerEnvelope, executed: readonly ExecutedQuery[]): string[] {
   return answer.evidence.flatMap((id) => {
     const query = executed.find((candidate) => candidate.id === id);
@@ -239,13 +254,18 @@ function rankedProblems(answer: AnswerEnvelope, executed: readonly ExecutedQuery
   });
 }
 
-/** The harness's checks on an answer: every cited query ran this turn and
+/** The harness's checks on an answer: a query ran before an answer citing
+ * nothing (not-in-data apart); every cited query ran this turn and
  * succeeded; every ranked group is a thick row of a cited result. */
 export function checkAnswer(
   answer: AnswerEnvelope,
   executed: readonly ExecutedQuery[],
 ): AnswerCheck {
-  const problems = [...evidenceProblems(answer, executed), ...rankedProblems(answer, executed)];
+  const problems = [
+    ...noQueryProblems(answer, executed),
+    ...evidenceProblems(answer, executed),
+    ...rankedProblems(answer, executed),
+  ];
   return problems.length === 0 ? { ok: true } : { ok: false, problems };
 }
 

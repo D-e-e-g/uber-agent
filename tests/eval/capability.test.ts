@@ -992,9 +992,13 @@ describe('runCapabilityEval over the golden store', () => {
   });
 
   it('with no questions given it asks the eleven fixed questions, in order, each verbatim', async () => {
-    // Arrange: eleven ungrounded answers (accepted by the turn, failed by the checks)
+    // Arrange: eleven turns of one query then an ungrounded answer (accepted
+    // by the turn since a query ran, failed by the checks)
     const adapter = new ScriptedAdapter(
-      Array.from({ length: 11 }, () => answerReply({ evidence: [], answer: 'A vibe.' })),
+      Array.from({ length: 11 }, () => [
+        queryReply(COUNT_SQL),
+        answerReply({ evidence: [], answer: 'A vibe.' }),
+      ]).flat(),
     );
 
     // Act
@@ -1009,7 +1013,8 @@ describe('runCapabilityEval over the golden store', () => {
 
     // Assert
     expect(run.questions.map((entry) => entry.question)).toEqual(CAPABILITY_QUESTIONS);
-    expect(adapter.calls.map((call) => call.messages)).toEqual(
+    const firstCalls = adapter.calls.filter((_call, index) => index % 2 === 0);
+    expect(firstCalls.map((call) => call.messages)).toEqual(
       CAPABILITY_QUESTIONS.map((question) => [{ role: 'user', text: question.question }]),
     );
     expect(run.questions.every((entry) => !checkOf(entry.checks, 'grounded').pass)).toBe(true);
@@ -1174,9 +1179,10 @@ describe('runCapabilityEval over the golden store', () => {
     });
 
     it('a trick question answered thin fails its own line and the run, and leaves the practical tally alone', async () => {
-      // Arrange
+      // Arrange: the thin answer comes after a query, so the turn accepts it
       const adapter = new ScriptedAdapter([
         ...PASSING_SCRIPT,
+        queryReply(COUNT_SQL),
         answerReply({ trust: 'thin', evidence: [], answer: NAMING_SESSIONS }),
       ]);
       const run = await runCapabilityEval(

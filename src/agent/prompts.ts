@@ -49,7 +49,7 @@ const WAIT_RULE = [
 const SAMPLE_SIZE_RULE = [
   `Sample size. The tool marks groups under ${String(MIN_RUNS_PER_SLICE)} runs or ${String(MIN_DAYS_PER_SLICE)} days as thin: report them, but never rank them or call them best or worst.`,
   'Every answer states its sample size in the sampleSize field. When the data is too thin to support a claim, say so in the answer, with the trust word too-thin; the thin slices and the data that would settle it (more weeks, more runs in that slice) go in caveats. "Too thin to call" with its sample size is a good answer; a confident guess is not. The word too-thin is for when no cited row is thick enough to carry a figure; the answer still reports the figures of the thin rows, never ranked. When a headline figure rests on a thick row and only its sub-slices are thin, the word is thin, with the by-slice query cited and its thin rows reported, not ranked.',
-  'Cite the ids of every query your answer rests on in evidence. An answer with no evidence is printed as ungrounded, unless its trust word is not-in-data.',
+  'Cite the ids of every query your answer rests on in evidence. An answer with no evidence is printed as ungrounded, unless its trust word is not-in-data. Never answer before you have queried: an answer citing nothing when no query ran this turn is refused and you are sent to query first; only a not-in-data answer may come without a query.',
 ].join('\n');
 
 const CAVEATS_RULE = [
