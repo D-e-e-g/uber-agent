@@ -6,7 +6,7 @@ import { GOLDEN_WEB_DATA_DIR } from '../../src/config.js';
 import { runCapabilityCommand } from '../../src/eval/capabilityCommand.js';
 import { pinReferences } from '../../src/eval/pinReferences.js';
 import { loadReferences, referencesPathOf } from '../../src/eval/references.js';
-import type { LlmAdapter } from '../../src/llm/adapter.js';
+import { textOnlyAdapter, type LlmAdapter } from '../../src/llm/adapter.js';
 
 // pin-references and the reference run's gate (his order of 2026-10-16):
 // the command writes a data dir's pins beside its CSVs from its own read
@@ -17,9 +17,9 @@ import type { LlmAdapter } from '../../src/llm/adapter.js';
 const PINNED_AT = new Date('2026-10-16T12:00:00.000Z');
 
 /** An adapter that must never be reached: the run refuses before any call. */
-const neverCalled: LlmAdapter = {
-  complete: () => Promise.reject(new Error('the model was called')),
-};
+const neverCalled: LlmAdapter = textOnlyAdapter(() =>
+  Promise.reject(new Error('the model was called')),
+);
 
 let tempRoot: string;
 let copyDir: string;

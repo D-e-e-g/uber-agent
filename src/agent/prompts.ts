@@ -1,4 +1,4 @@
-import { ENVELOPE_CONTRACT, MAX_QUERIES_PER_TURN } from './protocol.js';
+import { MAX_QUERIES_PER_TURN, TOOL_CONTRACT } from './protocol.js';
 import { MAX_RESULT_ROWS } from './queryDb.js';
 import { MIN_DAYS_PER_SLICE, MIN_RUNS_PER_SLICE } from './sampleSize.js';
 import { schemaTextOf, TABLES } from './tables.js';
@@ -9,10 +9,11 @@ import { BREAK_GAP_MIN, WAIT_MIN_SQL, WAIT_ROWS_SQL } from './waitRule.js';
 // what to drive" questions honestly from his own rows: the generated
 // schema, the oracle's answer shape, the grain rule, the sample-size
 // discipline, what goes in caveats, what was never captured, the zone and
-// rain caveats, and the envelope contract. No unit tests pin this text; the
+// rain caveats, and the tool contract. No unit tests pin this text; the
 // paid capability runs are its bar (plan D11) beyond the schema-parity
 // check, and the schema section is generated from the same declaration as
-// the database (tables.ts), so it cannot drift.
+// the database (tables.ts), so it cannot drift. The two tools themselves
+// (protocol.ts) go on the request, not in this text.
 //
 // Vocabulary
 // - oracle answer: the answer field is one to three plain sentences that
@@ -28,7 +29,7 @@ import { BREAK_GAP_MIN, WAIT_MIN_SQL, WAIT_ROWS_SQL } from './waitRule.js';
 const ROLE = [
   'You are the analyst for one Uber delivery driver, answering from his own completed-trip history.',
   'The driver asks one practical question at a time: when, where, and what to drive. Answer from the data only, in plain words.',
-  `You work through one tool: a read-only SQL query over the tables below. Each reply is either one query or the answer. You may run up to ${String(MAX_QUERIES_PER_TURN)} queries per question, then you must answer. Evidence is the ids of queries run for the current question only; an id from an earlier question is not evidence, rerun the query. Results are cut at ${String(MAX_RESULT_ROWS)} rows, so aggregate; median() and window functions are available.`,
+  `You work through two tools: query runs one read-only SQL SELECT over the tables below, answer delivers the answer. Each reply is exactly one tool call. You may run up to ${String(MAX_QUERIES_PER_TURN)} queries per question, then you must answer. Evidence is the ids of queries run for the current question only; an id from an earlier question is not evidence, rerun the query. Results are cut at ${String(MAX_RESULT_ROWS)} rows, so aggregate; median() and window functions are available.`,
 ].join('\n');
 
 const ANSWER_SHAPE = [
@@ -73,7 +74,7 @@ const RAIN_CAVEATS = [
 ].join('\n');
 
 /** The system prompt: schema first (generated), then the answer shape and
- * the rules, then the envelope the model must reply with. */
+ * the rules, then the tool contract the model replies through. */
 export function buildSystemPrompt(): string {
   return [
     ROLE,
@@ -86,6 +87,6 @@ export function buildSystemPrompt(): string {
     NOT_CAPTURED,
     ZONE_CAVEATS,
     RAIN_CAVEATS,
-    `Reply format. ${ENVELOPE_CONTRACT}`,
+    `Reply format. ${TOOL_CONTRACT}`,
   ].join('\n\n');
 }

@@ -1,6 +1,9 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { describe, expect, it, vi } from 'vitest';
 
+/** A key that is present and never sent anywhere: every call here is stubbed. */
+const PLACEHOLDER_KEY = 'test-key';
+
 import { LlmError, type AdapterMessage } from '../../src/llm/adapter.js';
 import {
   AnthropicAdapter,
@@ -47,7 +50,10 @@ function adapterWith(
   client: AnthropicClientLike,
   onUsage?: (usage: AnthropicUsage) => void,
 ): AnthropicAdapter {
-  return new AnthropicAdapter({ apiKey: 'test-key', model: 'claude-sonnet-5-5', onUsage }, client);
+  return new AnthropicAdapter(
+    { apiKey: PLACEHOLDER_KEY, model: 'claude-sonnet-5-5', onUsage },
+    client,
+  );
 }
 
 function paramsOf(stream: ReturnType<typeof stubClient>['stream']): StreamParams {
@@ -161,7 +167,7 @@ describe('AnthropicAdapter - request shape', () => {
 
   it('refuses a task budget under the API minimum of 20000 at construction; the cap is independent of it', () => {
     const { client } = stubClient(() => Promise.resolve(messageResponse([])));
-    const options = { apiKey: 'k', model: 'claude-sonnet-5-5', maxOutputTokens: 1000 };
+    const options = { apiKey: PLACEHOLDER_KEY, model: 'claude-sonnet-5-5', maxOutputTokens: 1000 };
 
     expect(() => new AnthropicAdapter({ ...options, taskBudgetTokens: 19999 }, client)).toThrow(
       /task budget 19999 is under the API minimum 20000/,
@@ -231,5 +237,229 @@ describe('AnthropicAdapter - explicit error surface', () => {
       kind: 'truncated',
       message: expect.stringContaining('cut at the 16000-token cap') as string,
     });
+  });
+});
+
+describe('AnthropicAdapter - tools on the request (his order of 2026-10-20)', () => {
+  const QUERY_TOOL = {
+    name: 'query',
+    description: 'Run one read-only SELECT.',
+    inputSchema: {
+      type: 'object',
+      properties: { sql: { type: 'string' } },
+      required: ['sql'],
+      additionalProperties: false,
+    },
+  };
+  const TURN: AdapterMessage[] = [{ role: 'user', text: 'Where do my runs end?' }];
+
+  it('registers each tool strict, one call per reply, tool choice auto, thinking adaptive with the budget', async () => {
+    // Arrange
+    const { client, stream } = stubClient(() =>
+      Promise.resolve(
+        messageResponse(
+          [{ type: 'tool_use', id: 'toolu_1', name: 'query', input: { sql: 'SELECT 1' } }],
+          'tool_use',
+        ),
+      ),
+    );
+
+    // Act
+    const completion = await adapterWith(client).completeWithTools('system', TURN, {
+      tools: [QUERY_TOOL],
+    });
+
+    // Assert
+    const params = paramsOf(stream);
+    expect(params.tools).toEqual([
+      {
+        name: 'query',
+        description: 'Run one read-only SELECT.',
+        input_schema: QUERY_TOOL.inputSchema,
+        strict: true,
+      },
+    ]);
+    expect(params.tool_choice).toEqual({ type: 'auto', disable_parallel_tool_use: true });
+    expect(params.thinking).toEqual({ type: 'adaptive' });
+    expect(params.output_config).toMatchObject({ effort: 'high' });
+    expect(completion.kind).toBe('tool_call');
+    if (completion.kind !== 'tool_call') throw new Error('expected a tool call');
+    expect(completion.call).toEqual({ id: 'toolu_1', name: 'query', input: { sql: 'SELECT 1' } });
+  });
+
+  it('the changed request after cut replies: the forced tool and thinking off in the same request, with no effort or budget (a forced tool with thinking on is an API error)', async () => {
+    // Arrange
+    const { client, stream } = stubClient(() =>
+      Promise.resolve(
+        messageResponse(
+          [{ type: 'tool_use', id: 'toolu_2', name: 'query', input: { sql: 'SELECT 2' } }],
+          'tool_use',
+        ),
+      ),
+    );
+
+    // Act
+    await adapterWith(client).completeWithTools('system', TURN, {
+      tools: [QUERY_TOOL],
+      forcedTool: 'query',
+      thinking: false,
+    });
+
+    // Assert
+    const params = paramsOf(stream);
+    expect(params.tool_choice).toEqual({
+      type: 'tool',
+      name: 'query',
+      disable_parallel_tool_use: true,
+    });
+    expect(params.thinking).toEqual({ type: 'disabled' });
+    expect(params.output_config).toBeUndefined();
+    expect(params.max_tokens).toBe(16000);
+  });
+
+  it('a reply with a tool call keeps the provider turn (thinking blocks and all) and replays it verbatim before the tool result', async () => {
+    // Arrange: a reply of thinking, text and the call; then the next request carries it back
+    const content = [
+      { type: 'thinking', thinking: 'plan', signature: 'sig' },
+      { type: 'text', text: 'Let me check.' },
+      { type: 'tool_use', id: 'toolu_3', name: 'query', input: { sql: 'SELECT 3' } },
+    ];
+    const { client, stream } = stubClient(() =>
+      Promise.resolve(messageResponse(content, 'tool_use')),
+    );
+    const adapter = adapterWith(client);
+    const first = await adapter.completeWithTools('system', TURN, { tools: [QUERY_TOOL] });
+    if (first.kind !== 'tool_call') throw new Error('expected a tool call');
+
+    // Act
+    await adapter.completeWithTools(
+      'system',
+      [
+        ...TURN,
+        first.message,
+        {
+          role: 'user',
+          text: '',
+          toolResult: { callId: 'toolu_3', content: '{"id":"q1"}', isError: false },
+        },
+      ],
+      { tools: [QUERY_TOOL] },
+    );
+
+    // Assert
+    expect(first.message.text).toBe('Let me check.');
+    expect(first.message.providerTurn).toEqual(content);
+    const second = stream.mock.calls[1]?.[0];
+    expect(second?.messages[1]).toEqual({ role: 'assistant', content });
+    expect(second?.messages[2]).toEqual({
+      role: 'user',
+      content: [
+        { type: 'tool_result', tool_use_id: 'toolu_3', content: '{"id":"q1"}', is_error: false },
+      ],
+    });
+  });
+
+  it('a tool result flagged as an error is sent as is_error; an assistant turn without a provider record is rebuilt from the call', async () => {
+    // Arrange
+    const { client, stream } = stubClient(() =>
+      Promise.resolve(messageResponse([{ type: 'text', text: 'ok' }])),
+    );
+    const call = { id: 'c1', name: 'query', input: { sql: 'SELECT 4' } };
+
+    // Act
+    await adapterWith(client).completeWithTools(
+      'system',
+      [
+        ...TURN,
+        { role: 'assistant', text: '', toolCall: call },
+        { role: 'user', text: '', toolResult: { callId: 'c1', content: 'refused', isError: true } },
+      ],
+      { tools: [QUERY_TOOL] },
+    );
+
+    // Assert
+    const params = paramsOf(stream);
+    expect(params.messages[1]).toEqual({
+      role: 'assistant',
+      content: [{ type: 'tool_use', id: 'c1', name: 'query', input: { sql: 'SELECT 4' } }],
+    });
+    expect(params.messages[2]).toEqual({
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: 'c1', content: 'refused', is_error: true }],
+    });
+  });
+
+  it('with thinking off, the replayed provider turn drops its thinking blocks and the request carries no task-budget beta', async () => {
+    // Arrange
+    const content = [
+      { type: 'thinking', thinking: 'plan', signature: 'sig' },
+      { type: 'tool_use', id: 'toolu_5', name: 'query', input: { sql: 'SELECT 5' } },
+    ];
+    const { client, stream } = stubClient(() =>
+      Promise.resolve(messageResponse([{ type: 'text', text: 'ok' }])),
+    );
+
+    // Act
+    await adapterWith(client).completeWithTools(
+      'system',
+      [
+        ...TURN,
+        { role: 'assistant', text: '', providerTurn: content },
+        {
+          role: 'user',
+          text: '',
+          toolResult: { callId: 'toolu_5', content: '{}', isError: false },
+        },
+      ],
+      { tools: [QUERY_TOOL], forcedTool: 'query', thinking: false },
+    );
+
+    // Assert
+    const params = paramsOf(stream);
+    expect(params.messages[1]).toEqual({ role: 'assistant', content: [content[1]] });
+    expect(params.betas).toBeUndefined();
+  });
+
+  it('two tool calls in one reply are malformed: one was asked for', async () => {
+    // Arrange
+    const { client } = stubClient(() =>
+      Promise.resolve(
+        messageResponse(
+          [
+            { type: 'tool_use', id: 'a', name: 'query', input: { sql: 'SELECT 1' } },
+            { type: 'tool_use', id: 'b', name: 'query', input: { sql: 'SELECT 2' } },
+          ],
+          'tool_use',
+        ),
+      ),
+    );
+
+    // Act + Assert
+    await expect(
+      adapterWith(client).completeWithTools('s', TURN, { tools: [QUERY_TOOL] }),
+    ).rejects.toMatchObject({ kind: 'malformed_response' });
+  });
+
+  it('a reply with text and no tool call is a text completion; a reply with neither is malformed; a cut reply is truncated', async () => {
+    // Arrange
+    const text = stubClient(() =>
+      Promise.resolve(messageResponse([{ type: 'text', text: 'Just prose.' }])),
+    );
+    const empty = stubClient(() => Promise.resolve(messageResponse([])));
+    const cut = stubClient(() =>
+      Promise.resolve(messageResponse([{ type: 'text', text: 'thinking...' }], 'max_tokens')),
+    );
+
+    // Act + Assert
+    const completion = await adapterWith(text.client).completeWithTools('s', TURN, {
+      tools: [QUERY_TOOL],
+    });
+    expect(completion).toMatchObject({ kind: 'text', text: 'Just prose.' });
+    await expect(
+      adapterWith(empty.client).completeWithTools('s', TURN, { tools: [QUERY_TOOL] }),
+    ).rejects.toMatchObject({ kind: 'malformed_response' });
+    await expect(
+      adapterWith(cut.client).completeWithTools('s', TURN, { tools: [QUERY_TOOL] }),
+    ).rejects.toMatchObject({ kind: 'truncated' });
   });
 });

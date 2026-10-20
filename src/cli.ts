@@ -16,7 +16,7 @@ import {
 import { assertOutsideGoldenDir, isSameOrInside } from './paths.js';
 import { extractImagesWithCache, formatCacheStats } from './extract/extractionCache.js';
 import { evalGolden } from './eval/golden.js';
-import type { LlmAdapter } from './llm/adapter.js';
+import { textOnlyAdapter, type LlmAdapter } from './llm/adapter.js';
 import { createAdapter } from './llm/createAdapter.js';
 import { assemble, sourceExtractions, type AssembledDataset } from './pipeline/assemble.js';
 import { reconcile, type ReconcileReport } from './pipeline/reconcile.js';
@@ -623,9 +623,7 @@ async function main(argv: readonly string[]): Promise<number> {
         // must serve entirely from the committed cache, and a miss refuses in
         // the cache layer before this stub could ever be reached.
         const adapter: LlmAdapter = args.cacheOnly
-          ? {
-              complete: () => Promise.reject(new Error('cache-only mode never calls the LLM')),
-            }
+          ? textOnlyAdapter(() => Promise.reject(new Error('cache-only mode never calls the LLM')))
           : createAdapter(LLM_MODEL, process.env);
         const images = await loadScreenshots(args.capturesDir);
         const result = await evalGolden({

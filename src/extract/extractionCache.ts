@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { extractImages, type ScreenshotImage } from './extractImages.js';
 import { EXTRACTION_SYSTEM_PROMPT, EXTRACTION_USER_PROMPT } from './prompts.js';
-import type { AdapterMessage, LlmAdapter } from '../llm/adapter.js';
+import { textOnlyAdapter, type AdapterMessage, type LlmAdapter } from '../llm/adapter.js';
 import { ScreenshotExtractionSchema, type ScreenshotExtraction } from '../schemas.js';
 
 // Disk cache of validated extractions shared by ingest, extract, show-cache,
@@ -102,12 +102,12 @@ export async function extractImagesWithCache(
   options: ExtractionCacheOptions,
 ): Promise<CachedExtractionBatch> {
   let llmCalls = 0;
-  const countingAdapter: LlmAdapter = {
-    complete: (system: string, messages: readonly AdapterMessage[]) => {
+  const countingAdapter: LlmAdapter = textOnlyAdapter(
+    (system: string, messages: readonly AdapterMessage[]) => {
       llmCalls += 1;
       return adapter.complete(system, messages);
     },
-  };
+  );
 
   await mkdir(options.cacheDir, { recursive: true });
   const extractions: ScreenshotExtraction[] = [];

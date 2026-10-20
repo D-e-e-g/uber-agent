@@ -1,5 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ScriptedAdapter } from '../agent/scriptedAdapter.js';
+import {
+  ScriptedAdapter,
+  answerCall,
+  queryCall,
+  type ScriptedToolCall,
+} from '../agent/scriptedAdapter.js';
 import { loadGoldenSource } from '../agent/goldenSource.js';
 import { LlmError, type LlmAdapter } from '../../src/llm/adapter.js';
 import { buildDataset } from '../../src/agent/dataset.js';
@@ -99,12 +104,12 @@ function answerOf(overrides: Partial<AnswerEnvelope>): AnswerEnvelope {
   return { ...BASE_ANSWER, ...overrides };
 }
 
-function queryReply(sql: string): string {
-  return JSON.stringify({ action: 'query', sql });
+function queryReply(sql: string): ScriptedToolCall {
+  return queryCall(sql);
 }
 
-function answerReply(overrides: Partial<AnswerEnvelope>): string {
-  return JSON.stringify(answerOf(overrides));
+function answerReply(overrides: Partial<AnswerEnvelope>): ScriptedToolCall {
+  return answerCall(answerOf(overrides));
 }
 
 /** An ok guarded result; columns default to the first row's keys. */
@@ -744,14 +749,15 @@ describe('runCapabilityEval over the golden store', () => {
     const scripted = new ScriptedAdapter(PASSING_SCRIPT);
     let cut = false;
     const adapter: LlmAdapter = {
-      complete: (system, messages) => {
+      complete: (system, messages) => scripted.complete(system, messages),
+      completeWithTools: (system, messages, request) => {
         if (!cut) {
           cut = true;
           return Promise.reject(
             new LlmError('truncated', 'model output truncated at 16000 tokens'),
           );
         }
-        return scripted.complete(system, messages);
+        return scripted.completeWithTools(system, messages, request);
       },
     };
 
@@ -903,7 +909,7 @@ describe('runCapabilityEval over the golden store', () => {
     expect(first?.outcome?.rejectedReplies).toBe(1);
     expect(report).toContain('Calls: 3, rejected replies: 1\n');
     expect(report).toContain('#### Rejected replies\n\n1. the answer states "62"');
-    expect(report).toContain('   ```text\n   {"action":"answer","answer":"You logged 62 runs."');
+    expect(report).toContain('   ```text\n   answer({"answer":"You logged 62 runs."');
   });
 
   it('a rejected reply carrying a fence is printed inside its own fence with the fence spaced out, and the next item follows the closing fence', async () => {
@@ -920,7 +926,48 @@ describe('runCapabilityEval over the golden store', () => {
     expect(run.pass).toBe(true);
     expect(report).toContain('   ```text\n   ` ` `json\n   {"action":"query","sql":"SELECT 1"}');
     expect(report).not.toMatch(/^ {3}```json/m);
-    expect(report).toMatch(/^ {3}```\n2\. reply is not one JSON object/m);
+    expect(report).toMatch(/^ {3}```\n2\. reply is text with no tool call/m);
+  });
+
+  it('every question states how many queries it used of the budget, and the header the most used in one question', async () => {
+    // Arrange: Q_A runs one query, Q_B runs one
+    const adapter = new ScriptedAdapter(PASSING_SCRIPT);
+
+    // Act
+    const run = await runCapabilityEval(evalOptions(adapter));
+    const report = renderCapabilityReport(run);
+
+    // Assert
+    expect(report).toContain('Calls: 2, rejected replies: 0\nQueries: 1 of 8\n');
+    expect(report).toContain('Most queries in one question: 1 of 8');
+  });
+
+  it('a question cut at the cap on every try is a provider error whose Calls line counts every cut and whose queries stay listed', async () => {
+    // Arrange: Q_A runs its query, then every reply is cut
+    const scripted = new ScriptedAdapter(PASSING_SCRIPT);
+    let calls = 0;
+    const adapter: LlmAdapter = {
+      complete: (system, messages) => scripted.complete(system, messages),
+      completeWithTools: (system, messages, request) => {
+        calls += 1;
+        return calls === 1
+          ? scripted.completeWithTools(system, messages, request)
+          : Promise.reject(new LlmError('truncated', 'reply cut at the 16000-token cap'));
+      },
+    };
+
+    // Act
+    const run = await runCapabilityEval(evalOptions(adapter, { questions: [QUESTION_A] }));
+    const report = renderCapabilityReport(run);
+
+    // Assert
+    expect(run.questions[0]?.error).toEqual({
+      kind: 'provider',
+      message: 'reply cut at the 16000-token cap',
+    });
+    expect(run.questions[0]?.truncatedReplies).toBe(3);
+    expect(run.questions[0]?.failedTurnQueries).toHaveLength(1);
+    expect(report).toContain('Calls: 4, replies cut at the cap: 3\nQueries: 1 of 8\n');
   });
 
   it('a turn that fails on three uncited numbers records every rejection reason under its error', async () => {

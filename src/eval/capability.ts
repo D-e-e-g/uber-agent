@@ -1,4 +1,5 @@
 import {
+  CutTurnError,
   evidenceLineOf,
   renderAnswer,
   renderDetails,
@@ -8,13 +9,19 @@ import {
   type TurnOutcome,
 } from '../agent/chatLoop.js';
 import {
+  MAX_QUERIES_PER_TURN,
   isUngrounded,
   stripControlCharacters,
   type ExecutedQuery,
   type Trust,
 } from '../agent/protocol.js';
 import type { QueryDb } from '../agent/queryDb.js';
-import { LlmError, type AdapterMessage, type LlmAdapter } from '../llm/adapter.js';
+import {
+  LlmError,
+  type AdapterMessage,
+  type LlmAdapter,
+  type ToolRequest,
+} from '../llm/adapter.js';
 import { matchesCell, numbersInText } from '../agent/numbersInText.js';
 import {
   referenceOf,
@@ -363,13 +370,24 @@ function countingAdapter(adapter: LlmAdapter): { adapter: LlmAdapter; calls: () 
         calls += 1;
         return adapter.complete(system, messages);
       },
+      completeWithTools: (
+        system: string,
+        messages: readonly AdapterMessage[],
+        request: ToolRequest,
+      ) => {
+        calls += 1;
+        return adapter.completeWithTools(system, messages, request);
+      },
     },
     calls: () => calls,
   };
 }
 
+/** A turn that ended on the cap is the provider's failure, with the turn's
+ * record (queries, rejections, cuts) kept beside it. */
 function recordError(error: unknown): RecordedError {
   if (error instanceof TurnError) return { kind: 'turn', message: error.message };
+  if (error instanceof CutTurnError) return { kind: 'provider', message: error.message };
   if (error instanceof LlmError) return { kind: 'provider', message: error.message };
   return { kind: 'harness', message: error instanceof Error ? error.message : String(error) };
 }
@@ -399,14 +417,18 @@ async function askQuestion(
       checks: checkAnswerMechanically(outcome, question, options.references?.questions),
     };
   } catch (error: unknown) {
+    const record =
+      error instanceof TurnError || error instanceof CutTurnError
+        ? error
+        : { queries: [], truncatedReplies: 0, rejections: [] };
     return {
       question,
       outcome: null,
       error: recordError(error),
-      failedTurnQueries: error instanceof TurnError ? error.queries : [],
+      failedTurnQueries: record.queries,
       calls: counting.calls(),
-      truncatedReplies: error instanceof TurnError ? error.truncatedReplies : 0,
-      rejections: error instanceof TurnError ? error.rejections : [],
+      truncatedReplies: record.truncatedReplies,
+      rejections: record.rejections,
       checks: [],
     };
   }
@@ -491,6 +513,7 @@ function errorDetailsOf(run: QuestionRun): string[] {
       : ['', '#### Queries', '', ...run.failedTurnQueries.flatMap(queryLinesOf)];
   return [
     `Calls: ${String(run.calls)}${cutsSuffixOf(run)}`,
+    queriesLineOf(run.failedTurnQueries.length),
     ...queries,
     ...rejectionLinesOf(run),
     '',
@@ -530,6 +553,16 @@ function rejectedReplyLinesOf(reply: string): string[] {
   return ['', ...fenced.map((line) => `   ${line}`)];
 }
 
+/** How many of the query budget the question used, so the limit is set
+ * by evidence (his order of 2026-10-20). */
+function queriesLineOf(used: number): string {
+  return `Queries: ${String(used)} of ${String(MAX_QUERIES_PER_TURN)}`;
+}
+
+function queriesUsedOf(run: QuestionRun): number {
+  return run.outcome?.queries.length ?? run.failedTurnQueries.length;
+}
+
 function callsLineOf(run: QuestionRun, outcome: TurnOutcome): string {
   return `Calls: ${String(run.calls)}, rejected replies: ${String(outcome.rejectedReplies)}${cutsSuffixOf(run)}`;
 }
@@ -538,6 +571,7 @@ function outcomeDetailsOf(run: QuestionRun, outcome: TurnOutcome): string[] {
   const queries = outcome.queries.length === 0 ? ['none'] : outcome.queries.flatMap(queryLinesOf);
   return [
     callsLineOf(run, outcome),
+    queriesLineOf(outcome.queries.length),
     `Trust: ${outcome.answer.trust} - ${stripControlCharacters(outcome.answer.sampleSize)}`,
     '',
     '#### Queries',
@@ -594,6 +628,7 @@ export function renderCapabilityReport(run: CapabilityRun): string {
     `Reference pins: ${run.referencePins ?? 'none'}`,
     `Started: ${run.startedAt}`,
     `Total calls: ${String(calls)}`,
+    `Most queries in one question: ${String(Math.max(0, ...run.questions.map(queriesUsedOf)))} of ${String(MAX_QUERIES_PER_TURN)}`,
   ];
   return [
     ...header,

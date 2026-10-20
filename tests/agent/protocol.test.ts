@@ -1,21 +1,38 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadGoldenSource } from './goldenSource.js';
-import { LlmError, type AdapterMessage, type LlmAdapter } from '../../src/llm/adapter.js';
+import {
+  ScriptedAdapter,
+  answerCall,
+  queryCall,
+  type ScriptedReply,
+  type ScriptedToolCall,
+} from './scriptedAdapter.js';
+import { RECORDED_TEXT_REPLIES } from './fixtures/recordedReplies.js';
+import {
+  LlmError,
+  type AdapterMessage,
+  type LlmAdapter,
+  type ToolRequest,
+} from '../../src/llm/adapter.js';
 import { buildDataset } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
 import type { GuardedResult } from '../../src/agent/sampleSize.js';
 import {
+  ANSWER_TOOL,
   buildRetryFeedback,
   checkAnswer,
-  ENVELOPE_CONTRACT,
-  parseReply,
+  queryToolOf,
+  readToolCall,
   renderToolResult,
+  TEXT_REPLY_PROBLEM,
+  TOOL_CONTRACT,
   TRUST_WORDS,
   type AnswerEnvelope,
   type ExecutedQuery,
 } from '../../src/agent/protocol.js';
 import {
   CAP_RETRIES,
+  CutTurnError,
   MAX_REJECTED_REPLY_CHARS,
   runTurn,
   TurnError,
@@ -23,10 +40,10 @@ import {
 } from '../../src/agent/chatLoop.js';
 import { BREAK_GAP_MIN } from '../../src/agent/waitRule.js';
 
-// The tool protocol (M4 Task 7, plan D2): the model proposes, the harness
-// decides. Every model reply is one JSON envelope - a `query` (one SQL
-// statement for the read-only database) or an `answer` (the reply to the
-// driver, with its sample size, caveats, the query ids it rests on, and the
+// The tool protocol (M4 Task 7, plan D2; native tools since 2026-10-20): the
+// model proposes, the harness decides. Every model reply is one tool call -
+// `query` (one SQL statement for the read-only database) or `answer` (the
+// reply to the driver, with its sample size, caveats, the query ids it rests on, and the
 // groups it ranks). The harness runs queries itself and refuses an answer
 // that cites a query it never ran or a query that failed, or that ranks a
 // group the cited results do not show or the guard marked thin. A refusal
@@ -34,21 +51,6 @@ import { BREAK_GAP_MIN } from '../../src/agent/waitRule.js';
 // attempt limit the turn fails loudly.
 
 // Adapter double: replays a script of responses and records every call.
-class ScriptedAdapter implements LlmAdapter {
-  readonly calls: { system: string; messages: readonly AdapterMessage[] }[] = [];
-
-  constructor(private readonly responses: readonly string[]) {}
-
-  complete(system: string, messages: readonly AdapterMessage[]): Promise<string> {
-    this.calls.push({ system, messages: [...messages] });
-    const reply = this.responses[this.calls.length - 1];
-    if (reply === undefined) {
-      return Promise.reject(new Error('scripted adapter ran out of replies'));
-    }
-    return Promise.resolve(reply);
-  }
-}
-
 const ZONE_SQL =
   'SELECT dropoff_zone, COUNT(*) AS n FROM runs GROUP BY dropoff_zone ORDER BY n DESC';
 /** The count Q3 should have queried instead of counting its rows. */
@@ -71,8 +73,8 @@ function answerOf(overrides: Partial<AnswerEnvelope>): AnswerEnvelope {
   return { ...BASE_ANSWER, ...overrides };
 }
 
-function queryReply(sql: string): string {
-  return JSON.stringify({ action: 'query', sql });
+function queryReply(sql: string): ScriptedToolCall {
+  return queryCall(sql);
 }
 
 /** The question the fixtures answer; its numbers ground nothing here. */
@@ -82,8 +84,8 @@ function checkAnswerFor(answer: AnswerEnvelope, executed: readonly ExecutedQuery
   return checkAnswer(answer, executed, QUESTION_TEXT);
 }
 
-function answerReply(overrides: Partial<AnswerEnvelope>): string {
-  return JSON.stringify(answerOf(overrides));
+function answerReply(overrides: Partial<AnswerEnvelope>): ScriptedToolCall {
+  return answerCall(answerOf(overrides));
 }
 
 /** An ok guarded result; columns default to the first row's keys. */
@@ -133,157 +135,115 @@ function hasProblem(problems: readonly string[], ...needles: (string | RegExp)[]
   );
 }
 
-describe('parseReply', () => {
-  it('refuses a reply holding two JSON objects rather than taking the first', () => {
-    const parsed = parseReply(`${queryReply(COUNT_SQL)}\n${queryReply(ZONE_SQL)}`);
-
-    expect(parsed.ok).toBe(false);
-  });
-
-  it('accepts a bare envelope whose answer text mentions a code fence', () => {
-    const parsed = parseReply(answerReply({ answer: 'I ran it in a ```sql fence``` for you.' }));
-
-    expect(parsed.ok).toBe(true);
-  });
-
-  const QUERY = { action: 'query', sql: COUNT_SQL };
-
-  it('reads a bare JSON query envelope', () => {
+describe('readToolCall: the two tools, read against their schemas', () => {
+  it('reads a query call to its SQL', () => {
     // Act
-    const parsed = parseReply(JSON.stringify(QUERY));
+    const read = readToolCall({ id: 'c1', name: 'query', input: { sql: COUNT_SQL } });
 
     // Assert
-    expect(parsed).toEqual({ ok: true, reply: QUERY });
+    expect(read).toEqual({ ok: true, action: 'query', sql: COUNT_SQL });
   });
 
-  it('reads a query envelope inside a ```json fence', () => {
+  it('reads an answer call to the envelope, action tag restored', () => {
     // Arrange
-    const text = ['```json', JSON.stringify(QUERY, null, 2), '```'].join('\n');
+    const { action: _action, ...input } = answerOf({ evidence: ['q1'] });
 
     // Act
-    const parsed = parseReply(text);
+    const read = readToolCall({ id: 'c1', name: 'answer', input });
 
     // Assert
-    expect(parsed).toEqual({ ok: true, reply: QUERY });
+    expect(read).toEqual({ ok: true, action: 'answer', answer: answerOf({ evidence: ['q1'] }) });
   });
 
-  it('reads the one JSON object out of surrounding prose', () => {
-    // Arrange
-    const text = `Sure, here is my query:\n${JSON.stringify(QUERY)}\nI will answer once it runs.`;
-
+  it('refuses a query call with no SQL, naming the field', () => {
     // Act
-    const parsed = parseReply(text);
+    const read = readToolCall({ id: 'c1', name: 'query', input: { sql: '   ' } });
 
     // Assert
-    expect(parsed).toEqual({ ok: true, reply: QUERY });
+    expect(read.ok).toBe(false);
+    expect(problemsOf(read).join(' ')).toMatch(/sql/);
   });
 
-  it('reads a full answer envelope', () => {
-    // Arrange
-    const answer = answerOf({ evidence: ['q1'], ranked: [{ group: 'Brooklyn', n: 17 }] });
-
+  it('refuses an answer call missing fields, naming each', () => {
     // Act
-    const parsed = parseReply(JSON.stringify(answer));
+    const read = readToolCall({ id: 'c1', name: 'answer', input: { answer: 'Brooklyn.' } });
 
     // Assert
-    expect(parsed).toEqual({ ok: true, reply: answer });
-  });
-
-  it("refuses text that is not JSON with a problem naming JSON and the parser's reason", () => {
-    // Act
-    const prose = parseReply('<invoke name="query">SELECT 1</invoke>');
-    const twoObjects = parseReply(
-      '{"action":"query","sql":"SELECT 1"}\n{"action":"query","sql":"SELECT 2"}',
-    );
-
-    // Assert
-    expect(prose.ok).toBe(false);
-    expect(problemsOf(prose)[0]).toMatch(/^reply is not one JSON object \(.+\)$/);
-    expect(twoObjects.ok).toBe(false);
-    expect(problemsOf(twoObjects)[0]).toMatch(
-      /not one JSON object \(.*(?:position|after JSON).*\)/,
-    );
-  });
-
-  it('refuses an answer missing its fields, naming each missing field', () => {
-    // Act
-    const parsed = parseReply('{"action":"answer","answer":"x"}');
-
-    // Assert
-    expect(parsed.ok).toBe(false);
-    const problems = parsed.ok ? [] : parsed.problems;
-    for (const field of ['trust', 'sampleSize', 'caveats', 'evidence', 'ranked']) {
-      expect(problems.some((problem) => problem.includes(field))).toBe(true);
+    expect(read.ok).toBe(false);
+    const problems = problemsOf(read).join(' ');
+    for (const field of ['sampleSize', 'trust', 'caveats', 'evidence', 'ranked']) {
+      expect(problems).toContain(field);
     }
   });
 
-  it('unit: refuses an answer missing its trust word, naming the field trust', () => {
-    // Arrange: a full envelope with trust left out
-    const { trust: _omitted, ...withoutTrust } = answerOf({});
-
+  it('refuses an unknown trust word and a negative n', () => {
     // Act
-    const parsed = parseReply(JSON.stringify(withoutTrust));
+    const trust = readToolCall({
+      id: 'c1',
+      name: 'answer',
+      input: { ...answerOf({}), action: undefined, trust: 'maybe' },
+    });
+    const n = readToolCall({
+      id: 'c1',
+      name: 'answer',
+      input: { ...answerOf({ ranked: [{ group: 'Brooklyn', n: -1 }] }), action: undefined },
+    });
 
     // Assert
-    expect(parsed.ok).toBe(false);
-    expect(hasProblem(parsed.ok ? [] : parsed.problems, 'trust')).toBe(true);
+    expect(trust.ok).toBe(false);
+    expect(problemsOf(trust).join(' ')).toMatch(/trust/);
+    expect(n.ok).toBe(false);
+    expect(problemsOf(n).join(' ')).toMatch(/n\b/);
   });
 
-  it('unit: refuses an answer whose trust word is not one of the four, naming the field', () => {
-    // Arrange: 'confident' is not a trust word
-    const text = JSON.stringify({ ...answerOf({}), trust: 'confident' });
-
+  it('refuses a call to a tool that does not exist, naming the two that do', () => {
     // Act
-    const parsed = parseReply(text);
+    const read = readToolCall({ id: 'c1', name: 'x', input: {} });
 
     // Assert
-    expect(parsed.ok).toBe(false);
-    expect(hasProblem(parsed.ok ? [] : parsed.problems, 'trust')).toBe(true);
+    expect(read.ok).toBe(false);
+    expect(problemsOf(read)[0]).toMatch(/tool "x" does not exist: call query or answer/);
   });
 
-  it('unit: accepts each of the four trust words, solid, thin, too-thin and not-in-data', () => {
-    for (const trust of TRUST_WORDS) {
-      // Act
-      const parsed = parseReply(answerReply({ trust }));
-
-      // Assert
-      expect(parsed).toEqual({ ok: true, reply: answerOf({ trust }) });
+  it('the two tool specs carry strict-ready schemas: no draft header, every field required, no extra fields', () => {
+    for (const tool of [ANSWER_TOOL, queryToolOf(8, 50)]) {
+      expect(tool.inputSchema['$schema']).toBeUndefined();
+      expect(tool.inputSchema['additionalProperties']).toBe(false);
+      const required = tool.inputSchema['required'] as string[];
+      const properties = Object.keys(tool.inputSchema['properties'] as object);
+      expect([...required].sort()).toEqual([...properties].sort());
     }
+    expect(ANSWER_TOOL.inputSchema['properties']).not.toHaveProperty('action');
+    // The keywords strict tool use refuses are gone from the request side; the zod read keeps them
+    const keywordsIn = (value: unknown): string[] =>
+      Array.isArray(value)
+        ? value.flatMap(keywordsIn)
+        : typeof value === 'object' && value !== null
+          ? Object.entries(value).flatMap(([key, entry]) => [key, ...keywordsIn(entry)])
+          : [];
+    for (const tool of [ANSWER_TOOL, queryToolOf(8, 50)]) {
+      const keywords = keywordsIn(tool.inputSchema);
+      for (const banned of ['minLength', 'maxLength', 'minimum', 'maximum', 'pattern']) {
+        expect(keywords, tool.name).not.toContain(banned);
+      }
+    }
+    expect(readToolCall({ id: 'c', name: 'query', input: { sql: '' } }).ok).toBe(false);
+    expect(
+      readToolCall({
+        id: 'c',
+        name: 'answer',
+        input: { ...answerOf({ ranked: [{ group: 'x', n: -1 }] }), action: undefined },
+      }).ok,
+    ).toBe(false);
+    expect(queryToolOf(8, 50).description).toContain('8 queries');
+    expect(queryToolOf(8, 50).description).toContain('50 rows');
   });
 
-  it('the envelope contract shows the model the trust field with its four words', () => {
-    // Assert: the one placeholder the model copies from
-    expect(ENVELOPE_CONTRACT).toContain('"trust":"<solid | thin | too-thin | not-in-data>"');
-  });
-
-  it('refuses an envelope with an unknown action', () => {
-    // Act
-    const parsed = parseReply('{"action":"dance"}');
-
-    // Assert
-    expect(parsed.ok).toBe(false);
-    expect(parsed.ok ? [] : parsed.problems).not.toHaveLength(0);
-  });
-
-  it('refuses a query envelope with empty SQL', () => {
-    // Act
-    const parsed = parseReply('{"action":"query","sql":""}');
-
-    // Assert
-    expect(parsed.ok).toBe(false);
-    expect(hasProblem(parsed.ok ? [] : parsed.problems, 'sql')).toBe(true);
-  });
-
-  it('refuses a ranked entry with a negative n', () => {
-    // Arrange
-    const text = answerReply({ ranked: [{ group: 'Brooklyn', n: -1 }] });
-
-    // Act
-    const parsed = parseReply(text);
-
-    // Assert
-    expect(parsed.ok).toBe(false);
-    expect(hasProblem(parsed.ok ? [] : parsed.problems, 'ranked')).toBe(true);
+  it('the contract names the two tools and the trust words', () => {
+    expect(TOOL_CONTRACT).toMatch(/exactly one tool call/);
+    expect(TOOL_CONTRACT).toContain('query');
+    expect(TOOL_CONTRACT).toContain('answer');
+    for (const word of TRUST_WORDS) expect(TOOL_CONTRACT).toContain(word);
   });
 });
 
@@ -651,7 +611,7 @@ describe('checkAnswer: ranked groups must be thick rows of the cited results', (
 });
 
 describe('buildRetryFeedback and renderToolResult', () => {
-  it('feedback lists every problem and restates both envelope actions', () => {
+  it('feedback lists every problem and restates both tools', () => {
     // Arrange
     const problems = ['evidence q9 was not run this turn', 'ranked Astoria is thin'];
 
@@ -701,7 +661,8 @@ describe('runTurn', () => {
     // Arrange: an adapter that fails the way the xAI client does
     let calls = 0;
     const failing: LlmAdapter = {
-      complete: () => {
+      complete: () => Promise.reject(new Error('not the text path')),
+      completeWithTools: () => {
         calls += 1;
         return Promise.reject(new LlmError('api', 'xAI is down'));
       },
@@ -766,13 +727,141 @@ describe('runTurn', () => {
     expect(lastText(calls[2] ?? [])).toContain('"id":"q1"');
   });
 
-  it('a third cut of the same call is the provider error, after exactly three calls', async () => {
+  it('a third cut ends the turn as a CutTurnError carrying the three cuts, after exactly three calls', async () => {
     // Arrange
     const { adapter, calls } = cutThenScripted(3, [queryReply(ZONE_SQL)]);
 
-    // Act + Assert
-    await expect(runTurn(turn(adapter))).rejects.toMatchObject({ kind: 'truncated' });
+    // Act
+    const error = await runTurn(turn(adapter)).catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toBeInstanceOf(CutTurnError);
+    expect((error as CutTurnError).truncatedReplies).toBe(3);
+    expect((error as CutTurnError).message).toMatch(/cut at the 16000-token cap/);
     expect(calls).toHaveLength(3);
+  });
+
+  it('the cap policy: the same request once more, then one changed request with thinking off and the query tool forced in the same request (firstmate: a forced tool with thinking on is an API error)', async () => {
+    // Arrange: two cuts, then the script runs on the changed request
+    const { adapter, requests } = cutThenScripted(2, [
+      queryReply(ZONE_SQL),
+      answerReply({ evidence: ['q1'] }),
+    ]);
+
+    // Act
+    const outcome = await runTurn(turn(adapter));
+
+    // Assert: requests 1 and 2 are the plain request; request 3 is the changed one, then back to plain
+    expect(outcome.truncatedReplies).toBe(2);
+    expect(requests[0]?.forcedTool).toBeUndefined();
+    expect(requests[0]?.thinking).toBeUndefined();
+    expect(requests[1]).toEqual(requests[0]);
+    expect(requests[2]?.forcedTool).toBe('query');
+    expect(requests[2]?.thinking).toBe(false);
+    // Thinking stays off for the rest of the turn: the API would otherwise be asked to
+    // think over an assistant turn that carries no thinking block
+    expect(requests[3]?.forcedTool).toBeUndefined();
+    expect(requests[3]?.thinking).toBe(false);
+    expect(requests.map((request) => request?.tools.map((tool) => tool.name))).toEqual(
+      Array.from({ length: 4 }, () => ['query', 'answer']),
+    );
+  });
+
+  it("the changed request forces the answer tool once the query budget is spent, and the query tool's description carries the turn's budget", async () => {
+    // Arrange: a budget of one query, spent, then two cuts on the next call
+    const { adapter, requests } = cutThenScriptedAt(
+      2,
+      [queryReply(ZONE_SQL), answerReply({ evidence: ['q1'] })],
+      2,
+    );
+
+    // Act
+    const outcome = await runTurn(turn(adapter, { maxQueries: 1 }));
+
+    // Assert
+    expect(outcome.queries).toHaveLength(1);
+    expect(requests[3]?.forcedTool).toBe('answer');
+    expect(requests[3]?.thinking).toBe(false);
+    expect(requests[0]?.tools[0]?.description).toContain('up to 1 queries');
+  });
+
+  it('a cut on a later call after queries ran ends as a CutTurnError that keeps the queries, the rejections and every cut', async () => {
+    // Arrange: a query, a bad reply, then three cuts
+    const { adapter } = cutThenScriptedAt(3, [queryReply(ZONE_SQL), 'not json'], 3);
+
+    // Act
+    const error = await runTurn(turn(adapter)).catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toBeInstanceOf(CutTurnError);
+    const cut = error as CutTurnError;
+    expect(cut.truncatedReplies).toBe(3);
+    expect(cut.queries.map((query) => query.id)).toEqual(['q1']);
+    expect(cut.rejections).toHaveLength(1);
+  });
+
+  it('replay: every reply the model wrote as tool markup or prose on the fifth snapshot pass is one rejection as text, recorded as written', async () => {
+    for (const recorded of RECORDED_TEXT_REPLIES) {
+      // Arrange: the recorded text, then the script recovers
+      const adapter = new ScriptedAdapter([
+        recorded.text,
+        queryReply(COUNT_SQL),
+        answerReply({ evidence: ['q1'] }),
+      ]);
+
+      // Act
+      const outcome = await runTurn(turn(adapter));
+
+      // Assert
+      expect(outcome.rejectedReplies, recorded.name).toBe(1);
+      expect(outcome.rejections[0]?.problems, recorded.name).toEqual([TEXT_REPLY_PROBLEM]);
+      expect(outcome.rejections[0]?.reply, recorded.name).toBe(
+        recorded.text.trim() === '' ? '' : recorded.text,
+      );
+      expect(lastText(callMessages(adapter, 1)), recorded.name).toContain(TEXT_REPLY_PROBLEM);
+      expect(callMessages(adapter, 1).at(-1)?.toolResult, recorded.name).toBeUndefined();
+    }
+  });
+
+  it('a rejected tool call is answered with its own tool result flagged as an error; a text reply with a plain user turn', async () => {
+    // Arrange: an answer call before any query (refused), then a query, then the answer
+    const adapter = new ScriptedAdapter([
+      answerReply({ trust: 'thin', evidence: [] }),
+      queryReply(COUNT_SQL),
+      answerReply({ evidence: ['q1'] }),
+    ]);
+
+    // Act
+    await runTurn(turn(adapter));
+
+    // Assert
+    const feedback = callMessages(adapter, 1).at(-1);
+    expect(feedback?.role).toBe('user');
+    expect(feedback?.toolResult?.callId).toBe(callMessages(adapter, 1).at(-2)?.toolCall?.id);
+    expect(feedback?.toolResult?.isError).toBe(true);
+    expect(feedback?.toolResult?.content).toMatch(/no query/);
+    const result = callMessages(adapter, 2).at(-1);
+    expect(result?.toolResult?.isError).toBe(false);
+    expect(result?.toolResult?.content).toContain('"id":"q1"');
+  });
+
+  it('a call to a tool that does not exist, or an answer off its schema, is one rejection with the problem named', async () => {
+    // Arrange
+    const adapter = new ScriptedAdapter([
+      { tool: 'x', input: {} },
+      { tool: 'answer', input: { answer: 'Brooklyn.' } },
+      queryReply(COUNT_SQL),
+      answerReply({ evidence: ['q1'] }),
+    ]);
+
+    // Act
+    const outcome = await runTurn(turn(adapter));
+
+    // Assert
+    expect(outcome.rejectedReplies).toBe(2);
+    expect(outcome.rejections[0]?.problems[0]).toMatch(/tool "x" does not exist/);
+    expect(outcome.rejections[0]?.reply).toBe('x({})');
+    expect(outcome.rejections[1]?.problems.join(' ')).toContain('trust');
   });
 
   const SYSTEM = 'You answer the driver from his own data.';
@@ -791,34 +880,34 @@ describe('runTurn', () => {
    * hits the provider's cap `cuts` times before its scripted reply. */
   function cutThenScriptedAt(
     cutCall: number,
-    replies: readonly string[],
+    replies: readonly ScriptedReply[],
     cuts = 1,
-  ): { adapter: LlmAdapter; calls: (readonly AdapterMessage[])[] } {
+  ): {
+    adapter: LlmAdapter;
+    calls: (readonly AdapterMessage[])[];
+    requests: (ToolRequest | undefined)[];
+  } {
     const calls: (readonly AdapterMessage[])[] = [];
+    const requests: (ToolRequest | undefined)[] = [];
+    const scripted = new ScriptedAdapter(replies);
     const adapter: LlmAdapter = {
-      complete: (_system, messages) => {
+      complete: () => Promise.reject(new Error('not the text path')),
+      completeWithTools: (system, messages, request) => {
         calls.push([...messages]);
+        requests.push(request);
         if (calls.length >= cutCall && calls.length < cutCall + cuts) {
           return Promise.reject(
             new LlmError('truncated', 'reply cut at the 16000-token cap (a thinking runaway)'),
           );
         }
-        // The cuts already taken before this call, so the script is not skipped
-        const cutsSoFar = calls.length >= cutCall ? cuts : 0;
-        const reply = replies[calls.length - cutsSoFar - 1];
-        return reply === undefined
-          ? Promise.reject(new Error('out of replies'))
-          : Promise.resolve(reply);
+        return scripted.completeWithTools(system, messages, request);
       },
     };
-    return { adapter, calls };
+    return { adapter, calls, requests };
   }
 
   /** An adapter whose first `cuts` replies hit the provider's cap, then the script. */
-  function cutThenScripted(
-    cuts: number,
-    replies: readonly string[],
-  ): { adapter: LlmAdapter; calls: (readonly AdapterMessage[])[] } {
+  function cutThenScripted(cuts: number, replies: readonly ScriptedReply[]) {
     return cutThenScriptedAt(1, replies, cuts);
   }
 
@@ -841,8 +930,10 @@ describe('runTurn', () => {
     return call.messages;
   }
 
+  /** The last turn as the model reads it: a tool result's content, or the text. */
   function lastText(messages: readonly AdapterMessage[]): string {
-    return messages.at(-1)?.text ?? '';
+    const last = messages.at(-1);
+    return last?.toolResult?.content ?? last?.text ?? '';
   }
 
   it('unit: a malformed reply is retried with the field errors, then fails loudly at the attempt limit', async () => {
@@ -856,8 +947,8 @@ describe('runTurn', () => {
     // Assert
     expect(error.attempts).toBe(3);
     expect(error.message).toMatch(/3 attempts/);
-    expect(error.message).toMatch(/JSON/);
-    expect(error.problems.some((problem) => /JSON/.test(problem))).toBe(true);
+    expect(error.message).toMatch(/no tool call/);
+    expect(error.problems).toEqual([TEXT_REPLY_PROBLEM]);
     expect(adapter.calls).toHaveLength(3);
     expect(adapter.calls.every((call) => call.system === SYSTEM)).toBe(true);
     const third = callMessages(adapter, 2);
@@ -865,7 +956,8 @@ describe('runTurn', () => {
     expect(third).toHaveLength(5);
     expect(third.at(-2)).toEqual({ role: 'assistant', text: 'not json 2' });
     expect(third.at(-1)?.role).toBe('user');
-    expect(lastText(third)).toMatch(/JSON/);
+    expect(third.at(-1)?.toolResult).toBeUndefined();
+    expect(lastText(third)).toMatch(/no tool call/);
   });
 
   it('fails after one call when maxAttempts is 1', async () => {
@@ -892,7 +984,7 @@ describe('runTurn', () => {
       sampleSize: 'the cited runs',
       caveats: ['one week'],
     });
-    const replies = [queryReply(ZONE_SQL), queryReply(COUNT_SQL), JSON.stringify(answer)];
+    const replies = [queryReply(ZONE_SQL), queryReply(COUNT_SQL), answerCall(answer)];
     const adapter = new ScriptedAdapter(replies);
 
     // Act
@@ -917,19 +1009,26 @@ describe('runTurn', () => {
       'user',
     ]);
     expect(third[0]?.text).toBe(QUESTION);
-    expect(third[1]?.text).toBe(replies[0]);
-    expect(third[3]?.text).toBe(replies[1]);
+    expect(third[1]?.toolCall).toMatchObject({ name: 'query', input: { sql: ZONE_SQL } });
+    expect(third[3]?.toolCall).toMatchObject({ name: 'query', input: { sql: COUNT_SQL } });
     const [q1, q2] = outcome.queries;
     if (q1 === undefined || q2 === undefined) throw new Error('two queries expected');
-    expect(third[2]?.text).toBe(renderToolResult(q1));
-    expect(third[4]?.text).toBe(renderToolResult(q2));
-    const q1Result: unknown = JSON.parse(third[2]?.text ?? '');
+    expect(third[2]?.toolResult).toEqual({
+      callId: third[1]?.toolCall?.id,
+      content: renderToolResult(q1),
+      isError: false,
+    });
+    expect(third[4]?.toolResult?.content).toBe(renderToolResult(q2));
+    const q1Result: unknown = JSON.parse(third[2]?.toolResult?.content ?? '');
     expect(q1Result).toMatchObject({ id: 'q1' });
     expect((q1Result as { rows: unknown[] }).rows).toContainEqual({
       dropoff_zone: 'Brooklyn',
       n: 17,
     });
-    expect(JSON.parse(third[4]?.text ?? '')).toMatchObject({ id: 'q2', rows: [{ n: 61 }] });
+    expect(JSON.parse(third[4]?.toolResult?.content ?? '')).toMatchObject({
+      id: 'q2',
+      rows: [{ n: 61 }],
+    });
   });
 
   it('numbers query ids from firstQueryNumber, so ids stay unique across the session', async () => {
@@ -962,7 +1061,7 @@ describe('runTurn', () => {
     expect(outcome.answer.ranked).toEqual([]);
     expect(adapter.calls).toHaveLength(3);
     const third = callMessages(adapter, 2);
-    expect(third.at(-2)).toEqual({ role: 'assistant', text: thinAnswer });
+    expect(third.at(-2)?.toolCall?.name).toBe('answer');
     expect(lastText(third)).toContain('Flushing');
     expect(lastText(third)).toMatch(/thin/);
   });
@@ -985,7 +1084,7 @@ describe('runTurn', () => {
     expect(outcome.answer.evidence).toEqual([]);
     expect(adapter.calls).toHaveLength(3);
     const second = callMessages(adapter, 1);
-    expect(second.at(-2)).toEqual({ role: 'assistant', text: early });
+    expect(second.at(-2)?.toolCall?.name).toBe('answer');
     expect(lastText(second)).toMatch(/no query/);
     expect(lastText(second)).toMatch(/query first/);
   });
@@ -1032,7 +1131,7 @@ describe('runTurn', () => {
     // Assert
     expect(outcome.rejectedReplies).toBe(2);
     expect(outcome.rejections).toHaveLength(2);
-    expect(outcome.rejections[0]?.problems[0]).toMatch(/JSON/i);
+    expect(outcome.rejections[0]?.problems[0]).toMatch(/no tool call/);
     expect(outcome.rejections[0]?.reply).toBe('not json');
     expect(outcome.rejections[1]?.reply).toContain(thinZones);
     expect(outcome.rejections[1]?.problems).toHaveLength(1);

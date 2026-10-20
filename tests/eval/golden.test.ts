@@ -2,7 +2,7 @@ import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { LlmAdapter } from '../../src/llm/adapter.js';
+import { textOnlyAdapter, type LlmAdapter } from '../../src/llm/adapter.js';
 import type { DaySummary, Run, WeekSummary } from '../../src/schemas.js';
 import { compareDataset, evalGolden, formatGoldenReport } from '../../src/eval/golden.js';
 import { compareWeather } from '../../src/eval/goldenWeather.js';
@@ -382,16 +382,14 @@ const GOLDEN_WEEKS_CSV =
 
 function cannedAdapter(replies: readonly string[]): LlmAdapter {
   let calls = 0;
-  return {
-    complete: () => {
-      const reply = replies[calls];
-      calls += 1;
-      if (reply === undefined) {
-        throw new Error(`canned adapter exhausted after ${String(replies.length)} replies`);
-      }
-      return Promise.resolve(reply);
-    },
-  };
+  return textOnlyAdapter(() => {
+    const reply = replies[calls];
+    calls += 1;
+    if (reply === undefined) {
+      throw new Error(`canned adapter exhausted after ${String(replies.length)} replies`);
+    }
+    return Promise.resolve(reply);
+  });
 }
 
 const IMAGES = [

@@ -1,22 +1,20 @@
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { LlmAdapter } from '../src/llm/adapter.js';
+import { textOnlyAdapter, type LlmAdapter } from '../src/llm/adapter.js';
 
 // A stub adapter replaying canned raw model replies in image order. It throws
 // on over-consumption, so a stray non-image file reaching the model is caught.
 export function cannedAdapter(replies: readonly string[]): LlmAdapter {
   let calls = 0;
-  return {
-    complete: () => {
-      const reply = replies[calls];
-      calls += 1;
-      if (reply === undefined) {
-        throw new Error(`canned adapter exhausted after ${String(replies.length)} replies`);
-      }
-      return Promise.resolve(reply);
-    },
-  };
+  return textOnlyAdapter(() => {
+    const reply = replies[calls];
+    calls += 1;
+    if (reply === undefined) {
+      throw new Error(`canned adapter exhausted after ${String(replies.length)} replies`);
+    }
+    return Promise.resolve(reply);
+  });
 }
 
 // A coherent one-day mini-batch: two runs on Wed Jun 3 (one labeled, one

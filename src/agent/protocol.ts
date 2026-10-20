@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ToolCall, ToolSpec } from '../llm/adapter.js';
 import { listZodIssues } from '../schemas.js';
 import { ungroundedNumbers } from './numbersInText.js';
 import type { SqlValue } from './queryDb.js';
@@ -6,15 +7,25 @@ import type { GuardedResult } from './sampleSize.js';
 import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from './tables.js';
 import { BREAK_GAP_MIN } from './waitRule.js';
 
-// The tool protocol (D2): the model replies with one JSON envelope per turn,
-// either a query for the harness to run or an answer for the driver, and the
-// harness decides whether to run it, feed it back, or print it.
+// The tool protocol (D2, redrawn on his order of 2026-10-20): the model
+// replies with one tool call per turn, `query` for the harness to run or
+// `answer` for the driver, and the harness decides whether to run it, feed
+// it back, or print it. The tools are registered on the provider request
+// (adapter.ts), so the model emits its native tool call instead of
+// describing one in prose: the text-envelope protocol before it leaked the
+// model's own tool markup in 7 of 39 calls of the fifth snapshot pass.
 //
 // Vocabulary
-// - envelope: the one JSON object a reply must be. `query` carries SQL;
-//   `answer` carries the text plus the fields the harness enforces: a
-//   sample-size statement, a trust word, a caveats list, the ids of the
-//   queries it rests on (evidence), and the groups it ranks.
+// - query tool: `query({ sql })`, one read-only SELECT the harness runs
+//   through the database and the sample-size guard; its result, or its
+//   failure, goes back as the tool's result.
+// - answer tool: `answer({...})`, the envelope for the driver: the text plus
+//   the fields the harness enforces: a sample-size statement, a trust word,
+//   a caveats list, the ids of the queries it rests on (evidence), and the
+//   groups it ranks. Its input schema is strict, so a schema-valid answer
+//   still passes every check below: the schema cannot see the rows.
+// - text reply: a reply with no tool call. Rejected, whatever it says (a
+//   JSON envelope in prose included): the tool call is the channel.
 // - evidence: query ids executed in THIS turn whose result was ok. An empty
 //   list is allowed once the turn has run a query; the chat prints such an
 //   answer under an UNGROUNDED banner, except a not-in-data answer
@@ -46,9 +57,12 @@ import { BREAK_GAP_MIN } from './waitRule.js';
 //   The loop enforces only that the word is one of the four; whether it is
 //   honest against the cited rows is the capability report's check, so that
 //   check can fail (M5 D2).
-// - feedback: the user turn sent back after a rejected reply, listing every
-//   problem and restating the contract - the extraction retry loop's shape.
-// - tool result: the user turn carrying a query's result back to the model.
+// - feedback: what goes back after a rejected reply, listing every problem
+//   and restating the contract - the extraction retry loop's shape. For a
+//   rejected tool call it is that call's result, flagged as an error, so
+//   the model reads the refusal where it expects the tool's reply.
+// - tool result: the user turn carrying a query's result back to the model,
+//   matched to the call by the provider's id.
 
 /** Starting values (plan Task 7), tuned only on evidence from the capability run. */
 export const MAX_QUERIES_PER_TURN = 8;
@@ -57,10 +71,8 @@ export const MAX_REPLY_ATTEMPTS = 3;
 const nonemptyText = z.string().trim().min(1);
 const groupLabel = z.union([z.string(), z.number(), z.null()]);
 
-const QueryEnvelopeSchema = z.object({
-  action: z.literal('query'),
-  sql: nonemptyText,
-});
+/** The query tool's input. */
+const QueryInputSchema = z.object({ sql: nonemptyText });
 
 const RankedEntrySchema = z.object({
   group: groupLabel,
@@ -81,14 +93,11 @@ const AnswerEnvelopeSchema = z.object({
   ranked: z.array(RankedEntrySchema),
 });
 
-const ModelReplySchema = z.discriminatedUnion('action', [
-  QueryEnvelopeSchema,
-  AnswerEnvelopeSchema,
-]);
+/** The answer tool's input: the envelope without its action tag. */
+const AnswerInputSchema = AnswerEnvelopeSchema.omit({ action: true });
 
 export type AnswerEnvelope = z.infer<typeof AnswerEnvelopeSchema>;
 export type RankedEntry = z.infer<typeof RankedEntrySchema>;
-export type ModelReply = z.infer<typeof ModelReplySchema>;
 
 /** Whether an answer stands on nothing: no evidence and not the one honest
  * ungrounded word, not-in-data (there is no query to run for a measurement
@@ -98,69 +107,99 @@ export function isUngrounded(answer: AnswerEnvelope): boolean {
   return answer.evidence.length === 0 && answer.trust !== 'not-in-data';
 }
 
-export type ParsedReply =
-  | { readonly ok: true; readonly reply: ModelReply }
-  | { readonly ok: false; readonly problems: readonly string[] };
+/** The JSON Schema keywords strict tool use does not accept (per
+ * platform.claude.com/docs/en/build-with-claude/structured-outputs, read
+ * 2026-10-20): the zod schema still enforces them when the call is read
+ * back, so the request-side schema goes without. */
+const UNSUPPORTED_STRICT_KEYWORDS: ReadonlySet<string> = new Set([
+  'minLength',
+  'maxLength',
+  'pattern',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'multipleOf',
+]);
 
-/** The contract as the model reads it (the system prompt quotes it, the
- * feedback restates it). */
-export const ENVELOPE_CONTRACT = [
-  'Reply with exactly one JSON object and nothing else.',
-  'To run a query: {"action":"query","sql":"<one SELECT statement>"}.',
-  'To answer: {"action":"answer","answer":"<text for the driver>","sampleSize":"<how many runs or days the answer rests on>","trust":"<solid | thin | too-thin | not-in-data>","caveats":["<each caveat>"],"evidence":["<id of every query of THIS turn the answer rests on, e.g. q1>"],"ranked":[{"group":<the value in a cited result\'s first column that is not n or n_days, exactly as shown: numbers unquoted, null for NULL>,"n":<that row\'s n or n_days>}]}.',
-  'trust is one word about how far the data carries the answer: solid when every cited result has rows and none of them is thin; thin when any cited result has a thin row (report it, never rank it); too-thin when the data cannot carry the claim yet (a cited result is empty, or the rows are too few for the claim), so you make none; not-in-data when the measurement the question needs was never captured, in which case name that measurement in the answer and cite nothing if no query bears on it. Every other answer comes after at least one query: an answer citing nothing when no query ran this turn is refused, and you are sent to query first.',
-  "A tool result names its thin groups by 1-based row position (thinRowPositions) and in its note. ranked lists the groups you call best, worst, or in order, in rank order; leave it empty when you rank nothing. group is the value of the FIRST non-count column of a row in a cited aggregate result, with its type kept (a number stays a number), and n is that row's n or n_days; put the group column first in your SELECT. A group the tool marked thin may be reported but never ranked.",
-].join(' ');
-
-// --- parsing ---
-
-/** A reply that is exactly one fenced block. */
-const FENCED_REPLY_PATTERN = /^\s*```(?:json)?\s*([\s\S]*?)\s*```\s*$/i;
-
-/** The texts that might be the reply's JSON object, tried in order: the whole
- * reply, the content of a single fence, the outermost braces. */
-function jsonCandidatesOf(text: string): string[] {
-  const trimmed = text.trim();
-  const fenced = FENCED_REPLY_PATTERN.exec(text)?.[1];
-  const start = trimmed.indexOf('{');
-  const end = trimmed.lastIndexOf('}');
-  const braces = start !== -1 && end > start ? trimmed.slice(start, end + 1) : undefined;
-  return [trimmed, fenced, braces].filter(
-    (candidate): candidate is string => candidate !== undefined,
+function withoutUnsupportedKeywords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutUnsupportedKeywords);
+  if (typeof value !== 'object' || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !UNSUPPORTED_STRICT_KEYWORDS.has(key))
+      .map(([key, entry]) => [key, withoutUnsupportedKeywords(entry)]),
   );
 }
 
-type JsonObjectParse =
-  { readonly object: Record<string, unknown> } | { readonly object: null; readonly reason: string };
-
-/** One candidate parsed, or why it is not a JSON object (the parser's own
- * message, which names the position, so a transcript tells prose from two
- * objects from one broken one). */
-function parseJsonObject(text: string): JsonObjectParse {
-  try {
-    const value: unknown = JSON.parse(text);
-    return value !== null && typeof value === 'object' && !Array.isArray(value)
-      ? { object: value as Record<string, unknown> }
-      : { object: null, reason: 'the JSON is not an object' };
-  } catch (error: unknown) {
-    return { object: null, reason: error instanceof Error ? error.message : String(error) };
-  }
+/** A JSON Schema for a strict tool input, from the zod schema that
+ * validates the same input on the way back (one declaration, two sides):
+ * the draft header and the keywords strict mode refuses are left out. */
+function toolInputSchemaOf(schema: z.ZodType): Readonly<Record<string, unknown>> {
+  const { $schema: _draft, ...rest } = z.toJSONSchema(schema) as Record<string, unknown>;
+  return withoutUnsupportedKeywords(rest) as Record<string, unknown>;
 }
 
-/** Tolerant: bare JSON, a ```json fence, or prose around one object. Two
- * objects in one reply are refused, never "the first one". */
-export function parseReply(text: string): ParsedReply {
-  const parses = jsonCandidatesOf(text).map(parseJsonObject);
-  const object = parses.find((parse) => parse.object !== null)?.object ?? null;
-  if (object === null) {
-    const reasons = parses.flatMap((parse) => (parse.object === null ? [parse.reason] : []));
-    const reason = reasons.at(-1) ?? 'no text';
-    return { ok: false, problems: [`reply is not one JSON object (${quoteModelText(reason)})`] };
-  }
-  const parsed = ModelReplySchema.safeParse(object);
-  if (!parsed.success) return { ok: false, problems: listZodIssues(parsed.error) };
-  return { ok: true, reply: parsed.data };
+export const QUERY_TOOL_NAME = 'query';
+export const ANSWER_TOOL_NAME = 'answer';
+
+/** The query tool as the model reads it: the read-only SQL rule lives in
+ * its description, where both APIs say the model looks. */
+export function queryToolOf(maxQueries: number, maxResultRows: number): ToolSpec {
+  return {
+    name: QUERY_TOOL_NAME,
+    description: `Run one read-only SQL SELECT over the driver's tables (SQLite). You may run up to ${String(maxQueries)} queries per question, then you must answer. Results are cut at ${String(maxResultRows)} rows, so aggregate; median() and window functions are available. The result names its thin groups by 1-based row position (thinRowPositions) and in its note; a thin group may be reported but never ranked. Put the group column first in your SELECT and name counts n or n_days.`,
+    inputSchema: toolInputSchemaOf(QueryInputSchema),
+  };
 }
+
+export const ANSWER_TOOL: ToolSpec = {
+  name: ANSWER_TOOL_NAME,
+  description:
+    "Deliver the answer to the driver. answer: one to three plain sentences. sampleSize: how many runs or days the answer rests on. trust: solid | thin | too-thin | not-in-data. caveats: each caveat as one entry. evidence: the id of every query of THIS question the answer rests on (e.g. q1). ranked: the groups you call best, worst, or in order, in rank order, each as {group, n} read from a cited result (group is the value of the first non-count column exactly as shown, numbers unquoted, null for NULL; n is that row's n or n_days); empty when you rank nothing.",
+  inputSchema: toolInputSchemaOf(AnswerInputSchema),
+};
+
+/** The contract as the model reads it (the system prompt quotes it, the
+ * feedback restates it). */
+export const TOOL_CONTRACT = [
+  `Reply with exactly one tool call: ${QUERY_TOOL_NAME} to run one SELECT, or ${ANSWER_TOOL_NAME} to answer. A reply with no tool call is not accepted, whatever it says.`,
+  'trust is one word about how far the data carries the answer: solid when every cited result has rows and none of them is thin; thin when any cited result has a thin row (report it, never rank it); too-thin when the data cannot carry the claim yet (a cited result is empty, or the rows are too few for the claim), so you make none; not-in-data when the measurement the question needs was never captured, in which case name that measurement in the answer and cite nothing if no query bears on it. Every other answer comes after at least one query: an answer citing nothing when no query ran this turn is refused, and you are sent to query first.',
+  'Every number in the answer and the sample size must be a cell of a cited result or a number the question printed; a group the tool marked thin may be reported but never ranked.',
+].join(' ');
+
+/** What the harness read out of one tool call: the query to run, the
+ * answer to check, or why the call is refused. */
+export type ReadToolCall =
+  | { readonly ok: true; readonly action: 'query'; readonly sql: string }
+  | { readonly ok: true; readonly action: 'answer'; readonly answer: AnswerEnvelope }
+  | { readonly ok: false; readonly problems: readonly string[] };
+
+/** The tool call read against the two tools' schemas (strict on the
+ * request, checked again here: the harness trusts no provider). */
+export function readToolCall(call: ToolCall): ReadToolCall {
+  if (call.name === QUERY_TOOL_NAME) {
+    const parsed = QueryInputSchema.safeParse(call.input);
+    return parsed.success
+      ? { ok: true, action: 'query', sql: parsed.data.sql }
+      : { ok: false, problems: listZodIssues(parsed.error) };
+  }
+  if (call.name === ANSWER_TOOL_NAME) {
+    const parsed = AnswerInputSchema.safeParse(call.input);
+    return parsed.success
+      ? { ok: true, action: 'answer', answer: { action: 'answer', ...parsed.data } }
+      : { ok: false, problems: listZodIssues(parsed.error) };
+  }
+  return {
+    ok: false,
+    problems: [
+      `tool "${quoteModelText(call.name)}" does not exist: call ${QUERY_TOOL_NAME} or ${ANSWER_TOOL_NAME}`,
+    ],
+  };
+}
+
+/** The one rejection of a reply that made no tool call. */
+export const TEXT_REPLY_PROBLEM = `reply is text with no tool call: call ${QUERY_TOOL_NAME} to run SQL or ${ANSWER_TOOL_NAME} to answer`;
 
 // --- checking an answer ---
 
@@ -365,7 +404,7 @@ export function checkAnswer(
 
 export function buildRetryFeedback(problems: readonly string[]): string {
   const list = problems.map((problem) => `- ${problem}`).join('\n');
-  return `Your reply was not accepted:\n${list}\n\n${ENVELOPE_CONTRACT}`;
+  return `Your reply was not accepted:\n${list}\n\n${TOOL_CONTRACT}`;
 }
 
 /** The query's result as the model reads it: the rows and the guard's

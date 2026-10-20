@@ -2,7 +2,7 @@ import { mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { LlmAdapter } from '../../src/llm/adapter.js';
+import { textOnlyAdapter, type LlmAdapter } from '../../src/llm/adapter.js';
 import { extractImagesWithCache } from '../../src/extract/extractionCache.js';
 
 // The cache exists so repeated runs (ingest, extract, eval-golden) only pay
@@ -29,16 +29,14 @@ function countingAdapter(replies: readonly string[]): {
 } {
   let calls = 0;
   return {
-    adapter: {
-      complete: () => {
-        const reply = replies[calls];
-        calls += 1;
-        if (reply === undefined) {
-          throw new Error(`adapter exhausted after ${String(replies.length)} replies`);
-        }
-        return Promise.resolve(reply);
-      },
-    },
+    adapter: textOnlyAdapter(() => {
+      const reply = replies[calls];
+      calls += 1;
+      if (reply === undefined) {
+        throw new Error(`adapter exhausted after ${String(replies.length)} replies`);
+      }
+      return Promise.resolve(reply);
+    }),
     calls: () => calls,
   };
 }

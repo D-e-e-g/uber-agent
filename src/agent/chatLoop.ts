@@ -1,55 +1,77 @@
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
-import { LlmError, type AdapterMessage, type LlmAdapter } from '../llm/adapter.js';
 import {
+  LlmError,
+  type AdapterMessage,
+  type Completion,
+  type LlmAdapter,
+  type ToolCall,
+  type ToolRequest,
+} from '../llm/adapter.js';
+import {
+  ANSWER_TOOL,
+  ANSWER_TOOL_NAME,
   MAX_QUERIES_PER_TURN,
   MAX_REPLY_ATTEMPTS,
+  QUERY_TOOL_NAME,
+  TEXT_REPLY_PROBLEM,
   boundedModelText,
   buildRetryFeedback,
   checkAnswer,
   isUngrounded,
-  parseReply,
+  queryToolOf,
+  readToolCall,
   renderToolResult,
   stripControlCharacters,
   type AnswerEnvelope,
   type ExecutedQuery,
 } from './protocol.js';
-import type { QueryDb } from './queryDb.js';
+import { MAX_RESULT_ROWS, type QueryDb } from './queryDb.js';
 import { guardSampleSize } from './sampleSize.js';
 
 // The chat: a session of turns over one read-only database. One turn is the
-// model and the query tool going back and forth until the model answers or
-// the turn runs out of patience. Mirrors the extraction retry
-// loop: every reply is replayed as an assistant turn, and what the
-// harness has to say about it (a tool result or a refusal) follows as a
-// user turn, so the model sees its own history.
+// model and the two tools (query, answer: protocol.ts) going back and forth
+// until the model answers or the turn runs out of patience. Mirrors the
+// extraction retry loop: every reply is replayed as an assistant turn, and
+// what the harness has to say about it (a tool result or a refusal)
+// follows as a user turn, so the model sees its own history. The tools go
+// on the provider request (his order of 2026-10-20), so a reply is a tool
+// call the adapter hands back typed, never an envelope parsed out of text.
 //
 // Vocabulary
-// - rejected reply: a reply the harness would not act on - not an envelope,
-//   an answer that failed its checks, or a query past the budget. Each one
-//   costs an attempt; at the limit the turn fails loudly. Every rejection's
-//   problems are kept on the outcome (and on the error), so a transcript
-//   can say what the model was sent back for: the pass of 2026-10-17 lost
-//   that evidence to a bare count.
+// - rejected reply: a reply the harness would not act on - text with no
+//   tool call, a call with an input off its schema, an answer that failed
+//   its checks, or a query past the budget. Each one costs an attempt; at
+//   the limit the turn fails loudly. Every rejection's problems and the
+//   reply itself are kept on the outcome (and on the error), so a
+//   transcript can say what the model was sent back for: the pass of
+//   2026-10-17 lost that evidence to a bare count. A rejected tool call is
+//   answered with its own tool result, flagged as an error, since the
+//   provider expects one result per call.
 // - executed query: a query reply within budget, run through the read-only
 //   database and the sample-size guard. A failing query is still executed:
 //   its failure goes back as the tool result and costs no attempt.
 // - query budget: the most queries one turn may run (MAX_QUERIES_PER_TURN).
 // - cut reply: a reply the provider cut at its output cap (LlmError kind
 //   truncated): a thinking runaway, sporadic (about 4% of calls in the
-//   paid passes of 2026-10-16) and bound to no budget. The same call is
-//   made again, with the same messages, up to CAP_RETRIES times; the cut
-//   after the last retry is the provider error. Counted apart from
-//   rejected replies: it costs no attempt, since the model never answered.
+//   paid passes of 2026-10-16) and bound to no budget. The cap policy (his
+//   order of 2026-10-20, after Q10 of the fifth snapshot pass was cut three
+//   times on the same request): the same request once more, then one
+//   changed request (thinking off, the query tool forced, so the model
+//   cannot plan in its scratchpad until the cap), then the turn ends in a
+//   CutTurnError that carries the cut count. Counted apart from rejected
+//   replies: a cut costs no attempt, since the model never answered.
 // - query id: `q<number>`, numbered from firstQueryNumber so ids stay unique
 //   across a session (an answer may cite only its own turn's queries). A
 //   provider error loses its turn's queries, so the next turn may reuse
 //   their numbers; harmless, since evidence never reaches across turns.
 // - session memory: each finished turn is carried forward as the question
-//   and the answer envelope plus the SQL of the queries it cited - never
-//   result rows - so follow-ups resolve and each carried turn is small (the
-//   session itself is unbounded; MVP). Nothing is written to disk; a new
-//   process starts empty.
+//   and, as the assistant's prose, the answer, its trust line and the SQL
+//   of the queries it cited - never result rows, never an envelope (the
+//   tool call is the channel, so a JSON object in prose is the shape the
+//   contract refuses) - so follow-ups resolve and each carried turn is
+//   small (the session itself is unbounded; MVP). Nothing is written to
+//   disk; a new process starts empty.
 // - ungrounded line: the line an answer citing no query is printed under -
 //   except a not-in-data answer, the one honest ungrounded answer
 //   (protocol's isUngrounded).
@@ -90,10 +112,6 @@ export interface RejectedReply {
   readonly reply: string;
 }
 
-function recordedReplyOf(reply: string): string {
-  return boundedModelText(reply, MAX_REJECTED_REPLY_CHARS, true);
-}
-
 export interface TurnOutcome {
   readonly answer: AnswerEnvelope;
   readonly queries: readonly ExecutedQuery[];
@@ -104,10 +122,40 @@ export interface TurnOutcome {
   readonly truncatedReplies: number;
 }
 
-/** How many times one call is made again after a cut reply: two, his
- * ruling of 2026-10-16 after a question was cut twice in a row (a third
- * cut is the error). */
+/** How many times one call is made again after a cut reply: once with the
+ * same request, once with the changed request (his order of 2026-10-20; a
+ * third cut is the error). */
 export const CAP_RETRIES = 2;
+/** The request made after the identical resample was cut too: thinking
+ * off and the query tool forced, so the reply is one short SQL call. */
+export const CHANGED_REQUEST_AFTER_CUTS = 1;
+
+/** The tools the turn registers on every request, the query tool's
+ * description carrying this turn's budget. */
+function turnToolsOf(maxQueries: number) {
+  return [queryToolOf(maxQueries, MAX_RESULT_ROWS), ANSWER_TOOL];
+}
+
+/** Raised when the provider cut the reply at its cap on every try of the
+ * cap policy: the turn ends with no answer, and the cuts are counted. */
+export class CutTurnError extends Error {
+  readonly truncatedReplies: number;
+  readonly queries: readonly ExecutedQuery[];
+  readonly rejections: readonly RejectedReply[];
+
+  constructor(
+    cause: LlmError,
+    truncatedReplies: number,
+    queries: readonly ExecutedQuery[],
+    rejections: readonly RejectedReply[],
+  ) {
+    super(cause.message);
+    this.name = 'CutTurnError';
+    this.truncatedReplies = truncatedReplies;
+    this.queries = queries;
+    this.rejections = rejections;
+  }
+}
 
 /** Raised when the model still has no accepted answer at the attempt limit. */
 export class TurnError extends Error {
@@ -147,37 +195,64 @@ interface TurnState {
   readonly queries: readonly ExecutedQuery[];
   readonly rejections: readonly RejectedReply[];
   readonly truncated: number;
+  /** Set once the changed request was made: thinking stays off for the
+   * rest of the turn, so the request after it never asks the API to think
+   * over an assistant turn that carries no thinking block. */
+  readonly thinkingOff: boolean;
 }
 
 function isCutReply(error: unknown): boolean {
   return error instanceof LlmError && error.kind === 'truncated';
 }
 
-/** The model's reply to the messages, the call made again after a cut
- * reply up to CAP_RETRIES times; returns the cuts it took. */
+function maxQueriesOf(options: TurnOptions): number {
+  return options.maxQueries ?? MAX_QUERIES_PER_TURN;
+}
+
+/** The request for the try after `cuts` cut replies: the turn's request
+ * for the first resample (thinking off only if the turn already turned it
+ * off), the changed request after that: thinking off and one tool forced,
+ * the query tool, or the answer tool once the query budget is spent. */
+function requestAfterCuts(cuts: number, state: TurnState, options: TurnOptions): ToolRequest {
+  const tools = turnToolsOf(maxQueriesOf(options));
+  if (cuts <= CHANGED_REQUEST_AFTER_CUTS) {
+    return state.thinkingOff ? { tools, thinking: false } : { tools };
+  }
+  const forcedTool =
+    state.queries.length >= maxQueriesOf(options) ? ANSWER_TOOL_NAME : QUERY_TOOL_NAME;
+  return { tools, forcedTool, thinking: false };
+}
+
+/** The model's reply to the messages under the cap policy; returns the
+ * cuts it took. A cut on the last try propagates as the LlmError. */
 async function completeWithCapRetry(
+  state: TurnState,
   options: TurnOptions,
-  messages: readonly AdapterMessage[],
-): Promise<{ readonly reply: string; readonly cuts: number }> {
+): Promise<{ readonly completion: Completion; readonly cuts: number }> {
   for (let cuts = 0; ; cuts += 1) {
     try {
-      return { reply: await options.adapter.complete(options.system, messages), cuts };
+      const completion = await options.adapter.completeWithTools(
+        options.system,
+        state.messages,
+        requestAfterCuts(cuts, state, options),
+      );
+      return { completion, cuts };
     } catch (error: unknown) {
       if (!isCutReply(error) || cuts >= CAP_RETRIES) throw error;
     }
   }
 }
 
-function judgeReply(reply: string, state: TurnState, options: TurnOptions): Verdict {
-  const parsed = parseReply(reply);
-  if (!parsed.ok) return { kind: 'rejected', problems: parsed.problems };
-  if (parsed.reply.action === 'answer') {
-    const check = checkAnswer(parsed.reply, state.queries, options.question);
+function judgeCall(call: ToolCall, state: TurnState, options: TurnOptions): Verdict {
+  const read = readToolCall(call);
+  if (!read.ok) return { kind: 'rejected', problems: read.problems };
+  if (read.action === 'answer') {
+    const check = checkAnswer(read.answer, state.queries, options.question);
     return check.ok
-      ? { kind: 'answer', answer: parsed.reply }
+      ? { kind: 'answer', answer: read.answer }
       : { kind: 'rejected', problems: check.problems };
   }
-  const maxQueries = options.maxQueries ?? MAX_QUERIES_PER_TURN;
+  const maxQueries = maxQueriesOf(options);
   if (state.queries.length >= maxQueries) {
     return {
       kind: 'rejected',
@@ -185,25 +260,50 @@ function judgeReply(reply: string, state: TurnState, options: TurnOptions): Verd
     };
   }
   const id = `q${String((options.firstQueryNumber ?? 1) + state.queries.length)}`;
-  const sql = parsed.reply.sql;
-  const result = guardSampleSize(sql, options.db.runQuery(sql));
-  return { kind: 'executed', query: { id, sql, result } };
+  const result = guardSampleSize(read.sql, options.db.runQuery(read.sql));
+  return { kind: 'executed', query: { id, sql: read.sql, result } };
+}
+
+function judgeCompletion(completion: Completion, state: TurnState, options: TurnOptions): Verdict {
+  if (completion.kind === 'text') return { kind: 'rejected', problems: [TEXT_REPLY_PROBLEM] };
+  return judgeCall(completion.call, state, options);
+}
+
+/** The reply as the record keeps it: the tool call as JSON, or the text. */
+function recordedReplyOf(completion: Completion): string {
+  const text =
+    completion.kind === 'tool_call'
+      ? `${completion.call.name}(${JSON.stringify(completion.call.input)})`
+      : completion.text;
+  return boundedModelText(text, MAX_REJECTED_REPLY_CHARS, true);
+}
+
+/** What goes back to the model: a tool result for a tool call (the
+ * provider expects one per call), a plain user turn for a text reply. */
+function replyTo(completion: Completion, content: string, isError: boolean): AdapterMessage {
+  if (completion.kind === 'tool_call') {
+    return {
+      role: 'user',
+      text: '',
+      toolResult: { callId: completion.call.id, content, isError },
+    };
+  }
+  return { role: 'user', text: content };
 }
 
 /** The state after a reply that did not end the turn. */
 function advance(
   state: TurnState,
-  reply: string,
+  completion: Completion,
   verdict: Exclude<Verdict, { kind: 'answer' }>,
 ): TurnState {
-  const assistant: AdapterMessage = { role: 'assistant', text: reply };
   if (verdict.kind === 'executed') {
     return {
       ...state,
       messages: [
         ...state.messages,
-        assistant,
-        { role: 'user', text: renderToolResult(verdict.query) },
+        completion.message,
+        replyTo(completion, renderToolResult(verdict.query), !verdict.query.result.ok),
       ],
       queries: [...state.queries, verdict.query],
     };
@@ -212,12 +312,12 @@ function advance(
     ...state,
     messages: [
       ...state.messages,
-      assistant,
-      { role: 'user', text: buildRetryFeedback(verdict.problems) },
+      completion.message,
+      replyTo(completion, buildRetryFeedback(verdict.problems), true),
     ],
     rejections: [
       ...state.rejections,
-      { problems: verdict.problems, reply: recordedReplyOf(reply) },
+      { problems: verdict.problems, reply: recordedReplyOf(completion) },
     ],
   };
 }
@@ -231,11 +331,30 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
     queries: [],
     rejections: [],
     truncated: 0,
+    thinkingOff: false,
   };
   while (state.rejections.length < maxAttempts) {
-    const { reply, cuts } = await completeWithCapRetry(options, state.messages);
-    state = { ...state, truncated: state.truncated + cuts };
-    const verdict = judgeReply(reply, state, options);
+    let completion: Completion;
+    let cuts: number;
+    try {
+      ({ completion, cuts } = await completeWithCapRetry(state, options));
+    } catch (error: unknown) {
+      if (isCutReply(error)) {
+        throw new CutTurnError(
+          error as LlmError,
+          state.truncated + CAP_RETRIES + 1,
+          state.queries,
+          state.rejections,
+        );
+      }
+      throw error;
+    }
+    state = {
+      ...state,
+      truncated: state.truncated + cuts,
+      thinkingOff: state.thinkingOff || cuts > CHANGED_REQUEST_AFTER_CUTS,
+    };
+    const verdict = judgeCompletion(completion, state, options);
     if (verdict.kind === 'answer') {
       return {
         answer: verdict.answer,
@@ -245,7 +364,7 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
         truncatedReplies: state.truncated,
       };
     }
-    state = advance(state, reply, verdict);
+    state = advance(state, completion, verdict);
   }
   throw new TurnError(state.rejections, state.queries, state.truncated);
 }
@@ -324,11 +443,16 @@ export function renderDetails(outcome: TurnOutcome): string {
 }
 
 /** What one finished turn adds to the session history: the question, then
- * the answer envelope and the SQL it cited - never the result rows. */
+ * the answer as prose with its trust line and the SQL it cited - never the
+ * result rows, never an envelope. */
 export function carryForward(question: string, outcome: TurnOutcome): readonly AdapterMessage[] {
+  const { answer } = outcome;
   const citedSql = citedQueriesOf(outcome).map((query) => `${query.id}: ${oneLine(query.sql)}`);
-  const envelope = JSON.stringify(outcome.answer);
-  const text = citedSql.length === 0 ? envelope : `${envelope}\n\n${citedSql.join('\n')}`;
+  const prose = [
+    stripControlCharacters(answer.answer, true),
+    `Trust: ${answer.trust} - ${stripControlCharacters(answer.sampleSize)}`,
+  ].join('\n');
+  const text = citedSql.length === 0 ? prose : `${prose}\n\n${citedSql.join('\n')}`;
   return [
     { role: 'user', text: question },
     { role: 'assistant', text },
@@ -356,8 +480,8 @@ interface SessionState {
 }
 
 /** The errors a turn reports and survives; anything else propagates. */
-function isReportedError(error: unknown): error is TurnError | LlmError {
-  return error instanceof TurnError || error instanceof LlmError;
+function isReportedError(error: unknown): error is TurnError | CutTurnError | LlmError {
+  return error instanceof TurnError || error instanceof CutTurnError || error instanceof LlmError;
 }
 
 async function askOnce(
@@ -383,7 +507,7 @@ async function askOnce(
   } catch (error: unknown) {
     if (!isReportedError(error)) throw error;
     options.output.write(`error: ${stripControlCharacters(error.message)}\n`);
-    const spent = error instanceof TurnError ? error.queries.length : 0;
+    const spent = error instanceof LlmError ? 0 : error.queries.length;
     return { ...state, nextQueryNumber: state.nextQueryNumber + spent, last: 'failed' };
   }
 }

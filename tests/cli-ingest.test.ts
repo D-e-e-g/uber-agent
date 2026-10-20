@@ -2,7 +2,7 @@ import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { LlmAdapter } from '../src/llm/adapter.js';
+import { textOnlyAdapter, type LlmAdapter } from '../src/llm/adapter.js';
 import { ExtractionError } from '../src/extract/extractImages.js';
 import { ingest } from '../src/cli.js';
 import {
@@ -279,9 +279,7 @@ describe('ingest', () => {
     const capturesDir = await makeCapturesDir(['a-trips.png']);
     const dataDir = await makeDataDir();
     const cacheDir = await makeCacheDir();
-    const adapter: LlmAdapter = {
-      complete: () => Promise.resolve('not json at all'),
-    };
+    const adapter: LlmAdapter = textOnlyAdapter(() => Promise.resolve('not json at all'));
 
     // Act + Assert
     await expect(
@@ -358,12 +356,10 @@ describe('ingest', () => {
     const dataDir = await makeDataDir();
     const cacheDir = await makeCacheDir();
     let calls = 0;
-    const dyingAdapter: LlmAdapter = {
-      complete: () => {
-        calls += 1;
-        return Promise.resolve(calls === 1 ? TRIP_LIST_REPLY : 'not json at all');
-      },
-    };
+    const dyingAdapter: LlmAdapter = textOnlyAdapter(() => {
+      calls += 1;
+      return Promise.resolve(calls === 1 ? TRIP_LIST_REPLY : 'not json at all');
+    });
     await expect(
       ingest({ capturesDir, dataDir, cacheDir, model: INGEST_TEST_MODEL, adapter: dyingAdapter }),
     ).rejects.toThrow(ExtractionError);

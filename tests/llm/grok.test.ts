@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
+/** A key that is present and never sent anywhere: every call here is stubbed. */
+const PLACEHOLDER_KEY = 'test-key';
+
 import { LlmError, type AdapterMessage } from '../../src/llm/adapter.js';
 import { GrokAdapter, type GrokFetchLike, type GrokHttpResponseLike } from '../../src/llm/grok.js';
 
@@ -23,7 +26,7 @@ function stubFetch(impl: GrokFetchLike) {
 }
 
 function adapterWith(fetchFn: GrokFetchLike): GrokAdapter {
-  return new GrokAdapter({ apiKey: 'test-key', model: 'grok-4.5' }, fetchFn);
+  return new GrokAdapter({ apiKey: PLACEHOLDER_KEY, model: 'grok-4.5' }, fetchFn);
 }
 
 const IMAGE_TURN: AdapterMessage[] = [
@@ -224,5 +227,159 @@ describe('GrokAdapter - explicit error surface', () => {
     await expect(adapterWith(fetchFn).complete('sys', IMAGE_TURN)).rejects.toMatchObject({
       kind: 'malformed_response',
     });
+  });
+});
+
+describe('GrokAdapter - tools on the request (his order of 2026-10-20)', () => {
+  const QUERY_TOOL = {
+    name: 'query',
+    description: 'Run one read-only SELECT.',
+    inputSchema: {
+      type: 'object',
+      properties: { sql: { type: 'string' } },
+      required: ['sql'],
+      additionalProperties: false,
+    },
+  };
+  const TURN: AdapterMessage[] = [{ role: 'user', text: 'Where do my runs end?' }];
+
+  function toolCallCompletion(name: string, args: string): unknown {
+    return {
+      choices: [
+        {
+          message: {
+            role: 'assistant',
+            content: null,
+            tool_calls: [{ id: 'call_1', type: 'function', function: { name, arguments: args } }],
+          },
+          finish_reason: 'tool_calls',
+        },
+      ],
+    };
+  }
+
+  function bodyOf(fetchFn: ReturnType<typeof vi.fn>): Record<string, unknown> {
+    return sentRequest(fetchFn).body as unknown as Record<string, unknown>;
+  }
+
+  it('registers each tool as a strict function, one call per reply, tool choice auto; the forced tool names the function', async () => {
+    // Arrange
+    const { fetchFn } = stubFetch(() =>
+      Promise.resolve(okResponse(toolCallCompletion('query', '{"sql":"SELECT 1"}'))),
+    );
+    const adapter = adapterWith(fetchFn);
+
+    // Act
+    const completion = await adapter.completeWithTools('system', TURN, { tools: [QUERY_TOOL] });
+    await adapter.completeWithTools('system', TURN, {
+      tools: [QUERY_TOOL],
+      forcedTool: 'query',
+      thinking: false,
+    });
+
+    // Assert
+    const first = bodyOf(fetchFn);
+    expect(first['tools']).toEqual([
+      {
+        type: 'function',
+        function: {
+          name: 'query',
+          description: 'Run one read-only SELECT.',
+          parameters: QUERY_TOOL.inputSchema,
+          strict: true,
+        },
+      },
+    ]);
+    expect(first['tool_choice']).toBe('auto');
+    expect(first['parallel_tool_calls']).toBe(false);
+    const secondInit = fetchFn.mock.calls[1]?.[1] as { body: string };
+    const second = JSON.parse(secondInit.body) as Record<string, unknown>;
+    expect(second['tool_choice']).toEqual({ type: 'function', function: { name: 'query' } });
+    expect(completion).toMatchObject({
+      kind: 'tool_call',
+      call: { id: 'call_1', name: 'query', input: { sql: 'SELECT 1' } },
+    });
+  });
+
+  it('replays an assistant tool call as tool_calls and a tool result as a tool turn matched by id', async () => {
+    // Arrange
+    const { fetchFn } = stubFetch(() => Promise.resolve(okResponse(chatCompletion('done'))));
+    const call = { id: 'call_7', name: 'query', input: { sql: 'SELECT 7' } };
+
+    // Act
+    const completion = await adapterWith(fetchFn).completeWithTools(
+      'system',
+      [
+        ...TURN,
+        { role: 'assistant', text: '', toolCall: call },
+        {
+          role: 'user',
+          text: '',
+          toolResult: { callId: 'call_7', content: '{"id":"q1"}', isError: true },
+        },
+      ],
+      { tools: [QUERY_TOOL] },
+    );
+
+    // Assert
+    const messages = sentRequest(fetchFn).body.messages;
+    expect(messages[2]).toEqual({
+      role: 'assistant',
+      content: null,
+      tool_calls: [
+        {
+          id: 'call_7',
+          type: 'function',
+          function: { name: 'query', arguments: '{"sql":"SELECT 7"}' },
+        },
+      ],
+    });
+    expect(messages[3]).toEqual({ role: 'tool', tool_call_id: 'call_7', content: '{"id":"q1"}' });
+    expect(completion).toMatchObject({ kind: 'text', text: 'done' });
+  });
+
+  it('two tool calls in one reply are malformed: one was asked for', async () => {
+    // Arrange
+    const { fetchFn } = stubFetch(() =>
+      Promise.resolve(
+        okResponse({
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  { id: 'a', type: 'function', function: { name: 'query', arguments: '{}' } },
+                  { id: 'b', type: 'function', function: { name: 'query', arguments: '{}' } },
+                ],
+              },
+              finish_reason: 'tool_calls',
+            },
+          ],
+        }),
+      ),
+    );
+
+    // Act + Assert
+    await expect(
+      adapterWith(fetchFn).completeWithTools('s', TURN, { tools: [QUERY_TOOL] }),
+    ).rejects.toMatchObject({ kind: 'malformed_response' });
+  });
+
+  it('tool call arguments that are not JSON are malformed; a reply with neither call nor text is malformed', async () => {
+    // Arrange
+    const bad = stubFetch(() => Promise.resolve(okResponse(toolCallCompletion('query', '{sql'))));
+    const empty = stubFetch(() =>
+      Promise.resolve(
+        okResponse({ choices: [{ message: { content: null }, finish_reason: 'stop' }] }),
+      ),
+    );
+
+    // Act + Assert
+    await expect(
+      adapterWith(bad.fetchFn).completeWithTools('s', TURN, { tools: [QUERY_TOOL] }),
+    ).rejects.toMatchObject({ kind: 'malformed_response' });
+    await expect(
+      adapterWith(empty.fetchFn).completeWithTools('s', TURN, { tools: [QUERY_TOOL] }),
+    ).rejects.toMatchObject({ kind: 'malformed_response' });
   });
 });

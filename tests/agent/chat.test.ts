@@ -1,6 +1,12 @@
 import { PassThrough, Readable, Writable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadGoldenSource } from './goldenSource.js';
+import {
+  ScriptedAdapter,
+  answerCall,
+  queryCall,
+  type ScriptedToolCall,
+} from './scriptedAdapter.js';
 import { LlmError, type AdapterMessage, type LlmAdapter } from '../../src/llm/adapter.js';
 import { buildDataset, type Dataset, type DatasetSource } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
@@ -29,23 +35,6 @@ import { buildBanner } from '../../src/agent/banner.js';
 // runs out of attempts prints one error line, clears what `why` would
 // explain, and the session goes on. The startup banner states what was loaded.
 
-// Adapter double: replays a script of replies (an Error entry rejects that
-// call) and records every call.
-class ScriptedAdapter implements LlmAdapter {
-  readonly calls: { system: string; messages: readonly AdapterMessage[] }[] = [];
-
-  constructor(private readonly responses: readonly (string | Error)[]) {}
-
-  complete(system: string, messages: readonly AdapterMessage[]): Promise<string> {
-    this.calls.push({ system, messages: [...messages] });
-    const reply = this.responses[this.calls.length - 1];
-    if (reply === undefined) {
-      return Promise.reject(new Error('scripted adapter ran out of replies'));
-    }
-    return reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply);
-  }
-}
-
 const SYSTEM = 'You answer the driver from his own data.';
 /** The prompt alone, as the last non-blank line of a session that ended at EOF. */
 const PROMPT_ONLY = '> ';
@@ -67,18 +56,18 @@ function answerOf(overrides: Partial<AnswerEnvelope>): AnswerEnvelope {
   return { ...BASE_ANSWER, ...overrides };
 }
 
-function queryReply(sql: string): string {
-  return JSON.stringify({ action: 'query', sql });
+function queryReply(sql: string): ScriptedToolCall {
+  return queryCall(sql);
 }
 
-function answerReply(overrides: Partial<AnswerEnvelope>): string {
-  return JSON.stringify(answerOf(overrides));
+function answerReply(overrides: Partial<AnswerEnvelope>): ScriptedToolCall {
+  return answerCall(answerOf(overrides));
 }
 
 /** The one answer a turn accepts before any query ran: not-in-data, the
  * measurement named, nothing cited (every other first-call answer is
  * refused and sent to query first). */
-function answerFromNothing(overrides: Partial<AnswerEnvelope> = {}): string {
+function answerFromNothing(overrides: Partial<AnswerEnvelope> = {}): ScriptedToolCall {
   return answerReply({
     trust: 'not-in-data',
     sampleSize: 'no rows: never captured',
@@ -444,7 +433,10 @@ describe('runChat: an unexpected error releases the input', () => {
     // Arrange: a never-ending input and an adapter that fails outside the reported kinds
     const input = new PassThrough();
     const sink = outputSink();
-    const adapter: LlmAdapter = { complete: () => Promise.reject(new Error('boom')) };
+    const adapter: LlmAdapter = {
+      complete: () => Promise.reject(new Error('boom')),
+      completeWithTools: () => Promise.reject(new Error('boom')),
+    };
     const emptyDb = openQueryDb(buildDataset([]));
     input.write('A question?\n');
 
@@ -645,7 +637,7 @@ describe('carryForward', () => {
   const cited: ExecutedQuery = { id: 'q1', sql: ZONE_SQL, result: okGuarded(rows, 'n') };
   const uncited: ExecutedQuery = { id: 'q2', sql: COUNT_SQL, result: okGuarded([{ n: 61 }], 'n') };
 
-  it('carries the question, then the answer envelope and the cited SQL - never the result rows', () => {
+  it('carries the question, then the answer as prose with its trust line and the cited SQL - never the result rows, never an envelope', () => {
     // Arrange
     const answer = answerOf({ evidence: ['q1'], ranked: [{ group: 'Zzyzx', n: 7 }] });
 
@@ -657,9 +649,10 @@ describe('carryForward', () => {
     expect(carried[0]).toEqual({ role: 'user', text: 'Where do my runs end?' });
     expect(carried[1]?.role).toBe('assistant');
     const text = carried[1]?.text ?? '';
-    const [envelopeText = '', ...queryLines] = text.split('\n\n');
-    expect(JSON.parse(envelopeText)).toEqual(answer);
+    const [prose = '', ...queryLines] = text.split('\n\n');
+    expect(prose.split('\n')).toEqual([answer.answer, `Trust: solid - ${answer.sampleSize}`]);
     expect(queryLines.join('\n\n').split('\n')).toEqual([`q1: ${ZONE_SQL}`]);
+    expect(text).not.toContain('{');
     expect(text).not.toContain('"rows"');
     expect(text).not.toContain(COUNT_SQL);
     expect(text).not.toContain('Rowonly');
@@ -674,7 +667,7 @@ describe('carryForward', () => {
 
     // Assert
     const text = carried[1]?.text ?? '';
-    expect(JSON.parse(text.split('\n\n')[0] ?? '')).toEqual(answer);
+    expect(text.split('\n')[0]).toBe(answer.answer);
     expect(text).not.toMatch(/^q\d+: /m);
   });
 });
