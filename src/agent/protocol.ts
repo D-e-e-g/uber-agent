@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { listZodIssues } from '../schemas.js';
+import { ungroundedNumbers } from './numbersInText.js';
 import type { SqlValue } from './queryDb.js';
 import type { GuardedResult } from './sampleSize.js';
 import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from './tables.js';
@@ -21,6 +22,13 @@ import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from './tables.js';
 //   after Q7 of the second snapshot pass answered on its first call), with
 //   not-in-data again the one exception: there is no query to run for a
 //   measurement that was never captured.
+// - cited cell: every number the answer text prints must be a cell of a
+//   cited result (as shown, or cents shown in dollars, at the printed
+//   precision; numbersInText's rule) or a number the question printed. A
+//   count the model made by counting rows, a rate it rounded, a share it
+//   computed: refused, with the numbers named, so the model queries the
+//   figure and cites it, or leaves it out (his ruling of 2026-10-19: the
+//   prompt rule alone held on about half the passes).
 // - ranked entry: `{ group, n }`. The group is the value of the FIRST column
 //   that is not the count column in some row of a cited result, and n is
 //   that row's count (driver ruling 2026-10-10). A row the guard marked
@@ -209,6 +217,62 @@ function evidenceProblems(answer: AnswerEnvelope, executed: readonly ExecutedQue
   });
 }
 
+const COUNT_COLUMNS: ReadonlySet<string> = new Set([RUN_COUNT_COLUMN, DAY_COUNT_COLUMN]);
+
+export interface CitedCells {
+  readonly values: readonly SqlValue[];
+  /** The count columns (n, n_days) apart, so a percentage is never grounded
+   * by a count. */
+  readonly counts: readonly SqlValue[];
+}
+
+/** The cells of the cited results that ran and succeeded. */
+export function citedCellsOf(
+  answer: AnswerEnvelope,
+  executed: readonly ExecutedQuery[],
+): CitedCells {
+  const entries = executed
+    .filter((query) => answer.evidence.includes(query.id))
+    .flatMap((query) => (query.result.ok ? query.result.rows : []))
+    .flatMap((row) => Object.entries(row));
+  return {
+    values: entries.filter(([column]) => !COUNT_COLUMNS.has(column)).map(([, value]) => value),
+    counts: entries.filter(([column]) => COUNT_COLUMNS.has(column)).map(([, value]) => value),
+  };
+}
+
+/** The numbers of one field (the answer text, or the sample size the
+ * driver reads on the trust line) that no cited cell carries and the
+ * question does not print, as one problem naming them; [] when none. */
+function ungroundedProblemOf(
+  field: 'answer' | 'sample size',
+  text: string,
+  questionText: string,
+  cells: CitedCells,
+): string[] {
+  const ungrounded = ungroundedNumbers(text, questionText, cells.values, cells.counts);
+  const named = [...new Set(ungrounded.map((number) => `"${quoteModelText(number.raw)}"`))];
+  if (named.length === 0) return [];
+  const pronoun = named.length === 1 ? 'it' : 'them';
+  return [
+    `the ${field} states ${named.join(', ')}: no cell of a cited result carries ${pronoun} and the question does not print ${pronoun}. Never count rows or compute in prose: query the figure itself (a COUNT for a count, the rate or share as a column), cite that query, and write the cell as it rounds; or leave the number out`,
+  ];
+}
+
+/** Every number the answer prints, in its text or its sample size, must be
+ * a cited cell or in the question. */
+function numberProblems(
+  answer: AnswerEnvelope,
+  executed: readonly ExecutedQuery[],
+  questionText: string,
+): string[] {
+  const cells = citedCellsOf(answer, executed);
+  return [
+    ...ungroundedProblemOf('answer', answer.answer, questionText, cells),
+    ...ungroundedProblemOf('sample size', answer.sampleSize, questionText, cells),
+  ];
+}
+
 type Backing = 'thick' | 'thin' | 'missing';
 
 /** How one cited result backs a ranked entry: by a row the guard accepted,
@@ -256,14 +320,17 @@ function rankedProblems(answer: AnswerEnvelope, executed: readonly ExecutedQuery
 
 /** The harness's checks on an answer: a query ran before an answer citing
  * nothing (not-in-data apart); every cited query ran this turn and
- * succeeded; every ranked group is a thick row of a cited result. */
+ * succeeded; every number in the answer is a cited cell or in the
+ * question; every ranked group is a thick row of a cited result. */
 export function checkAnswer(
   answer: AnswerEnvelope,
   executed: readonly ExecutedQuery[],
+  questionText: string,
 ): AnswerCheck {
   const problems = [
     ...noQueryProblems(answer, executed),
     ...evidenceProblems(answer, executed),
+    ...numberProblems(answer, executed, questionText),
     ...rankedProblems(answer, executed),
   ];
   return problems.length === 0 ? { ok: true } : { ok: false, problems };

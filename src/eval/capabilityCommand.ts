@@ -4,7 +4,12 @@ import { isDeepStrictEqual } from 'node:util';
 import { withDatasetDb, type DataDirArg } from '../agent/chatCommand.js';
 import { buildSystemPrompt } from '../agent/prompts.js';
 import type { LlmAdapter } from '../llm/adapter.js';
-import { renderCapabilityReport, runCapabilityEval, verdictOf } from './capability.js';
+import {
+  CAPABILITY_QUESTIONS,
+  renderCapabilityReport,
+  runCapabilityEval,
+  verdictOf,
+} from './capability.js';
 import {
   deriveReferences,
   loadReferences,
@@ -29,6 +34,8 @@ import type { CapabilityEvalOptions } from './capability.js';
 export interface CapabilityCommandOptions {
   readonly dataDirs: readonly DataDirArg[];
   readonly reportPath: string;
+  /** The numbers of the questions to ask; empty asks every one. */
+  readonly questionNumbers?: readonly number[];
   readonly adapter: LlmAdapter;
   readonly model: string;
   readonly print: (line: string) => void;
@@ -61,6 +68,13 @@ async function resolveReferences(
   return { ...set, source };
 }
 
+/** The fixed questions with these numbers, in their fixed order; every
+ * question when none is named. */
+function questionsOf(numbers: readonly number[]) {
+  if (numbers.length === 0) return CAPABILITY_QUESTIONS;
+  return CAPABILITY_QUESTIONS.filter((question) => numbers.includes(question.number));
+}
+
 /** Returns whether every question answered and every mechanical check passed. */
 export async function runCapabilityCommand(options: CapabilityCommandOptions): Promise<boolean> {
   await mkdir(path.dirname(options.reportPath), { recursive: true });
@@ -74,6 +88,7 @@ export async function runCapabilityCommand(options: CapabilityCommandOptions): P
       model: options.model,
       labels: options.dataDirs.map((arg) => arg.label),
       references,
+      questions: questionsOf(options.questionNumbers ?? []),
     });
   });
   await writeFile(options.reportPath, renderCapabilityReport(run), 'utf8');

@@ -2,6 +2,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runChatCommand, type DataDirArg } from './agent/chatCommand.js';
 import { runCapabilityCommand } from './eval/capabilityCommand.js';
+import { CAPABILITY_QUESTIONS } from './eval/capability.js';
 import { pinReferences } from './eval/pinReferences.js';
 import { loadScreenshots, resolveCaptureTarget } from './captures.js';
 import {
@@ -152,7 +153,7 @@ const USAGE = [
   '       node dist/cli.js ingest-web <captures-web/week-dir> [--data <data-dir>]',
   '       node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]',
   '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data; type why after an answer, exit to quit)',
-  '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (same --data default as chat)',
+  '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>] [--question <n>]...   (same --data default as chat; --question runs only those questions)',
   '       node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/references.json, the reference pins derived from that data)',
   '     fallback path (screenshots):',
   '       node dist/cli.js ingest <captures-dir> [--data <data-dir>] [--cache <cache-dir>]',
@@ -203,7 +204,12 @@ export type ParsedArgs =
       activeMin: number;
     }
   | { command: 'chat'; dataDirs: readonly DataDirArg[] }
-  | { command: 'eval-capability'; dataDirs: readonly DataDirArg[]; reportPath: string };
+  | {
+      command: 'eval-capability';
+      dataDirs: readonly DataDirArg[];
+      reportPath: string;
+      questionNumbers: readonly number[];
+    };
 
 /** The raw web captures (gitignored: uuids, addresses, map URLs). */
 const DEFAULT_CAPTURES_WEB_DIR = path.resolve('captures-web');
@@ -264,9 +270,21 @@ function parseChatArgs(rest: readonly string[]): ParsedArgs {
   return { command: 'chat', dataDirs: dataDirsOf(pairs.get('--data') ?? []) };
 }
 
-/** eval-capability accepts repeated --data and one --report. */
+/** A --question value: the number of one of the fixed questions. */
+function questionNumberOf(value: string): number {
+  const known = CAPABILITY_QUESTIONS.map((question) => question.number);
+  const range = `${String(known[0])}-${String(known.at(-1))}`;
+  if (!/^\d+$/.test(value) || !known.includes(Number(value))) {
+    throw new Error(`--question ${value}: no such question (${range})`);
+  }
+  return Number(value);
+}
+
+/** eval-capability accepts repeated --data, one --report and repeated
+ * --question (a subset of the fixed questions, to prove one fix on the
+ * question it is for with the fewest paid calls). */
 function parseEvalCapabilityArgs(rest: readonly string[]): ParsedArgs {
-  const pairs = pairsOf(rest, ['--data', '--report']);
+  const pairs = pairsOf(rest, ['--data', '--report', '--question']);
   const reports = pairs.get('--report') ?? [];
   if (reports.length > 1) throw new Error(USAGE);
   const [report] = reports;
@@ -283,6 +301,7 @@ function parseEvalCapabilityArgs(rest: readonly string[]): ParsedArgs {
     command: 'eval-capability',
     dataDirs: dataDirsOf(pairs.get('--data') ?? []),
     reportPath,
+    questionNumbers: (pairs.get('--question') ?? []).map(questionNumberOf),
   };
 }
 
@@ -528,6 +547,7 @@ async function main(argv: readonly string[]): Promise<number> {
       const pass = await runCapabilityCommand({
         dataDirs: args.dataDirs,
         reportPath: args.reportPath,
+        questionNumbers: args.questionNumbers,
         adapter: createAdapter(LLM_MODEL, process.env),
         model: LLM_MODEL,
         print: (line) => {

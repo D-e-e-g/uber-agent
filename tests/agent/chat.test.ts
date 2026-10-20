@@ -57,7 +57,7 @@ const BASE_ANSWER: AnswerEnvelope = {
   action: 'answer',
   answer: 'Brooklyn is where most runs end.',
   trust: 'solid',
-  sampleSize: '61 runs over 6 days',
+  sampleSize: 'every completed run',
   caveats: ['most zones are thin'],
   evidence: [],
   ranked: [],
@@ -146,7 +146,7 @@ function okGuarded(
 }
 
 function outcomeOf(answer: AnswerEnvelope, queries: readonly ExecutedQuery[]): TurnOutcome {
-  return { answer, queries, rejectedReplies: 0, truncatedReplies: 0 };
+  return { answer, queries, rejectedReplies: 0, rejections: [], truncatedReplies: 0 };
 }
 
 describe('runChat over the golden store', () => {
@@ -203,7 +203,7 @@ describe('runChat over the golden store', () => {
     expect(nonBlankLinesOf(output)).toEqual([
       'BANNER',
       '> Brooklyn is where most runs end.',
-      'Trust: solid - 61 runs over 6 days',
+      'Trust: solid - every completed run',
       '> ',
     ]);
     expect(output).not.toContain('Caveats:');
@@ -227,7 +227,7 @@ describe('runChat over the golden store', () => {
     // Assert: `why` cost no call; the details print after the second prompt
     expect(adapter.calls).toHaveLength(4);
     const lines = linesOf(output);
-    const trustAt = lines.findIndex((line) => line === 'Trust: solid - 61 runs over 6 days');
+    const trustAt = lines.findIndex((line) => line === 'Trust: solid - every completed run');
     expect(trustAt).toBeGreaterThan(-1);
     const details = lines.slice(trustAt + 1);
     expect(details[0]).toBe('> Caveats:');
@@ -304,7 +304,7 @@ describe('runChat over the golden store', () => {
     const lines = linesOf(output);
     const bannerLine = lines.findIndex((line) => line.endsWith(UNGROUNDED_LINE));
     expect(lines[bannerLine + 1]).toBe('Brooklyn is where most runs end.');
-    expect(lines[bannerLine + 2]).toBe('Trust: solid - 61 runs over 6 days');
+    expect(lines[bannerLine + 2]).toBe('Trust: solid - every completed run');
     expect(lines[bannerLine + 3]).toBe('> ');
     expect(output).not.toMatch(/^q\d+ /m);
     expect(output).not.toContain('Evidence:');
@@ -503,7 +503,7 @@ describe('renderAnswer', () => {
     expect(nonBlankLinesOf(rendered)).toEqual([
       'Line one.',
       'Line two.',
-      'Trust: solid - 61 runs over 6 days',
+      'Trust: solid - every completed run',
     ]);
   });
 
@@ -515,7 +515,7 @@ describe('renderAnswer', () => {
     expect(nonBlankLinesOf(rendered)).toEqual([
       UNGROUNDED_LINE,
       'Brooklyn is where most runs end.',
-      'Trust: solid - 61 runs over 6 days',
+      'Trust: solid - every completed run',
     ]);
     expect(rendered).not.toContain('Caveats');
     expect(rendered).not.toContain('Evidence');

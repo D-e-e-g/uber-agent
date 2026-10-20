@@ -5,7 +5,7 @@ import {
   numbersInText,
   ungroundedNumbers,
   type PrintedNumber,
-} from '../../src/eval/numbersInText.js';
+} from '../../src/agent/numbersInText.js';
 
 // Numbers in an answer (M5 Task 2, D4): every number the model prints must
 // be a number the driver can find - in a cited cell (as shown, or as cents

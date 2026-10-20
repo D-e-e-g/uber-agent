@@ -4,6 +4,7 @@ import {
   renderDetails,
   runTurn,
   TurnError,
+  type RejectedReply,
   type TurnOutcome,
 } from '../agent/chatLoop.js';
 import {
@@ -12,10 +13,9 @@ import {
   type ExecutedQuery,
   type Trust,
 } from '../agent/protocol.js';
-import type { QueryDb, SqlValue } from '../agent/queryDb.js';
-import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from '../agent/tables.js';
+import type { QueryDb } from '../agent/queryDb.js';
 import { LlmError, type AdapterMessage, type LlmAdapter } from '../llm/adapter.js';
-import { matchesCell, numbersInText, ungroundedNumbers } from './numbersInText.js';
+import { matchesCell, numbersInText } from '../agent/numbersInText.js';
 import {
   referenceOf,
   type QuestionReference,
@@ -36,14 +36,15 @@ import { citedOkQueries, trustProblems } from './trustCheck.js';
 //   so the answers are independent of one another.
 // - mechanical check: a pass/fail the harness decides from the turn alone,
 //   and that the turn loop does NOT already enforce, so each one measures
-//   the model's accepted answer and can fail (M5 D2): grounded, every
-//   printed number grounded in a cited cell or the question, the trust word
-//   honest against the cited rows and the question's expectation, caveats
-//   present, zone answers labelled by quality, and - over one data dir
-//   carrying its pins - the pinned reference facts carried (M5 Task 15). What
-//   the loop enforces
-//   (counts on aggregates, thin groups not ranked) is measured by the
-//   rejected-replies count instead. Process grading (confounders named,
+//   the model's accepted answer and can fail (M5 D2): grounded, the trust
+//   word honest against the cited rows and the question's expectation,
+//   caveats present, zone answers labelled by quality, and - over one data
+//   dir carrying its pins - the pinned reference facts carried (M5 Task
+//   15). What the loop enforces (counts on aggregates, thin groups not
+//   ranked, and since 2026-10-19 every printed number a cited cell or in
+//   the question) is measured by the rejected replies instead: their count
+//   on the Calls line and their reasons under "Rejected replies". Process
+//   grading (confounders named,
 //   active vs real shift kept apart) is the driver's, recorded in the
 //   transcript under his verdict.
 // - expected trust: the trust words a question allows where the honest word
@@ -166,12 +167,7 @@ export const CAPABILITY_QUESTIONS: readonly CapabilityQuestion[] = [
 ];
 
 export type CheckName =
-  | 'grounded'
-  | 'numbersGrounded'
-  | 'trustHonest'
-  | 'caveatsPresent'
-  | 'zoneQualityLabelled'
-  | 'referenceNumbers';
+  'grounded' | 'trustHonest' | 'caveatsPresent' | 'zoneQualityLabelled' | 'referenceNumbers';
 
 export interface CheckResult {
   readonly name: CheckName;
@@ -196,6 +192,8 @@ export interface QuestionRun {
   readonly calls: number;
   /** Replies cut at the cap and asked for again, answered or not. */
   readonly truncatedReplies: number;
+  /** Why each rejected reply was sent back, answered or not. */
+  readonly rejections: readonly RejectedReply[];
   readonly checks: readonly CheckResult[];
 }
 
@@ -247,43 +245,6 @@ function checkGrounded(outcome: TurnOutcome): CheckResult {
     name: 'grounded',
     pass: !isUngrounded(answer),
     detail: count > 0 ? `cites ${String(count)} evidence query ids` : 'no evidence query cited',
-  };
-}
-
-const COUNT_COLUMNS: ReadonlySet<string> = new Set([RUN_COUNT_COLUMN, DAY_COUNT_COLUMN]);
-
-/** The cells of the cited results, count columns (n, n_days) apart, so a
- * percentage is never grounded by a count. */
-function citedCellsOf(outcome: TurnOutcome): {
-  readonly values: readonly SqlValue[];
-  readonly counts: readonly SqlValue[];
-} {
-  const entries = citedOkQueries(outcome).flatMap((query) =>
-    query.result.rows.flatMap((row) => Object.entries(row)),
-  );
-  return {
-    values: entries.filter(([column]) => !COUNT_COLUMNS.has(column)).map(([, value]) => value),
-    counts: entries.filter(([column]) => COUNT_COLUMNS.has(column)).map(([, value]) => value),
-  };
-}
-
-/** Every number printed in the answer must be a cell of a cited result (as
- * shown, cents-to-dollars, or share-to-percent, at printed precision) or a
- * number the question printed. */
-function checkNumbersGrounded(outcome: TurnOutcome, question: CapabilityQuestion): CheckResult {
-  const cells = citedCellsOf(outcome);
-  const text = outcome.answer.answer;
-  const ungrounded = ungroundedNumbers(text, question.question, cells.values, cells.counts).map(
-    (number) => stripControlCharacters(number.raw),
-  );
-  const total = numbersInText(text).length;
-  return {
-    name: 'numbersGrounded',
-    pass: ungrounded.length === 0,
-    detail:
-      ungrounded.length === 0
-        ? `${String(total)} ${total === 1 ? 'number' : 'numbers'} in the answer, every one a cited cell or in the question`
-        : `numbers in the answer that no cited cell carries: ${ungrounded.join(', ')}`,
   };
 }
 
@@ -383,7 +344,6 @@ export function checkAnswerMechanically(
 ): readonly CheckResult[] {
   return [
     checkGrounded(outcome),
-    checkNumbersGrounded(outcome, question),
     checkTrustHonest(outcome, question),
     checkCaveatsPresent(outcome),
     checkZoneQualityLabelled(outcome),
@@ -435,6 +395,7 @@ async function askQuestion(
       failedTurnQueries: [],
       calls: counting.calls(),
       truncatedReplies: outcome.truncatedReplies,
+      rejections: outcome.rejections,
       checks: checkAnswerMechanically(outcome, question, options.references?.questions),
     };
   } catch (error: unknown) {
@@ -445,6 +406,7 @@ async function askQuestion(
       failedTurnQueries: error instanceof TurnError ? error.queries : [],
       calls: counting.calls(),
       truncatedReplies: error instanceof TurnError ? error.truncatedReplies : 0,
+      rejections: error instanceof TurnError ? error.rejections : [],
       checks: [],
     };
   }
@@ -530,6 +492,7 @@ function errorDetailsOf(run: QuestionRun): string[] {
   return [
     `Calls: ${String(run.calls)}${cutsSuffixOf(run)}`,
     ...queries,
+    ...rejectionLinesOf(run),
     '',
     '#### Error',
     '',
@@ -545,6 +508,21 @@ function cutsSuffixOf(run: QuestionRun): string {
     : `, replies cut at the cap: ${String(run.truncatedReplies)}`;
 }
 
+/** The rejected replies, one numbered line each with the problems the
+ * model was sent back with; nothing when none was rejected. */
+function rejectionLinesOf(run: QuestionRun): string[] {
+  if (run.rejections.length === 0) return [];
+  return [
+    '',
+    '#### Rejected replies',
+    '',
+    ...run.rejections.map(
+      (rejection, index) =>
+        `${String(index + 1)}. ${rejection.problems.map((problem) => stripControlCharacters(problem)).join('; ')}`,
+    ),
+  ];
+}
+
 function callsLineOf(run: QuestionRun, outcome: TurnOutcome): string {
   return `Calls: ${String(run.calls)}, rejected replies: ${String(outcome.rejectedReplies)}${cutsSuffixOf(run)}`;
 }
@@ -558,6 +536,7 @@ function outcomeDetailsOf(run: QuestionRun, outcome: TurnOutcome): string[] {
     '#### Queries',
     '',
     ...queries,
+    ...rejectionLinesOf(run),
     '',
     '#### Why',
     '',

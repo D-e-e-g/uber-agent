@@ -1,10 +1,14 @@
-import type { SqlValue } from '../agent/queryDb.js';
+import type { SqlValue } from './queryDb.js';
 
 // Numbers in an answer (M5 Task 2, D4): every number the model prints must
 // be a number the driver can find - in a cell of a cited result (as shown,
 // or as cents shown in dollars, at the precision printed) or in the question
 // itself. The model proposes the prose; the harness reads the numbers out of
-// it and decides. Pure functions, no database.
+// it and decides. Pure functions, no database. Enforced by the turn loop
+// (protocol's checkAnswer) since his ruling of 2026-10-19: as a prompt rule
+// alone it held on about half the passes (Q3 counted its own thin rows,
+// 33 zones, in two snapshot passes of three), and the eval's check only
+// reported the miss after the money was spent.
 //
 // Vocabulary
 // - printed number: one number as it appears in the text, with the decimals

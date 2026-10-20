@@ -48,11 +48,8 @@ const STARTED_AT = '2026-10-10T12:00:00.000Z';
 const ZONE_SQL =
   'SELECT dropoff_zone, COUNT(*) AS n FROM runs GROUP BY dropoff_zone ORDER BY n DESC';
 const COUNT_SQL = 'SELECT COUNT(*) AS n FROM runs';
-const RATE_SQL =
-  'SELECT AVG(total_cents * 60.0 / active_min) AS cents_per_hr, COUNT(*) AS n FROM runs';
 const CHECK_ORDER: readonly CheckName[] = [
   'grounded',
-  'numbersGrounded',
   'trustHonest',
   'caveatsPresent',
   'zoneQualityLabelled',
@@ -92,7 +89,7 @@ const BASE_ANSWER: AnswerEnvelope = {
   action: 'answer',
   answer: 'Brooklyn (borough-wide) wins.',
   trust: 'solid',
-  sampleSize: '61 runs over 6 days',
+  sampleSize: 'every completed run',
   caveats: ['one week of data'],
   evidence: ['q1'],
   ranked: [],
@@ -125,7 +122,7 @@ function executed(id: string, result: GuardedResult, sql = ZONE_SQL): ExecutedQu
 }
 
 function outcomeOf(answer: AnswerEnvelope, queries: readonly ExecutedQuery[]): TurnOutcome {
-  return { answer, queries, rejectedReplies: 0, truncatedReplies: 0 };
+  return { answer, queries, rejectedReplies: 0, rejections: [], truncatedReplies: 0 };
 }
 
 /** q1: a zone aggregate with one thick group (Brooklyn, 15) and one thin (Astoria, 4). */
@@ -282,21 +279,20 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
   });
 });
 
-describe('checkAnswerMechanically: the six checks on one finished turn', () => {
+describe('checkAnswerMechanically: the five checks on one finished turn', () => {
   /** A zone answer over ZONE_Q1, whose Astoria row is thin: honest trust is thin. */
   const GOOD = outcomeOf(
     answerOf({ trust: 'thin', evidence: ['q1'], ranked: [{ group: 'Brooklyn', n: 15 }] }),
     [ZONE_Q1],
   );
 
-  it('a fully good answer passes all six, in the fixed order: grounded, numbersGrounded, trustHonest, caveatsPresent, zoneQualityLabelled, referenceNumbers', () => {
+  it('a fully good answer passes all five, in the fixed order: grounded, trustHonest, caveatsPresent, zoneQualityLabelled, referenceNumbers', () => {
     // Act
     const checks = checkAnswerMechanically(GOOD, QUESTION_A, undefined);
 
     // Assert
     expect(namesOf(checks)).toEqual([
       'grounded',
-      'numbersGrounded',
       'trustHonest',
       'caveatsPresent',
       'zoneQualityLabelled',
@@ -305,7 +301,7 @@ describe('checkAnswerMechanically: the six checks on one finished turn', () => {
     expect(checks.every((check) => check.pass)).toBe(true);
   });
 
-  it('a failing answer still gets all six checks, in the same order', () => {
+  it('a failing answer still gets all five checks, in the same order', () => {
     // Arrange: ungrounded, no caveats
     const bad = outcomeOf(answerOf({ evidence: [], caveats: [] }), []);
 
@@ -330,64 +326,6 @@ describe('checkAnswerMechanically: the six checks on one finished turn', () => {
     // Assert
     expect(check.pass).toBe(false);
     expect(check.detail).toMatch(/evidence/i);
-  });
-
-  it('numbersGrounded passes a count the cited result carries, and says how many numbers it checked', () => {
-    // Act
-    const check = checkOf(
-      checkAnswerMechanically(
-        outcomeOf(answerOf({ answer: 'You logged 61 runs.' }), [COUNT_Q1]),
-        QUESTION_B,
-        undefined,
-      ),
-      'numbersGrounded',
-    );
-
-    // Assert
-    expect(check.pass).toBe(true);
-    expect(check.detail).toMatch(/\b1\b/);
-    expect(check.detail).toMatch(/number/i);
-  });
-
-  it('numbersGrounded fails a derived percentage no cell carries, naming it', () => {
-    // Act
-    const check = checkOf(
-      checkAnswerMechanically(
-        outcomeOf(answerOf({ answer: 'You logged 61 runs; about 6% were cancels.' }), [COUNT_Q1]),
-        QUESTION_B,
-        undefined,
-      ),
-      'numbersGrounded',
-    );
-
-    // Assert
-    expect(check.pass).toBe(false);
-    expect(check.detail).toContain('6%');
-    expect(check.detail).not.toContain('61');
-  });
-
-  it('numbersGrounded reads cents as dollars at printed precision and exempts a clock time and a number from the question', () => {
-    // Arrange: 3355.88 cents per hour, cited; "8 PM" is a clock time; "3" is in the question
-    const rate = executed('q1', okGuarded([{ cents_per_hr: 3355.88, n: 12 }], 'n'), RATE_SQL);
-    const question: CapabilityQuestion = {
-      number: 3,
-      title: 'Rate test',
-      question: 'What do my top 3 zones pay per hour?',
-      evalOnly: false,
-    };
-
-    // Act
-    const check = checkOf(
-      checkAnswerMechanically(
-        outcomeOf(answerOf({ answer: 'Your top 3 zones pay $33.56/hr after 8 PM.' }), [rate]),
-        question,
-        undefined,
-      ),
-      'numbersGrounded',
-    );
-
-    // Assert
-    expect(check.pass).toBe(true);
   });
 
   it('trustHonest fails solid over a cited result with a thin row, naming the query and the row', () => {
@@ -946,24 +884,42 @@ describe('runCapabilityEval over the golden store', () => {
     expect(renderCapabilityReport(run)).toContain(`q1 (25 rows, thin:`);
   });
 
-  it('a golden answer with one uncited number fails numbersGrounded and the run', async () => {
-    // Arrange: the count is 61; the answer says 62
+  it('an answer with one uncited number is refused by the turn, the corrected answer passes, and the transcript says why the first was sent back', async () => {
+    // Arrange: the count is 61; the first answer says 62, the second says 61
     const adapter = new ScriptedAdapter([
       queryReply(COUNT_SQL),
       answerReply({ answer: 'You logged 62 runs.', evidence: ['q1'], caveats: ['thin'] }),
+      answerReply({ answer: 'You logged 61 runs.', evidence: ['q1'], caveats: ['thin'] }),
     ]);
 
     // Act
     const run = await runCapabilityEval(evalOptions(adapter, { questions: [QUESTION_B] }));
+    const report = renderCapabilityReport(run);
 
-    // Assert: only the numbers check fails, and it names the number
-    const checks = run.questions[0]?.checks ?? [];
-    expect(checkOf(checks, 'numbersGrounded').pass).toBe(false);
-    expect(checkOf(checks, 'numbersGrounded').detail).toContain('62');
-    expect(checks.filter((check) => !check.pass).map((check) => check.name)).toEqual([
-      'numbersGrounded',
-    ]);
-    expect(run.pass).toBe(false);
+    // Assert: the harness, not the eval, caught the number; the pass is recorded with its cost
+    expect(run.pass).toBe(true);
+    const first = run.questions[0];
+    expect(first?.calls).toBe(3);
+    expect(first?.outcome?.rejectedReplies).toBe(1);
+    expect(report).toContain('Calls: 3, rejected replies: 1\n');
+    expect(report).toContain('#### Rejected replies\n\n1. the answer states "62"');
+  });
+
+  it('a turn that fails on three uncited numbers records every rejection reason under its error', async () => {
+    // Arrange
+    const wrong = answerReply({ answer: 'You logged 62 runs.', evidence: ['q1'] });
+    const adapter = new ScriptedAdapter([queryReply(COUNT_SQL), wrong, wrong, wrong]);
+
+    // Act
+    const run = await runCapabilityEval(evalOptions(adapter, { questions: [QUESTION_B] }));
+    const report = renderCapabilityReport(run);
+
+    // Assert
+    expect(run.questions[0]?.error?.kind).toBe('turn');
+    expect(run.questions[0]?.rejections).toHaveLength(3);
+    expect(report).toContain('#### Rejected replies\n\n1. the answer states "62"');
+    expect(report).toContain('\n3. the answer states "62"');
+    expect(report.indexOf('#### Rejected replies')).toBeLessThan(report.indexOf('#### Error'));
   });
 
   it('a golden zone answer with no quality word fails zoneQualityLabelled and the run', async () => {
@@ -1077,7 +1033,7 @@ describe('runCapabilityEval over the golden store', () => {
       // Assert: Q1's details
       const d1 = questionIn(details, 1);
       expect(d1).toContain('Calls: 2, rejected replies: 0');
-      expect(d1).toContain('Trust: thin - 61 runs over 6 days');
+      expect(d1).toContain('Trust: thin - every completed run');
       expect(d1).toContain('#### Queries');
       expect(d1.split('\n').some((line) => line.startsWith('q1 (25 rows, thin:'))).toBe(true);
       expect(d1).toContain('Thin groups (under 5 runs');

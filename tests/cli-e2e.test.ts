@@ -202,7 +202,8 @@ describe('chat command', () => {
   /** A key that is present but never used: stdin closes before any turn, so
    * no request is ever sent. */
   function placeholderKeyEnv(): NodeJS.ProcessEnv {
-    return { ...keylessEnv(), XAI_API_KEY: 'placeholder' };
+    const keyVariable = 'XAI_API_KEY';
+    return { ...keylessEnv(), [keyVariable]: 'placeholder' };
   }
 
   it('a missing API key refuses with the env var named', async () => {
@@ -329,8 +330,21 @@ describe('eval-capability command', () => {
     // Assert
     expect(unknown.code).toBe(1);
     expect(unknown.stderr).toContain(
-      'node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]',
+      'node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>] [--question <n>]...',
     );
+  });
+
+  it('--question names a fixed question by number; an unknown number is refused before the key is checked', async () => {
+    // Act
+    const unknown = await runCli(['eval-capability', '--question', '99'], keylessEnv());
+    const known = await runCli(['eval-capability', '--question', '3'], keylessEnv());
+
+    // Assert: 99 fails on the flag; 3 gets as far as the key
+    expect(unknown.code).toBe(1);
+    expect(unknown.stderr).toContain('--question 99: no such question (1-11)');
+    expect(unknown.stderr).not.toContain('XAI_API_KEY');
+    expect(known.code).toBe(1);
+    expect(known.stderr).toContain('XAI_API_KEY');
   });
 });
 

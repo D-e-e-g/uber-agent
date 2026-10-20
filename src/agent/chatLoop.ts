@@ -26,7 +26,10 @@ import { guardSampleSize } from './sampleSize.js';
 // Vocabulary
 // - rejected reply: a reply the harness would not act on - not an envelope,
 //   an answer that failed its checks, or a query past the budget. Each one
-//   costs an attempt; at the limit the turn fails loudly.
+//   costs an attempt; at the limit the turn fails loudly. Every rejection's
+//   problems are kept on the outcome (and on the error), so a transcript
+//   can say what the model was sent back for: the pass of 2026-10-17 lost
+//   that evidence to a bare count.
 // - executed query: a query reply within budget, run through the read-only
 //   database and the sample-size guard. A failing query is still executed:
 //   its failure goes back as the tool result and costs no attempt.
@@ -74,10 +77,17 @@ export interface TurnOptions {
   readonly firstQueryNumber?: number;
 }
 
+/** Why one reply was rejected: the problems the model was sent back with. */
+export interface RejectedReply {
+  readonly problems: readonly string[];
+}
+
 export interface TurnOutcome {
   readonly answer: AnswerEnvelope;
   readonly queries: readonly ExecutedQuery[];
   readonly rejectedReplies: number;
+  /** The rejections in order, one per rejected reply. */
+  readonly rejections: readonly RejectedReply[];
   /** Replies the provider cut at its cap and the turn asked for again. */
   readonly truncatedReplies: number;
 }
@@ -95,19 +105,22 @@ export class TurnError extends Error {
   readonly queries: readonly ExecutedQuery[];
   /** Replies cut at the cap and asked for again before the turn failed. */
   readonly truncatedReplies: number;
+  /** Every rejection of the turn, in order; `problems` is the last one's. */
+  readonly rejections: readonly RejectedReply[];
 
   constructor(
-    attempts: number,
-    problems: readonly string[],
+    rejections: readonly RejectedReply[],
     queries: readonly ExecutedQuery[],
     truncatedReplies = 0,
   ) {
-    super(`no accepted answer after ${String(attempts)} attempts: ${problems.join('; ')}`);
+    const problems = rejections.at(-1)?.problems ?? [];
+    super(`no accepted answer after ${String(rejections.length)} attempts: ${problems.join('; ')}`);
     this.name = 'TurnError';
-    this.attempts = attempts;
+    this.attempts = rejections.length;
     this.problems = problems;
     this.queries = queries;
     this.truncatedReplies = truncatedReplies;
+    this.rejections = rejections;
   }
 }
 
@@ -120,9 +133,8 @@ type Verdict =
 interface TurnState {
   readonly messages: readonly AdapterMessage[];
   readonly queries: readonly ExecutedQuery[];
-  readonly rejected: number;
+  readonly rejections: readonly RejectedReply[];
   readonly truncated: number;
-  readonly lastProblems: readonly string[];
 }
 
 function isCutReply(error: unknown): boolean {
@@ -148,7 +160,7 @@ function judgeReply(reply: string, state: TurnState, options: TurnOptions): Verd
   const parsed = parseReply(reply);
   if (!parsed.ok) return { kind: 'rejected', problems: parsed.problems };
   if (parsed.reply.action === 'answer') {
-    const check = checkAnswer(parsed.reply, state.queries);
+    const check = checkAnswer(parsed.reply, state.queries, options.question);
     return check.ok
       ? { kind: 'answer', answer: parsed.reply }
       : { kind: 'rejected', problems: check.problems };
@@ -191,8 +203,7 @@ function advance(
       assistant,
       { role: 'user', text: buildRetryFeedback(verdict.problems) },
     ],
-    rejected: state.rejected + 1,
-    lastProblems: verdict.problems,
+    rejections: [...state.rejections, { problems: verdict.problems }],
   };
 }
 
@@ -203,11 +214,10 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
   let state: TurnState = {
     messages: [...options.history, { role: 'user', text: options.question }],
     queries: [],
-    rejected: 0,
+    rejections: [],
     truncated: 0,
-    lastProblems: [],
   };
-  while (state.rejected < maxAttempts) {
+  while (state.rejections.length < maxAttempts) {
     const { reply, cuts } = await completeWithCapRetry(options, state.messages);
     state = { ...state, truncated: state.truncated + cuts };
     const verdict = judgeReply(reply, state, options);
@@ -215,13 +225,14 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
       return {
         answer: verdict.answer,
         queries: state.queries,
-        rejectedReplies: state.rejected,
+        rejectedReplies: state.rejections.length,
+        rejections: state.rejections,
         truncatedReplies: state.truncated,
       };
     }
     state = advance(state, reply, verdict);
   }
-  throw new TurnError(state.rejected, state.lastProblems, state.queries, state.truncated);
+  throw new TurnError(state.rejections, state.queries, state.truncated);
 }
 
 // --- rendering ---
