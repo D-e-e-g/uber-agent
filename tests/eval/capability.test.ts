@@ -903,6 +903,7 @@ describe('runCapabilityEval over the golden store', () => {
     expect(first?.outcome?.rejectedReplies).toBe(1);
     expect(report).toContain('Calls: 3, rejected replies: 1\n');
     expect(report).toContain('#### Rejected replies\n\n1. the answer states "62"');
+    expect(report).toContain('   ```text\n   {"action":"answer","answer":"You logged 62 runs."');
   });
 
   it('a turn that fails on three uncited numbers records every rejection reason under its error', async () => {

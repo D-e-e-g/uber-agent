@@ -4,6 +4,7 @@ import { ungroundedNumbers } from './numbersInText.js';
 import type { SqlValue } from './queryDb.js';
 import type { GuardedResult } from './sampleSize.js';
 import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from './tables.js';
+import { BREAK_GAP_MIN } from './waitRule.js';
 
 // The tool protocol (D2): the model replies with one JSON envelope per turn,
 // either a query for the harness to run or an answer for the driver, and the
@@ -28,7 +29,11 @@ import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from './tables.js';
 //   count the model made by counting rows, a rate it rounded, a share it
 //   computed: refused, with the numbers named, so the model queries the
 //   figure and cites it, or leaves it out (his ruling of 2026-10-19: the
-//   prompt rule alone held on about half the passes).
+//   prompt rule alone held on about half the passes). The one number the
+//   rules themselves hand the model, the wait rule's break cutoff, is
+//   given: naming the cutoff is not a claim about the data (the fourth
+//   snapshot pass refused Q8 three times over it). The thin thresholds are
+//   not given: the prompt keeps them out of the answer.
 // - ranked entry: `{ group, n }`. The group is the value of the FIRST column
 //   that is not the count column in some row of a cited result, and n is
 //   that row's count (driver ruling 2026-10-10). A row the guard marked
@@ -241,6 +246,10 @@ export function citedCellsOf(
   };
 }
 
+/** The rule constants the system prompt hands the model, so an answer may
+ * name them without a cell: the wait rule's break cutoff in minutes. */
+const GIVEN_NUMBERS: readonly number[] = [BREAK_GAP_MIN];
+
 /** The numbers of one field (the answer text, or the sample size the
  * driver reads on the trust line) that no cited cell carries and the
  * question does not print, as one problem naming them; [] when none. */
@@ -250,7 +259,13 @@ function ungroundedProblemOf(
   questionText: string,
   cells: CitedCells,
 ): string[] {
-  const ungrounded = ungroundedNumbers(text, questionText, cells.values, cells.counts);
+  const ungrounded = ungroundedNumbers(
+    text,
+    questionText,
+    cells.values,
+    cells.counts,
+    GIVEN_NUMBERS,
+  );
   const named = [...new Set(ungrounded.map((number) => `"${quoteModelText(number.raw)}"`))];
   if (named.length === 0) return [];
   const pronoun = named.length === 1 ? 'it' : 'them';

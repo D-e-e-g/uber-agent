@@ -15,6 +15,7 @@ import {
   type ExecutedQuery,
 } from '../../src/agent/protocol.js';
 import { CAP_RETRIES, runTurn, TurnError, type TurnOptions } from '../../src/agent/chatLoop.js';
+import { BREAK_GAP_MIN } from '../../src/agent/waitRule.js';
 
 // The tool protocol (M4 Task 7, plan D2): the model proposes, the harness
 // decides. Every model reply is one JSON envelope - a `query` (one SQL
@@ -410,6 +411,21 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
     expect(problemsOf(refused)).toHaveLength(1);
     expect(problemsOf(refused)[0]).toMatch(/the sample size states "33"/);
     expect(checkAnswerFor(cited, [ZONE_Q1])).toEqual({ ok: true });
+  });
+
+  it("the wait rule's break cutoff may be named without a cell (Q8 of the fourth snapshot pass); a minute figure near it may not", () => {
+    // Arrange: the wait query cites no 60; the cutoff is the system prompt's own constant
+    const waits = executed('q1', okGuarded([{ dropoff_zone: 'Hollis', n: 7, avg_wait: 8.1 }], 'n'));
+    const namesRule = answerOf({
+      answer: 'Hollis leaves you waiting 8.1 minutes.',
+      sampleSize: `7 waits; gaps over ${String(BREAK_GAP_MIN)} minutes left out`,
+      evidence: ['q1'],
+    });
+    const claims = answerOf({ ...namesRule, sampleSize: '7 waits; gaps over 61 minutes left out' });
+
+    // Act + Assert
+    expect(checkAnswerFor(namesRule, [waits])).toEqual({ ok: true });
+    expect(problemsOf(checkAnswerFor(claims, [waits]))[0]).toMatch(/states "61"/);
   });
 
   it('a rate rounded to the dime is refused; the cell to the cent is accepted (Q2 of the first snapshot pass)', () => {
@@ -1001,6 +1017,8 @@ describe('runTurn', () => {
     expect(outcome.rejectedReplies).toBe(2);
     expect(outcome.rejections).toHaveLength(2);
     expect(outcome.rejections[0]?.problems[0]).toMatch(/JSON/i);
+    expect(outcome.rejections[0]?.reply).toBe('not json');
+    expect(outcome.rejections[1]?.reply).toContain(thinZones);
     expect(outcome.rejections[1]?.problems).toHaveLength(1);
     expect(outcome.rejections[1]?.problems[0]).toContain(`states "${thinZones}"`);
     expect(outcome.queries.map((query) => query.id)).toEqual(['q1', 'q2']);

@@ -167,14 +167,20 @@ function withoutLabels(text: string, labels: readonly string[]): string {
 /** The printed numbers of the answer that neither the question prints nor
  * any numeric cell of the cited results matches, in printed order. A
  * percentage is never grounded by a count cell (n, n_days): "6%" over six
- * days is a derived figure, not the count. */
+ * days is a derived figure, not the count. `givenNumbers` are the rule
+ * constants the system prompt hands the model (the break cutoff of the
+ * wait rule): naming a rule is not a claim about the data. */
 export function ungroundedNumbers(
   answerText: string,
   questionText: string,
   cells: readonly SqlValue[],
   countCells: readonly SqlValue[] = [],
+  givenNumbers: readonly number[] = [],
 ): readonly PrintedNumber[] {
-  const questionValues = new Set(numbersInText(questionText).map((number) => number.value));
+  const questionValues = new Set([
+    ...numbersInText(questionText).map((number) => number.value),
+    ...givenNumbers,
+  ]);
   const valueCells = numericCellsOf(cells);
   const allCells = [...valueCells, ...numericCellsOf(countCells)];
   const labels = labelCellsOf([...cells, ...countCells]);

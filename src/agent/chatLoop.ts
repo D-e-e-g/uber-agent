@@ -77,9 +77,23 @@ export interface TurnOptions {
   readonly firstQueryNumber?: number;
 }
 
-/** Why one reply was rejected: the problems the model was sent back with. */
+/** The most of a rejected reply the record keeps, so a transcript shows
+ * what the model wrote without carrying a runaway. */
+export const MAX_REJECTED_REPLY_CHARS = 400;
+
+/** Why one reply was rejected: the problems the model was sent back with,
+ * and the reply itself (control characters stripped, cut at
+ * MAX_REJECTED_REPLY_CHARS), so the evidence of a miss is never lost. */
 export interface RejectedReply {
   readonly problems: readonly string[];
+  readonly reply: string;
+}
+
+function recordedReplyOf(reply: string): string {
+  const clean = stripControlCharacters(reply, true);
+  return clean.length > MAX_REJECTED_REPLY_CHARS
+    ? `${clean.slice(0, MAX_REJECTED_REPLY_CHARS)}...`
+    : clean;
 }
 
 export interface TurnOutcome {
@@ -203,7 +217,10 @@ function advance(
       assistant,
       { role: 'user', text: buildRetryFeedback(verdict.problems) },
     ],
-    rejections: [...state.rejections, { problems: verdict.problems }],
+    rejections: [
+      ...state.rejections,
+      { problems: verdict.problems, reply: recordedReplyOf(reply) },
+    ],
   };
 }
 

@@ -516,10 +516,21 @@ function rejectionLinesOf(run: QuestionRun): string[] {
     '',
     '#### Rejected replies',
     '',
-    ...run.rejections.map(
-      (rejection, index) =>
-        `${String(index + 1)}. ${rejection.problems.map((problem) => stripControlCharacters(problem)).join('; ')}`,
-    ),
+    ...run.rejections.flatMap((rejection, index) => [
+      `${String(index + 1)}. ${rejection.problems.map((problem) => stripControlCharacters(problem)).join('; ')}`,
+      ...rejectedReplyLinesOf(rejection.reply),
+    ]),
+  ];
+}
+
+/** The rejected reply itself, indented under its problems, one line per
+ * line of the reply (fenced, so a reply cannot break the transcript). */
+function rejectedReplyLinesOf(reply: string): string[] {
+  return [
+    '',
+    '   ```text',
+    ...reply.split('\n').map((line) => `   ${line.replaceAll('```', '` ` `')}`),
+    '   ```',
   ];
 }
 
