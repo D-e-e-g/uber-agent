@@ -164,27 +164,32 @@ function withoutLabels(text: string, labels: readonly string[]): string {
   return labels.reduce((kept, label) => kept.replaceAll(label, ' '), text);
 }
 
+/** The spans of the answer that name a rule the system prompt handed the
+ * model, each removed before the numbers are read. */
+function withoutGivenSpans(text: string, givenSpans: readonly RegExp[]): string {
+  return givenSpans.reduce((kept, span) => kept.replaceAll(span, ' '), text);
+}
+
 /** The printed numbers of the answer that neither the question prints nor
  * any numeric cell of the cited results matches, in printed order. A
  * percentage is never grounded by a count cell (n, n_days): "6%" over six
- * days is a derived figure, not the count. `givenNumbers` are the rule
- * constants the system prompt hands the model (the break cutoff of the
- * wait rule): naming a rule is not a claim about the data. */
+ * days is a derived figure, not the count. `givenSpans` are the rule
+ * constants the system prompt hands the model, bound to their unit (the
+ * wait rule's "60 minutes"): naming a rule is not a claim about the data,
+ * while the bare value is ($60 an hour is still a figure to ground). */
 export function ungroundedNumbers(
   answerText: string,
   questionText: string,
   cells: readonly SqlValue[],
   countCells: readonly SqlValue[] = [],
-  givenNumbers: readonly number[] = [],
+  givenSpans: readonly RegExp[] = [],
 ): readonly PrintedNumber[] {
-  const questionValues = new Set([
-    ...numbersInText(questionText).map((number) => number.value),
-    ...givenNumbers,
-  ]);
+  const questionValues = new Set(numbersInText(questionText).map((number) => number.value));
   const valueCells = numericCellsOf(cells);
   const allCells = [...valueCells, ...numericCellsOf(countCells)];
   const labels = labelCellsOf([...cells, ...countCells]);
-  return numbersInText(withoutLabels(answerText, labels)).filter((printed) => {
+  const read = withoutGivenSpans(withoutLabels(answerText, labels), givenSpans);
+  return numbersInText(read).filter((printed) => {
     const grounding = isPercent(printed) ? valueCells : allCells;
     return (
       !questionValues.has(printed.value) && !grounding.some((cell) => matchesCell(printed, cell))

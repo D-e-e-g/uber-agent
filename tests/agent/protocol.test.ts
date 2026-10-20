@@ -14,7 +14,13 @@ import {
   type AnswerEnvelope,
   type ExecutedQuery,
 } from '../../src/agent/protocol.js';
-import { CAP_RETRIES, runTurn, TurnError, type TurnOptions } from '../../src/agent/chatLoop.js';
+import {
+  CAP_RETRIES,
+  MAX_REJECTED_REPLY_CHARS,
+  runTurn,
+  TurnError,
+  type TurnOptions,
+} from '../../src/agent/chatLoop.js';
 import { BREAK_GAP_MIN } from '../../src/agent/waitRule.js';
 
 // The tool protocol (M4 Task 7, plan D2): the model proposes, the harness
@@ -183,13 +189,20 @@ describe('parseReply', () => {
     expect(parsed).toEqual({ ok: true, reply: answer });
   });
 
-  it('refuses text that is not JSON with a problem naming JSON', () => {
+  it("refuses text that is not JSON with a problem naming JSON and the parser's reason", () => {
     // Act
-    const parsed = parseReply('not json at all');
+    const prose = parseReply('<invoke name="query">SELECT 1</invoke>');
+    const twoObjects = parseReply(
+      '{"action":"query","sql":"SELECT 1"}\n{"action":"query","sql":"SELECT 2"}',
+    );
 
     // Assert
-    expect(parsed.ok).toBe(false);
-    expect(parsed.ok ? [] : parsed.problems).toEqual([expect.stringMatching(/JSON/)]);
+    expect(prose.ok).toBe(false);
+    expect(problemsOf(prose)[0]).toMatch(/^reply is not one JSON object \(.+\)$/);
+    expect(twoObjects.ok).toBe(false);
+    expect(problemsOf(twoObjects)[0]).toMatch(
+      /not one JSON object \(.*(?:position|after JSON).*\)/,
+    );
   });
 
   it('refuses an answer missing its fields, naming each missing field', () => {
@@ -423,9 +436,12 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
     });
     const claims = answerOf({ ...namesRule, sampleSize: '7 waits; gaps over 61 minutes left out' });
 
+    const bareValue = answerOf({ ...namesRule, answer: 'Hollis pays about $60 an hour.' });
+
     // Act + Assert
     expect(checkAnswerFor(namesRule, [waits])).toEqual({ ok: true });
     expect(problemsOf(checkAnswerFor(claims, [waits]))[0]).toMatch(/states "61"/);
+    expect(problemsOf(checkAnswerFor(bareValue, [waits]))[0]).toMatch(/states "\$60"/);
   });
 
   it('a rate rounded to the dime is refused; the cell to the cent is accepted (Q2 of the first snapshot pass)', () => {
@@ -1023,6 +1039,21 @@ describe('runTurn', () => {
     expect(outcome.rejections[1]?.problems[0]).toContain(`states "${thinZones}"`);
     expect(outcome.queries.map((query) => query.id)).toEqual(['q1', 'q2']);
     expect(lastText(callMessages(adapter, 3))).toContain(`states "${thinZones}"`);
+  });
+
+  it('a rejected reply is recorded with its control characters stripped, its newlines kept, and cut at the record limit', async () => {
+    // Arrange: a two-line reply with a bell character, then a reply past the limit, then the turn fails
+    const twoLines = 'line1\u0007\nline2';
+    const long = 'x'.repeat(MAX_REJECTED_REPLY_CHARS + 50);
+    const adapter = new ScriptedAdapter([twoLines, long, 'nope']);
+
+    // Act
+    const error = await turnErrorOf(runTurn(turn(adapter)));
+
+    // Assert
+    expect(error.rejections[0]?.reply).toBe('line1\nline2');
+    expect(error.rejections[1]?.reply).toHaveLength(MAX_REJECTED_REPLY_CHARS + 3);
+    expect(error.rejections[1]?.reply.endsWith('...')).toBe(true);
   });
 
   it('feeds a failed query back as its result without counting it as a rejected reply', async () => {

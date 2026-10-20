@@ -4,6 +4,7 @@ import { LlmError, type AdapterMessage, type LlmAdapter } from '../llm/adapter.j
 import {
   MAX_QUERIES_PER_TURN,
   MAX_REPLY_ATTEMPTS,
+  boundedModelText,
   buildRetryFeedback,
   checkAnswer,
   isUngrounded,
@@ -90,10 +91,7 @@ export interface RejectedReply {
 }
 
 function recordedReplyOf(reply: string): string {
-  const clean = stripControlCharacters(reply, true);
-  return clean.length > MAX_REJECTED_REPLY_CHARS
-    ? `${clean.slice(0, MAX_REJECTED_REPLY_CHARS)}...`
-    : clean;
+  return boundedModelText(reply, MAX_REJECTED_REPLY_CHARS, true);
 }
 
 export interface TurnOutcome {

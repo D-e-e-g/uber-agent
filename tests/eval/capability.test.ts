@@ -906,6 +906,23 @@ describe('runCapabilityEval over the golden store', () => {
     expect(report).toContain('   ```text\n   {"action":"answer","answer":"You logged 62 runs."');
   });
 
+  it('a rejected reply carrying a fence is printed inside its own fence with the fence spaced out, and the next item follows the closing fence', async () => {
+    // Arrange: two objects in one ```json fence (refused as not one object), then a bare bad reply, then the good answer
+    const fencedPair =
+      '```json\n{"action":"query","sql":"SELECT 1"}\n{"action":"query","sql":"SELECT 2"}\n```';
+    const adapter = new ScriptedAdapter([fencedPair, 'nope', ...Q_B_REPLIES]);
+
+    // Act
+    const run = await runCapabilityEval(evalOptions(adapter, { questions: [QUESTION_B] }));
+    const report = renderCapabilityReport(run);
+
+    // Assert
+    expect(run.pass).toBe(true);
+    expect(report).toContain('   ```text\n   ` ` `json\n   {"action":"query","sql":"SELECT 1"}');
+    expect(report).not.toMatch(/^ {3}```json/m);
+    expect(report).toMatch(/^ {3}```\n2\. reply is not one JSON object/m);
+  });
+
   it('a turn that fails on three uncited numbers records every rejection reason under its error', async () => {
     // Arrange
     const wrong = answerReply({ answer: 'You logged 62 runs.', evidence: ['q1'] });

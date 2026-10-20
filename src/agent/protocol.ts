@@ -31,9 +31,10 @@ import { BREAK_GAP_MIN } from './waitRule.js';
 //   figure and cites it, or leaves it out (his ruling of 2026-10-19: the
 //   prompt rule alone held on about half the passes). The one number the
 //   rules themselves hand the model, the wait rule's break cutoff, is
-//   given: naming the cutoff is not a claim about the data (the fourth
-//   snapshot pass refused Q8 three times over it). The thin thresholds are
-//   not given: the prompt keeps them out of the answer.
+//   given with its unit ("60 minutes"): naming the cutoff is not a claim
+//   about the data (the fourth snapshot pass refused Q8 three times over
+//   it), while a bare 60 ($60 an hour, 60 runs) still is. The thin
+//   thresholds are not given: the prompt keeps them out of the answer.
 // - ranked entry: `{ group, n }`. The group is the value of the FIRST column
 //   that is not the count column in some row of a cited result, and n is
 //   that row's count (driver ruling 2026-10-10). A row the guard marked
@@ -129,25 +130,33 @@ function jsonCandidatesOf(text: string): string[] {
   );
 }
 
-function parseJsonObject(text: string): Record<string, unknown> | null {
+type JsonObjectParse =
+  { readonly object: Record<string, unknown> } | { readonly object: null; readonly reason: string };
+
+/** One candidate parsed, or why it is not a JSON object (the parser's own
+ * message, which names the position, so a transcript tells prose from two
+ * objects from one broken one). */
+function parseJsonObject(text: string): JsonObjectParse {
   try {
     const value: unknown = JSON.parse(text);
     return value !== null && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
+      ? { object: value as Record<string, unknown> }
+      : { object: null, reason: 'the JSON is not an object' };
+  } catch (error: unknown) {
+    return { object: null, reason: error instanceof Error ? error.message : String(error) };
   }
 }
 
 /** Tolerant: bare JSON, a ```json fence, or prose around one object. Two
  * objects in one reply are refused, never "the first one". */
 export function parseReply(text: string): ParsedReply {
-  const object =
-    jsonCandidatesOf(text)
-      .map(parseJsonObject)
-      .find((c) => c !== null) ?? null;
-  if (object === null) return { ok: false, problems: ['reply is not one JSON object'] };
+  const parses = jsonCandidatesOf(text).map(parseJsonObject);
+  const object = parses.find((parse) => parse.object !== null)?.object ?? null;
+  if (object === null) {
+    const reasons = parses.flatMap((parse) => (parse.object === null ? [parse.reason] : []));
+    const reason = reasons.at(-1) ?? 'no text';
+    return { ok: false, problems: [`reply is not one JSON object (${quoteModelText(reason)})`] };
+  }
   const parsed = ModelReplySchema.safeParse(object);
   if (!parsed.success) return { ok: false, problems: listZodIssues(parsed.error) };
   return { ok: true, reply: parsed.data };
@@ -178,13 +187,17 @@ export function stripControlCharacters(text: string, keepNewlines = false): stri
   return kept.map((part) => part.replace(CONTROL_CHARACTER_PATTERN, '')).join('\n');
 }
 
-/** Model-written text quoted back into a message: cleaned and bounded, so
- * a hostile value cannot flood the feedback either. */
+/** Model-written text made safe and bounded: control characters stripped
+ * (newlines kept only when asked), cut at `max` characters with an
+ * ellipsis, so a hostile or runaway value cannot flood what it lands in. */
+export function boundedModelText(text: string, max: number, keepNewlines = false): string {
+  const clean = stripControlCharacters(text, keepNewlines);
+  return clean.length > max ? `${clean.slice(0, max)}...` : clean;
+}
+
+/** Model-written text quoted back into a message. */
 function quoteModelText(text: string): string {
-  const clean = stripControlCharacters(text);
-  return clean.length > MAX_QUOTED_MODEL_TEXT
-    ? `${clean.slice(0, MAX_QUOTED_MODEL_TEXT)}...`
-    : clean;
+  return boundedModelText(text, MAX_QUOTED_MODEL_TEXT);
 }
 
 /** A group value as JSON, so null, 17 and "17" stay distinguishable. */
@@ -246,9 +259,12 @@ export function citedCellsOf(
   };
 }
 
-/** The rule constants the system prompt hands the model, so an answer may
- * name them without a cell: the wait rule's break cutoff in minutes. */
-const GIVEN_NUMBERS: readonly number[] = [BREAK_GAP_MIN];
+/** The rule constants the system prompt hands the model, bound to their
+ * unit, so an answer may name them without a cell: the wait rule's break
+ * cutoff in minutes. */
+const GIVEN_SPANS: readonly RegExp[] = [
+  new RegExp(String.raw`\b${String(BREAK_GAP_MIN)}[\s-]?(?:min|mins|minutes?)\b`, 'gi'),
+];
 
 /** The numbers of one field (the answer text, or the sample size the
  * driver reads on the trust line) that no cited cell carries and the
@@ -259,13 +275,7 @@ function ungroundedProblemOf(
   questionText: string,
   cells: CitedCells,
 ): string[] {
-  const ungrounded = ungroundedNumbers(
-    text,
-    questionText,
-    cells.values,
-    cells.counts,
-    GIVEN_NUMBERS,
-  );
+  const ungrounded = ungroundedNumbers(text, questionText, cells.values, cells.counts, GIVEN_SPANS);
   const named = [...new Set(ungrounded.map((number) => `"${quoteModelText(number.raw)}"`))];
   if (named.length === 0) return [];
   const pronoun = named.length === 1 ? 'it' : 'them';

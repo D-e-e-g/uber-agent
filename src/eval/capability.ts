@@ -523,15 +523,11 @@ function rejectionLinesOf(run: QuestionRun): string[] {
   ];
 }
 
-/** The rejected reply itself, indented under its problems, one line per
- * line of the reply (fenced, so a reply cannot break the transcript). */
+/** The rejected reply itself, fenced and indented under its problems so
+ * it stays inside the list item and cannot break the transcript. */
 function rejectedReplyLinesOf(reply: string): string[] {
-  return [
-    '',
-    '   ```text',
-    ...reply.split('\n').map((line) => `   ${line.replaceAll('```', '` ` `')}`),
-    '   ```',
-  ];
+  const fenced = fencedText(reply).join('\n').split('\n');
+  return ['', ...fenced.map((line) => `   ${line}`)];
 }
 
 function callsLineOf(run: QuestionRun, outcome: TurnOutcome): string {
