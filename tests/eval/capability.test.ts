@@ -6,7 +6,8 @@ import {
   type ScriptedToolCall,
 } from '../agent/scriptedAdapter.js';
 import { loadGoldenSource } from '../agent/goldenSource.js';
-import { LlmError, type LlmAdapter } from '../../src/llm/adapter.js';
+import { LlmError, type LlmAdapter, type ModelCallRecord } from '../../src/llm/adapter.js';
+import { InvalidCapFallbackError } from '../../src/llm/anthropic.js';
 import { buildDataset } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
 import type { GuardedResult } from '../../src/agent/sampleSize.js';
@@ -127,7 +128,14 @@ function executed(id: string, result: GuardedResult, sql = ZONE_SQL): ExecutedQu
 }
 
 function outcomeOf(answer: AnswerEnvelope, queries: readonly ExecutedQuery[]): TurnOutcome {
-  return { answer, queries, rejectedReplies: 0, rejections: [], truncatedReplies: 0 };
+  return {
+    answer,
+    queries,
+    rejectedReplies: 0,
+    rejections: [],
+    truncatedReplies: 0,
+    modelCalls: [],
+  };
 }
 
 /** q1: a zone aggregate with one thick group (Brooklyn, 15) and one thin (Astoria, 4). */
@@ -1218,5 +1226,152 @@ describe('runCapabilityEval over the golden store', () => {
       expect(header).toContain('2 of 2 practical questions passed');
       expect(header).toContain('Trick question: FAIL');
     });
+  });
+
+  const RECORDED: ModelCallRecord = {
+    stopReason: 'tool_use',
+    stopDetails: null,
+    inputTokens: 10,
+    outputTokens: 20,
+    thinkingTokens: 15,
+    thinking: 'count the runs first',
+  };
+
+  it('records each model call: thinking, stop_reason, usage, and the query rows or the error', async () => {
+    // Arrange: a failing query, then the count, then the answer. Each reply carries a record.
+    const scripted = new ScriptedAdapter([
+      queryReply('SELECT nope FROM runs'),
+      queryReply(COUNT_SQL),
+      answerReply({ answer: 'You logged 61 runs.', evidence: ['q2'], caveats: ['thin'] }),
+    ]);
+    const records: readonly ModelCallRecord[] = [
+      { ...RECORDED, thinking: 'this column may not exist' },
+      RECORDED,
+      {
+        stopReason: 'end_turn',
+        stopDetails: null,
+        inputTokens: 30,
+        outputTokens: 40,
+        thinkingTokens: 5,
+        thinking: '61 is the cell',
+      },
+    ];
+    let index = 0;
+    const adapter: LlmAdapter = {
+      complete: (system, messages) => scripted.complete(system, messages),
+      completeWithTools: async (system, messages, request) => {
+        const completion = await scripted.completeWithTools(system, messages, request);
+        const record = records[index];
+        index += 1;
+        return record === undefined ? completion : { ...completion, record };
+      },
+    };
+
+    // Act
+    const run = await runCapabilityEval(evalOptions(adapter, { questions: [QUESTION_B] }));
+    const report = renderCapabilityReport(run);
+
+    // Assert
+    expect(run.pass).toBe(true);
+    expect(report).toContain('##### Call 1: query');
+    expect(report).toContain('stop_reason: tool_use');
+    expect(report).toContain('usage: input_tokens=10 output_tokens=20 thinking_tokens=15');
+    expect(report).toContain('this column may not exist');
+    expect(report).toContain('query q1: SELECT nope FROM runs');
+    expect(report).toContain('error: no such column: nope');
+    expect(report).toContain('##### Call 2: query');
+    expect(report).toContain('count the runs first');
+    expect(report).toContain('"n": 61');
+    expect(report).toContain('##### Call 3: answer');
+    expect(report).toContain('stop_reason: end_turn');
+    expect(report).toContain('thinking_tokens=5');
+    expect(report).toContain('61 is the cell');
+    expect(report).toContain('answer: accepted');
+  });
+
+  it("a malformed reply keeps its record in the transcript, with the thinking and the adapter's reason", async () => {
+    // Arrange: the adapter could not read the reply as one tool call, but the provider returned it
+    const adapter: LlmAdapter = {
+      complete: () => Promise.reject(new Error('not the text path')),
+      completeWithTools: () =>
+        Promise.reject(
+          new LlmError(
+            'malformed_response',
+            'model returned 2 tool calls in one reply; one was asked for',
+            { ...RECORDED, stopReason: 'tool_use', thinking: 'run both queries at once' },
+          ),
+        ),
+    };
+
+    // Act
+    const run = await runCapabilityEval(evalOptions(adapter, { questions: [QUESTION_B] }));
+    const report = renderCapabilityReport(run);
+
+    // Assert
+    expect(run.questions[0]?.error?.kind).toBe('provider');
+    expect(run.questions[0]?.truncatedReplies).toBe(0);
+    expect(report).toContain('##### Call 1: malformed');
+    expect(report).toContain('run both queries at once');
+    expect(report).toContain('error: model returned 2 tool calls in one reply; one was asked for');
+  });
+
+  it('writes the run so far after every question, so a paid transcript is on disk before the next question starts', async () => {
+    // Arrange: two passing questions
+    const adapter = new ScriptedAdapter(PASSING_SCRIPT);
+    const seen: number[] = [];
+
+    // Act
+    const run = await runCapabilityEval(
+      evalOptions(adapter, {
+        questions: [QUESTION_A, QUESTION_B],
+        onQuestion: (partial) => {
+          seen.push(partial.questions.length);
+        },
+      }),
+    );
+
+    // Assert
+    expect(seen).toEqual([1, 2]);
+    expect(run.questions).toHaveLength(2);
+  });
+
+  it('a cut reply keeps its thinking in the transcript, and a named fallback refusal keeps the cuts that came before it', async () => {
+    // Arrange: two cuts, then the changed request, which this model refuses by name
+    let calls = 0;
+    const adapter: LlmAdapter = {
+      complete: () => Promise.reject(new Error('not the text path')),
+      completeWithTools: (_system, _messages, request) => {
+        calls += 1;
+        if (request.thinking === false && request.forcedTool !== undefined) {
+          return Promise.reject(new InvalidCapFallbackError('claude-sonnet-5-5'));
+        }
+        return Promise.reject(
+          new LlmError('truncated', 'reply cut at the 16000-token cap (a thinking runaway)', {
+            stopReason: 'max_tokens',
+            stopDetails: null,
+            inputTokens: 5,
+            outputTokens: 16000,
+            thinkingTokens: 15900,
+            thinking: `planning pass ${String(calls)} before any row`,
+          }),
+        );
+      },
+    };
+
+    // Act
+    const run = await runCapabilityEval(evalOptions(adapter, { questions: [QUESTION_B] }));
+    const report = renderCapabilityReport(run);
+
+    // Assert
+    expect(run.questions[0]?.error?.kind).toBe('provider');
+    expect(run.questions[0]?.error?.message).toContain('InvalidCapFallback');
+    expect(run.questions[0]?.truncatedReplies).toBe(2);
+    expect(report).toContain('##### Call 1: cut');
+    expect(report).toContain('stop_reason: max_tokens');
+    expect(report).toContain('thinking_tokens=15900');
+    expect(report).toContain('planning pass 1 before any row');
+    expect(report).toContain('##### Call 2: cut');
+    expect(report).toContain('planning pass 2 before any row');
+    expect(report).toContain('replies cut at the cap: 2');
   });
 });

@@ -89,8 +89,13 @@ export async function runCapabilityCommand(options: CapabilityCommandOptions): P
       labels: options.dataDirs.map((arg) => arg.label),
       references,
       questions: questionsOf(options.questionNumbers ?? []),
+      // The transcript is on disk after every question, so a paid run that
+      // dies midway keeps what it paid for; a write that fails ends the run.
+      onQuestion: (partial) =>
+        writeFile(options.reportPath, renderCapabilityReport(partial), 'utf8'),
     });
   });
+  // The final write covers a run with no questions, when onQuestion never fired.
   await writeFile(options.reportPath, renderCapabilityReport(run), 'utf8');
   for (const question of run.questions) {
     options.print(

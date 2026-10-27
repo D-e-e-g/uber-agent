@@ -6,6 +6,7 @@ import {
   type AdapterMessage,
   type Completion,
   type LlmAdapter,
+  type ModelCallRecord,
   type ToolRequest,
   type ToolSpec,
 } from './adapter.js';
@@ -42,7 +43,17 @@ import {
 //   which the API requires when a tool result follows.
 // - usage line: one line per completed call with the token counts, for the
 //   cost accounting of a paid run, written only through the hook the
-//   caller passes (the CLI wires it to ANTHROPIC_LOG=debug).
+//   caller passes (the CLI wires it to ANTHROPIC_LOG=debug). Thinking
+//   tokens are the provider's output_tokens_details.thinking_tokens.
+// - thinking display: Sonnet 5 returns an empty thinking field unless the
+//   request sets display to "summarized" (on that model the default is
+//   omitted, and the tokens are still billed). The request asks for the
+//   summary on that family only.
+// - invalid cap fallback: thinking disabled plus a forced tool is a 400
+//   on Sonnet 5 (disabled is not a valid thinking type there, and a forced
+//   tool_choice is rejected on every request). The adapter refuses that
+//   request by name, InvalidCapFallback, instead of sending it. The turn
+//   loop still asks for it; this does not change the cap policy.
 
 /** The beta stream's request, as the SDK types it. */
 export type AnthropicStreamParams = Parameters<Anthropic['beta']['messages']['stream']>[0];
@@ -61,6 +72,7 @@ export interface AnthropicClientLike {
 export interface AnthropicUsage {
   readonly inputTokens: number;
   readonly outputTokens: number;
+  readonly thinkingTokens: number | null;
 }
 
 export interface AnthropicAdapterOptions {
@@ -81,6 +93,30 @@ const DEFAULT_TASK_BUDGET_TOKENS = 120000;
 const MIN_TASK_BUDGET_TOKENS = 20000;
 const EFFORT = 'high';
 const TASK_BUDGETS_BETA = 'task-budgets-2026-03-13';
+
+/** Sonnet 5 (the app's model is claude-sonnet-5-5): empty thinking unless
+ * display is summarized, and a 400 for thinking disabled with a forced tool. */
+function sonnet5(model: string): boolean {
+  return /^claude-sonnet-5($|[^0-9])/.test(model);
+}
+
+/** Raised instead of sending the cap policy's changed request to a model
+ * that rejects it. The name is the contract: callers match `InvalidCapFallback`
+ * in the message, and `name` is this class. */
+export class InvalidCapFallbackError extends LlmError {
+  constructor(model: string) {
+    super(
+      'api',
+      `InvalidCapFallback: ${model} rejects thinking disabled together with a forced tool; the API returns 400 for that request`,
+    );
+    this.name = 'InvalidCapFallbackError';
+  }
+}
+
+function thinkingConfig(thinking: boolean, model: string): AnthropicStreamParams['thinking'] {
+  if (!thinking) return { type: 'disabled' };
+  return sonnet5(model) ? { type: 'adaptive', display: 'summarized' } : { type: 'adaptive' };
+}
 
 type BetaContentBlockParam = Anthropic.Beta.Messages.BetaContentBlockParam;
 type BetaMessageParam = Anthropic.Beta.Messages.BetaMessageParam;
@@ -152,15 +188,22 @@ function toBetaTool(tool: ToolSpec): BetaTool {
   };
 }
 
+/** Status, request id and the JSON body, so a refusal is reportable without
+ * the raw SDK object. */
+function apiDetail(error: InstanceType<typeof Anthropic.APIError>): string {
+  const requestId = error.requestID ?? 'none';
+  return `status ${String(error.status)} request_id ${requestId}: ${error.message} body ${JSON.stringify(error.error)}`;
+}
+
 function mapSdkError(error: unknown): LlmError {
   if (error instanceof Anthropic.AuthenticationError) {
     return new LlmError('auth', `Anthropic authentication failed: ${error.message}`);
   }
   if (error instanceof Anthropic.RateLimitError) {
-    return new LlmError('rate_limit', `Anthropic rate limit hit: ${error.message}`);
+    return new LlmError('rate_limit', `Anthropic rate limit hit: ${apiDetail(error)}`);
   }
   if (error instanceof Anthropic.APIError) {
-    return new LlmError('api', `Anthropic API error: ${error.message}`);
+    return new LlmError('api', `Anthropic API error: ${apiDetail(error)}`);
   }
   return new LlmError('api', `Anthropic request failed: ${errorMessageOf(error)}`);
 }
@@ -170,6 +213,40 @@ function textOf(response: Anthropic.Beta.Messages.BetaMessage): string {
     .filter((block): block is Anthropic.Beta.Messages.BetaTextBlock => block.type === 'text')
     .map((block) => block.text)
     .join('');
+}
+
+/** The thinking text the API returned. A redacted block has no readable
+ * text; it is named so a recording can tell omitted from redacted. */
+function thinkingTextOf(response: Anthropic.Beta.Messages.BetaMessage): string {
+  const parts: string[] = [];
+  for (const block of response.content) {
+    if (block.type === 'thinking') parts.push(block.thinking);
+    else if (block.type === 'redacted_thinking') parts.push('[redacted thinking]');
+  }
+  return parts.join('\n');
+}
+
+function stopDetailsOf(response: Anthropic.Beta.Messages.BetaMessage): string | null {
+  const details = response.stop_details;
+  if (details == null) return null;
+  const category = details.category ?? 'none';
+  const explanation = details.explanation ?? '';
+  return explanation === '' ? category : `${category}: ${explanation}`;
+}
+
+function recordOf(response: Anthropic.Beta.Messages.BetaMessage): ModelCallRecord {
+  // The streamed final message often omits output_tokens_details entirely
+  // (undefined), even though the type says null. Either means the provider
+  // did not break thinking tokens out; the thinking text is still recorded.
+  const details = response.usage.output_tokens_details;
+  return {
+    stopReason: response.stop_reason,
+    stopDetails: stopDetailsOf(response),
+    inputTokens: response.usage.input_tokens,
+    outputTokens: response.usage.output_tokens,
+    thinkingTokens: details == null ? null : (details.thinking_tokens ?? null),
+    thinking: thinkingTextOf(response),
+  };
 }
 
 export class AnthropicAdapter implements LlmAdapter {
@@ -197,10 +274,10 @@ export class AnthropicAdapter implements LlmAdapter {
   }
 
   async complete(system: string, messages: readonly AdapterMessage[]): Promise<string> {
-    const response = await this.request(system, messages, undefined);
+    const { response, record } = await this.request(system, messages, undefined);
     const text = textOf(response);
     if (text === '') {
-      throw new LlmError('malformed_response', 'model returned no text content');
+      throw new LlmError('malformed_response', 'model returned no text content', record);
     }
     return text;
   }
@@ -210,7 +287,7 @@ export class AnthropicAdapter implements LlmAdapter {
     messages: readonly AdapterMessage[],
     request: ToolRequest,
   ): Promise<Completion> {
-    const response = await this.request(system, messages, request);
+    const { response, record } = await this.request(system, messages, request);
     const text = textOf(response);
     const message: AdapterMessage = { role: 'assistant', text, providerTurn: response.content };
     const toolUses = response.content.filter(
@@ -220,27 +297,36 @@ export class AnthropicAdapter implements LlmAdapter {
       throw new LlmError(
         'malformed_response',
         `model returned ${String(toolUses.length)} tool calls in one reply; one was asked for`,
+        record,
       );
     }
     const [toolUse] = toolUses;
     if (toolUse !== undefined) {
       const call = { id: toolUse.id, name: toolUse.name, input: toolUse.input };
-      return { kind: 'tool_call', call, message: { ...message, toolCall: call } };
+      return { kind: 'tool_call', call, message: { ...message, toolCall: call }, record };
     }
     if (text === '') {
-      throw new LlmError('malformed_response', 'model returned neither a tool call nor text');
+      throw new LlmError(
+        'malformed_response',
+        'model returned neither a tool call nor text',
+        record,
+      );
     }
-    return { kind: 'text', text, message };
+    return { kind: 'text', text, message, record };
   }
 
   /** One streamed request, with the tools and thinking the caller asked
-   * for; the usage reported; a reply cut at the cap thrown as truncated. */
+   * for; the usage reported; a reply cut at the cap thrown as truncated
+   * with the partial thinking kept on the error. */
   private async request(
     system: string,
     messages: readonly AdapterMessage[],
     request: ToolRequest | undefined,
-  ): Promise<Anthropic.Beta.Messages.BetaMessage> {
+  ): Promise<{ response: Anthropic.Beta.Messages.BetaMessage; record: ModelCallRecord }> {
     const thinking = request?.thinking ?? true;
+    if (!thinking && request?.forcedTool !== undefined && sonnet5(this.model)) {
+      throw new InvalidCapFallbackError(this.model);
+    }
     let response: Anthropic.Beta.Messages.BetaMessage;
     try {
       response = await this.client.beta.messages
@@ -248,7 +334,7 @@ export class AnthropicAdapter implements LlmAdapter {
           model: this.model,
           max_tokens: this.maxOutputTokens,
           system,
-          thinking: thinking ? { type: 'adaptive' } : { type: 'disabled' },
+          thinking: thinkingConfig(thinking, this.model),
           ...(thinking
             ? {
                 output_config: {
@@ -274,17 +360,20 @@ export class AnthropicAdapter implements LlmAdapter {
       throw mapSdkError(error);
     }
 
+    const record = recordOf(response);
     this.onUsage({
-      inputTokens: response.usage.input_tokens,
-      outputTokens: response.usage.output_tokens,
+      inputTokens: record.inputTokens,
+      outputTokens: record.outputTokens,
+      thinkingTokens: record.thinkingTokens,
     });
 
     if (response.stop_reason === 'max_tokens') {
       throw new LlmError(
         'truncated',
         `reply cut at the ${String(this.maxOutputTokens)}-token cap (a thinking runaway)`,
+        record,
       );
     }
-    return response;
+    return { response, record };
   }
 }

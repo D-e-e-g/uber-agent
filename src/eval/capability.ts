@@ -1,10 +1,12 @@
 import {
   CutTurnError,
   evidenceLineOf,
+  RecordedProviderError,
   renderAnswer,
   renderDetails,
   runTurn,
   TurnError,
+  type RecordedModelCall,
   type RejectedReply,
   type TurnOutcome,
 } from '../agent/chatLoop.js';
@@ -201,6 +203,9 @@ export interface QuestionRun {
   readonly truncatedReplies: number;
   /** Why each rejected reply was sent back, answered or not. */
   readonly rejections: readonly RejectedReply[];
+  /** Model calls that reported a record, answered or not. Empty when the
+   * adapter reported none. */
+  readonly modelCalls: readonly RecordedModelCall[];
   readonly checks: readonly CheckResult[];
 }
 
@@ -224,6 +229,9 @@ export interface CapabilityEvalOptions {
   readonly references?: ReferenceSet & { readonly source: string };
   readonly questions?: readonly CapabilityQuestion[];
   readonly now?: () => Date;
+  /** Called after each question with the run so far, so a paid transcript
+   * is on disk before the next question starts. */
+  readonly onQuestion?: (run: CapabilityRun) => void | Promise<void>;
 }
 
 // --- mechanical checks ---
@@ -392,6 +400,28 @@ function recordError(error: unknown): RecordedError {
   return { kind: 'harness', message: error instanceof Error ? error.message : String(error) };
 }
 
+/** What a failed turn still holds: queries, cuts, rejections, recorded calls. */
+function carriedOf(error: unknown): {
+  readonly queries: readonly ExecutedQuery[];
+  readonly truncatedReplies: number;
+  readonly rejections: readonly RejectedReply[];
+  readonly modelCalls: readonly RecordedModelCall[];
+} {
+  if (
+    error instanceof TurnError ||
+    error instanceof CutTurnError ||
+    error instanceof RecordedProviderError
+  ) {
+    return {
+      queries: error.queries,
+      truncatedReplies: error.truncatedReplies,
+      rejections: error.rejections,
+      modelCalls: error.modelCalls,
+    };
+  }
+  return { queries: [], truncatedReplies: 0, rejections: [], modelCalls: [] };
+}
+
 async function askQuestion(
   question: CapabilityQuestion,
   options: CapabilityEvalOptions,
@@ -414,13 +444,11 @@ async function askQuestion(
       calls: counting.calls(),
       truncatedReplies: outcome.truncatedReplies,
       rejections: outcome.rejections,
+      modelCalls: outcome.modelCalls,
       checks: checkAnswerMechanically(outcome, question, options.references?.questions),
     };
   } catch (error: unknown) {
-    const record =
-      error instanceof TurnError || error instanceof CutTurnError
-        ? error
-        : { queries: [], truncatedReplies: 0, rejections: [] };
+    const record = carriedOf(error);
     return {
       question,
       outcome: null,
@@ -429,6 +457,7 @@ async function askQuestion(
       calls: counting.calls(),
       truncatedReplies: record.truncatedReplies,
       rejections: record.rejections,
+      modelCalls: record.modelCalls,
       checks: [],
     };
   }
@@ -444,13 +473,11 @@ function questionPassed(run: QuestionRun): boolean {
   return run.outcome !== null && run.checks.every((check) => check.pass);
 }
 
-/** Ask every question in its own fresh session, in order. */
-export async function runCapabilityEval(options: CapabilityEvalOptions): Promise<CapabilityRun> {
-  const startedAt = (options.now ?? (() => new Date()))().toISOString();
-  let questions: readonly QuestionRun[] = [];
-  for (const question of options.questions ?? CAPABILITY_QUESTIONS) {
-    questions = [...questions, await askQuestion(question, options)];
-  }
+function runOf(
+  options: CapabilityEvalOptions,
+  startedAt: string,
+  questions: readonly QuestionRun[],
+): CapabilityRun {
   return {
     model: options.model,
     labels: options.labels,
@@ -459,6 +486,17 @@ export async function runCapabilityEval(options: CapabilityEvalOptions): Promise
     questions,
     pass: questions.every(questionPassed),
   };
+}
+
+/** Ask every question in its own fresh session, in order. */
+export async function runCapabilityEval(options: CapabilityEvalOptions): Promise<CapabilityRun> {
+  const startedAt = (options.now ?? (() => new Date()))().toISOString();
+  let questions: readonly QuestionRun[] = [];
+  for (const question of options.questions ?? CAPABILITY_QUESTIONS) {
+    questions = [...questions, await askQuestion(question, options)];
+    await options.onQuestion?.(runOf(options, startedAt, questions));
+  }
+  return runOf(options, startedAt, questions);
 }
 
 // --- the transcript ---
@@ -515,6 +553,7 @@ function errorDetailsOf(run: QuestionRun): string[] {
     `Calls: ${String(run.calls)}${cutsSuffixOf(run)}`,
     queriesLineOf(run.failedTurnQueries.length),
     ...queries,
+    ...modelCallSection(run.modelCalls),
     ...rejectionLinesOf(run),
     '',
     '#### Error',
@@ -563,6 +602,47 @@ function queriesUsedOf(run: QuestionRun): number {
   return run.outcome?.queries.length ?? run.failedTurnQueries.length;
 }
 
+function oneSqlLine(sql: string): string {
+  return stripControlCharacters(sql.replace(/\s+/g, ' ')).trim();
+}
+
+/** One recorded call: stop reason, usage, the thinking text (empty when
+ * the API omitted it), and the query's rows or its error. */
+function modelCallLines(call: RecordedModelCall, index: number): string[] {
+  const { record } = call;
+  const thinkingTokens = record.thinkingTokens === null ? 'none' : String(record.thinkingTokens);
+  const lines = [
+    `##### Call ${String(index + 1)}: ${call.kind}`,
+    `stop_reason: ${record.stopReason ?? 'none'}`,
+    `stop_details: ${record.stopDetails ?? 'none'}`,
+    `usage: input_tokens=${String(record.inputTokens)} output_tokens=${String(record.outputTokens)} thinking_tokens=${thinkingTokens}`,
+    'thinking:',
+    ...fencedText(stripControlCharacters(record.thinking, true)),
+  ];
+  if (call.query !== null) {
+    lines.push(`query ${call.query.id}: ${oneSqlLine(call.query.sql)}`);
+    if (call.query.result.ok) {
+      lines.push('rows:', ...fencedText(JSON.stringify(call.query.result.rows, null, 2)));
+    } else {
+      lines.push(`error: ${stripControlCharacters(call.query.result.message)}`);
+    }
+  } else if (call.error !== null) {
+    lines.push(`error: ${stripControlCharacters(call.error)}`);
+  }
+  if (call.kind === 'answer') lines.push('answer: accepted');
+  return lines;
+}
+
+function modelCallSection(calls: readonly RecordedModelCall[]): string[] {
+  if (calls.length === 0) return [];
+  return [
+    '',
+    '#### Model calls',
+    '',
+    ...calls.flatMap((call, index) => modelCallLines(call, index)),
+  ];
+}
+
 function callsLineOf(run: QuestionRun, outcome: TurnOutcome): string {
   return `Calls: ${String(run.calls)}, rejected replies: ${String(outcome.rejectedReplies)}${cutsSuffixOf(run)}`;
 }
@@ -577,6 +657,7 @@ function outcomeDetailsOf(run: QuestionRun, outcome: TurnOutcome): string[] {
     '#### Queries',
     '',
     ...queries,
+    ...modelCallSection(run.modelCalls),
     ...rejectionLinesOf(run),
     '',
     '#### Why',

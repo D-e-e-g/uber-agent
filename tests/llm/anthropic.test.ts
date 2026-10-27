@@ -7,6 +7,7 @@ const PLACEHOLDER_KEY = 'test-key';
 import { LlmError, type AdapterMessage } from '../../src/llm/adapter.js';
 import {
   AnthropicAdapter,
+  InvalidCapFallbackError,
   type AnthropicClientLike,
   type AnthropicStreamParams,
   type AnthropicUsage,
@@ -20,7 +21,11 @@ import {
 type StreamParams = AnthropicStreamParams;
 type BetaMessage = Anthropic.Beta.Messages.BetaMessage;
 
-const USAGE = { input_tokens: 1200, output_tokens: 340 };
+const USAGE = {
+  input_tokens: 1200,
+  output_tokens: 340,
+  output_tokens_details: { thinking_tokens: 80 },
+};
 
 // Builds a real SDK error instance without depending on the constructor
 // signature: instanceof checks in the adapter must match the real classes.
@@ -49,11 +54,9 @@ function stubClient(impl: (params: StreamParams) => Promise<BetaMessage>) {
 function adapterWith(
   client: AnthropicClientLike,
   onUsage?: (usage: AnthropicUsage) => void,
+  model = 'claude-sonnet-5-5',
 ): AnthropicAdapter {
-  return new AnthropicAdapter(
-    { apiKey: PLACEHOLDER_KEY, model: 'claude-sonnet-5-5', onUsage },
-    client,
-  );
+  return new AnthropicAdapter({ apiKey: PLACEHOLDER_KEY, model, onUsage }, client);
 }
 
 function paramsOf(stream: ReturnType<typeof stubClient>['stream']): StreamParams {
@@ -83,7 +86,7 @@ describe('AnthropicAdapter - request shape', () => {
     expect(params.model).toBe('claude-sonnet-5-5');
     expect(params.system).toBe('You read screenshots.');
     expect(params.max_tokens).toBe(16000);
-    expect(params.thinking).toEqual({ type: 'adaptive' });
+    expect(params.thinking).toEqual({ type: 'adaptive', display: 'summarized' });
     expect(params.output_config).toEqual({
       effort: 'high',
       task_budget: { type: 'tokens', total: 120000 },
@@ -160,8 +163,8 @@ describe('AnthropicAdapter - request shape', () => {
     );
 
     expect(usages).toEqual([
-      { inputTokens: 1200, outputTokens: 340 },
-      { inputTokens: 1200, outputTokens: 340 },
+      { inputTokens: 1200, outputTokens: 340, thinkingTokens: 80 },
+      { inputTokens: 1200, outputTokens: 340, thinkingTokens: 80 },
     ]);
   });
 
@@ -209,15 +212,21 @@ describe('AnthropicAdapter - explicit error surface', () => {
     });
   });
 
-  it('maps other API errors to LlmError kind "api" and keeps the message', async () => {
-    const { client } = stubClient(() =>
-      Promise.reject(sdkError(Anthropic.APIError.prototype, 500, 'server exploded')),
-    );
-
-    await expect(adapterWith(client).complete('sys', IMAGE_TURN)).rejects.toMatchObject({
-      kind: 'api',
-      message: expect.stringContaining('server exploded') as string,
+  it('maps other API errors to LlmError kind "api" and keeps the status, request id and body', async () => {
+    const sdk = sdkError(Anthropic.APIError.prototype, 400, 'thinking.type disabled is not valid');
+    Object.assign(sdk, {
+      requestID: 'req_test',
+      error: { type: 'invalid_request_error', message: 'thinking.type disabled is not valid' },
     });
+    const { client } = stubClient(() => Promise.reject(sdk));
+
+    const rejected = adapterWith(client).complete('sys', IMAGE_TURN);
+
+    await expect(rejected).rejects.toMatchObject({ kind: 'api' });
+    await expect(rejected).rejects.toThrow(/status 400/);
+    await expect(rejected).rejects.toThrow(/request_id req_test/);
+    await expect(rejected).rejects.toThrow(/invalid_request_error/);
+    await expect(rejected).rejects.toThrow(/thinking\.type disabled is not valid/);
   });
 
   it('treats a response with no text blocks as malformed', async () => {
@@ -280,15 +289,15 @@ describe('AnthropicAdapter - tools on the request (his order of 2026-10-20)', ()
       },
     ]);
     expect(params.tool_choice).toEqual({ type: 'auto', disable_parallel_tool_use: true });
-    expect(params.thinking).toEqual({ type: 'adaptive' });
+    expect(params.thinking).toEqual({ type: 'adaptive', display: 'summarized' });
     expect(params.output_config).toMatchObject({ effort: 'high' });
     expect(completion.kind).toBe('tool_call');
     if (completion.kind !== 'tool_call') throw new Error('expected a tool call');
     expect(completion.call).toEqual({ id: 'toolu_1', name: 'query', input: { sql: 'SELECT 1' } });
   });
 
-  it('the changed request after cut replies: the forced tool and thinking off in the same request, with no effort or budget (a forced tool with thinking on is an API error)', async () => {
-    // Arrange
+  it('a model that is not Sonnet 5 still sends the changed request: forced tool and thinking off, no effort or budget', async () => {
+    // Arrange: Sonnet 4.6 accepts thinking disabled; Sonnet 5 does not (next test)
     const { client, stream } = stubClient(() =>
       Promise.resolve(
         messageResponse(
@@ -299,7 +308,7 @@ describe('AnthropicAdapter - tools on the request (his order of 2026-10-20)', ()
     );
 
     // Act
-    await adapterWith(client).completeWithTools('system', TURN, {
+    await adapterWith(client, undefined, 'claude-sonnet-4-6').completeWithTools('system', TURN, {
       tools: [QUERY_TOOL],
       forcedTool: 'query',
       thinking: false,
@@ -315,6 +324,161 @@ describe('AnthropicAdapter - tools on the request (his order of 2026-10-20)', ()
     expect(params.thinking).toEqual({ type: 'disabled' });
     expect(params.output_config).toBeUndefined();
     expect(params.max_tokens).toBe(16000);
+  });
+
+  it('a model that does not omit thinking keeps adaptive with no display, and the reply records stop_reason, usage and the thinking text', async () => {
+    // Arrange
+    const { client, stream } = stubClient(() =>
+      Promise.resolve(
+        messageResponse(
+          [
+            { type: 'thinking', thinking: 'compare the zones' },
+            { type: 'tool_use', id: 'toolu_9', name: 'query', input: { sql: 'SELECT 1' } },
+          ],
+          'tool_use',
+        ),
+      ),
+    );
+
+    // Act
+    const completion = await adapterWith(client, undefined, 'claude-opus-4-8').completeWithTools(
+      'system',
+      TURN,
+      { tools: [QUERY_TOOL] },
+    );
+
+    // Assert: a model that does not omit thinking keeps the previous request
+    expect(paramsOf(stream).thinking).toEqual({ type: 'adaptive' });
+    expect(completion.record).toEqual({
+      stopReason: 'tool_use',
+      stopDetails: null,
+      inputTokens: 1200,
+      outputTokens: 340,
+      thinkingTokens: 80,
+      thinking: 'compare the zones',
+    });
+  });
+
+  it('records the thinking text and null thinking tokens when the streamed usage omits output_tokens_details', async () => {
+    // Arrange: the real beta stream's finalMessage leaves this field off
+    const { client } = stubClient(() =>
+      Promise.resolve({
+        content: [
+          { type: 'thinking', thinking: 'the first query groups by zone' },
+          { type: 'tool_use', id: 'toolu_1', name: 'query', input: { sql: 'SELECT 1' } },
+        ],
+        stop_reason: 'tool_use',
+        usage: { input_tokens: 50, output_tokens: 20 },
+      } as unknown as BetaMessage),
+    );
+
+    // Act
+    const completion = await adapterWith(client).completeWithTools('system', TURN, {
+      tools: [QUERY_TOOL],
+    });
+
+    // Assert
+    expect(completion.record).toEqual({
+      stopReason: 'tool_use',
+      stopDetails: null,
+      inputTokens: 50,
+      outputTokens: 20,
+      thinkingTokens: null,
+      thinking: 'the first query groups by zone',
+    });
+  });
+
+  it('a refusal records its stop_details by category and explanation, and redacted thinking is named, not dropped', async () => {
+    // Arrange: a refusal with a redacted thinking block and a text block
+    const { client } = stubClient(() =>
+      Promise.resolve({
+        ...messageResponse(
+          [
+            { type: 'redacted_thinking', data: 'opaque' },
+            { type: 'text', text: 'I cannot help with that.' },
+          ],
+          'refusal',
+        ),
+        stop_details: { category: 'reasoning_extraction', explanation: 'asked for the chain' },
+      } as unknown as BetaMessage),
+    );
+
+    // Act
+    const completion = await adapterWith(client).completeWithTools('system', TURN, {
+      tools: [QUERY_TOOL],
+    });
+
+    // Assert
+    expect(completion.record).toMatchObject({
+      stopReason: 'refusal',
+      stopDetails: 'reasoning_extraction: asked for the chain',
+      thinking: '[redacted thinking]',
+    });
+  });
+
+  it('stop_details with a category alone records the category', async () => {
+    // Arrange
+    const { client } = stubClient(() =>
+      Promise.resolve({
+        ...messageResponse([{ type: 'text', text: 'No.' }], 'refusal'),
+        stop_details: { category: 'policy' },
+      } as unknown as BetaMessage),
+    );
+
+    // Act
+    const completion = await adapterWith(client).completeWithTools('system', TURN, {
+      tools: [QUERY_TOOL],
+    });
+
+    // Assert
+    expect(completion.record?.stopDetails).toBe('policy');
+  });
+
+  it('a reply cut at the cap keeps the partial thinking, stop_reason and usage on the error', async () => {
+    // Arrange
+    const { client } = stubClient(() =>
+      Promise.resolve(
+        messageResponse([{ type: 'thinking', thinking: 'still planning the query' }], 'max_tokens'),
+      ),
+    );
+
+    // Act
+    const error: unknown = await adapterWith(client)
+      .completeWithTools('system', TURN, { tools: [QUERY_TOOL] })
+      .catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toMatchObject({
+      kind: 'truncated',
+      record: {
+        stopReason: 'max_tokens',
+        stopDetails: null,
+        inputTokens: 1200,
+        outputTokens: 340,
+        thinkingTokens: 80,
+        thinking: 'still planning the query',
+      },
+    });
+  });
+
+  it('refuses the known-invalid fallback on claude-sonnet-5-5 by name and does not call the API', async () => {
+    // Arrange
+    const { client, stream } = stubClient(() => Promise.resolve(messageResponse([])));
+
+    // Act
+    const error: unknown = await adapterWith(client)
+      .completeWithTools('system', TURN, {
+        tools: [QUERY_TOOL],
+        forcedTool: 'query',
+        thinking: false,
+      })
+      .catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toBeInstanceOf(InvalidCapFallbackError);
+    expect(error).toMatchObject({ kind: 'api', name: 'InvalidCapFallbackError' });
+    expect(String((error as Error).message)).toContain('InvalidCapFallback');
+    expect(stream).not.toHaveBeenCalled();
   });
 
   it('a reply with a tool call keeps the provider turn (thinking blocks and all) and replays it verbatim before the tool result', async () => {
@@ -399,8 +563,8 @@ describe('AnthropicAdapter - tools on the request (his order of 2026-10-20)', ()
       Promise.resolve(messageResponse([{ type: 'text', text: 'ok' }])),
     );
 
-    // Act
-    await adapterWith(client).completeWithTools(
+    // Act: Sonnet 4.6 still sends this request; Sonnet 5 refuses it by name
+    await adapterWith(client, undefined, 'claude-sonnet-4-6').completeWithTools(
       'system',
       [
         ...TURN,

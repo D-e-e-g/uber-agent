@@ -18,8 +18,9 @@ const USAGE_LOG_VARIABLE = 'ANTHROPIC_LOG';
 const USAGE_LOG_LEVEL = 'debug';
 
 function logUsage(usage: AnthropicUsage): void {
+  const thinking = usage.thinkingTokens === null ? 'none' : String(usage.thinkingTokens);
   process.stderr.write(
-    `[usage] input_tokens=${String(usage.inputTokens)} output_tokens=${String(usage.outputTokens)}\n`,
+    `[usage] input_tokens=${String(usage.inputTokens)} output_tokens=${String(usage.outputTokens)} thinking_tokens=${thinking}\n`,
   );
 }
 

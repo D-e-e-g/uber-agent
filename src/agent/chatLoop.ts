@@ -5,6 +5,7 @@ import {
   type AdapterMessage,
   type Completion,
   type LlmAdapter,
+  type ModelCallRecord,
   type ToolCall,
   type ToolRequest,
 } from '../llm/adapter.js';
@@ -112,6 +113,17 @@ export interface RejectedReply {
   readonly reply: string;
 }
 
+/** One model call as the transcript keeps it: the provider's stop reason,
+ * usage and thinking, plus the query it ran or the error it produced
+ * (malformed: a reply the adapter could not read as one tool call or text).
+ * Absent when the adapter did not report a record (the scripted double). */
+export interface RecordedModelCall {
+  readonly record: ModelCallRecord;
+  readonly kind: 'query' | 'answer' | 'rejected' | 'cut' | 'malformed';
+  readonly query: ExecutedQuery | null;
+  readonly error: string | null;
+}
+
 export interface TurnOutcome {
   readonly answer: AnswerEnvelope;
   readonly queries: readonly ExecutedQuery[];
@@ -120,6 +132,8 @@ export interface TurnOutcome {
   readonly rejections: readonly RejectedReply[];
   /** Replies the provider cut at its cap and the turn asked for again. */
   readonly truncatedReplies: number;
+  /** Every model call of the turn that reported a record, in order. */
+  readonly modelCalls: readonly RecordedModelCall[];
 }
 
 /** How many times one call is made again after a cut reply: once with the
@@ -142,18 +156,48 @@ export class CutTurnError extends Error {
   readonly truncatedReplies: number;
   readonly queries: readonly ExecutedQuery[];
   readonly rejections: readonly RejectedReply[];
+  readonly modelCalls: readonly RecordedModelCall[];
 
   constructor(
     cause: LlmError,
     truncatedReplies: number,
     queries: readonly ExecutedQuery[],
     rejections: readonly RejectedReply[],
+    modelCalls: readonly RecordedModelCall[] = [],
   ) {
     super(cause.message);
     this.name = 'CutTurnError';
     this.truncatedReplies = truncatedReplies;
     this.queries = queries;
     this.rejections = rejections;
+    this.modelCalls = modelCalls;
+  }
+}
+
+/** A provider error with what the turn had gathered by then: the queries,
+ * the rejections, the cuts and the recorded calls (a cut's or a malformed
+ * reply's thinking) survive the failure. Still an LlmError of the cause's
+ * kind, with the cause attached, so the chat treats it as a provider
+ * failure and does not spend query ids. */
+export class RecordedProviderError extends LlmError {
+  readonly queries: readonly ExecutedQuery[];
+  readonly rejections: readonly RejectedReply[];
+  readonly truncatedReplies: number;
+  readonly modelCalls: readonly RecordedModelCall[];
+
+  constructor(
+    cause: LlmError,
+    queries: readonly ExecutedQuery[],
+    rejections: readonly RejectedReply[],
+    truncatedReplies: number,
+    modelCalls: readonly RecordedModelCall[],
+  ) {
+    super(cause.kind, cause.message, cause.record, { cause });
+    this.name = 'RecordedProviderError';
+    this.queries = queries;
+    this.rejections = rejections;
+    this.truncatedReplies = truncatedReplies;
+    this.modelCalls = modelCalls;
   }
 }
 
@@ -167,11 +211,13 @@ export class TurnError extends Error {
   readonly truncatedReplies: number;
   /** Every rejection of the turn, in order; `problems` is the last one's. */
   readonly rejections: readonly RejectedReply[];
+  readonly modelCalls: readonly RecordedModelCall[];
 
   constructor(
     rejections: readonly RejectedReply[],
     queries: readonly ExecutedQuery[],
     truncatedReplies = 0,
+    modelCalls: readonly RecordedModelCall[] = [],
   ) {
     const problems = rejections.at(-1)?.problems ?? [];
     super(`no accepted answer after ${String(rejections.length)} attempts: ${problems.join('; ')}`);
@@ -181,6 +227,7 @@ export class TurnError extends Error {
     this.queries = queries;
     this.truncatedReplies = truncatedReplies;
     this.rejections = rejections;
+    this.modelCalls = modelCalls;
   }
 }
 
@@ -199,6 +246,7 @@ interface TurnState {
    * rest of the turn, so the request after it never asks the API to think
    * over an assistant turn that carries no thinking block. */
   readonly thinkingOff: boolean;
+  readonly modelCalls: readonly RecordedModelCall[];
 }
 
 function isCutReply(error: unknown): boolean {
@@ -223,12 +271,54 @@ function requestAfterCuts(cuts: number, state: TurnState, options: TurnOptions):
   return { tools, forcedTool, thinking: false };
 }
 
-/** The model's reply to the messages under the cap policy; returns the
- * cuts it took. A cut on the last try propagates as the LlmError. */
+function recordedCuts(records: readonly ModelCallRecord[]): RecordedModelCall[] {
+  return records.map((record) => ({ record, kind: 'cut', query: null, error: null }));
+}
+
+/** The record of a failed call that was not a cut (a malformed reply), as
+ * the transcript keeps it; [] when the failure carried no record. */
+function recordedFailure(error: LlmError): RecordedModelCall[] {
+  if (error.record === null || isCutReply(error)) return [];
+  return [{ record: error.record, kind: 'malformed', query: null, error: error.message }];
+}
+
+/** The call's record joined to what the harness did with the reply.
+ * Null when the adapter reported no record. */
+function recordedCall(completion: Completion, verdict: Verdict): RecordedModelCall | null {
+  const record = completion.record;
+  if (record === undefined) return null;
+  if (verdict.kind === 'executed') {
+    const error = verdict.query.result.ok ? null : verdict.query.result.message;
+    return { record, kind: 'query', query: verdict.query, error };
+  }
+  if (verdict.kind === 'answer') return { record, kind: 'answer', query: null, error: null };
+  return { record, kind: 'rejected', query: null, error: verdict.problems.join('; ') };
+}
+
+/** What the cap policy ended with: the reply, or the provider error that
+ * stopped it (a cut on the last try, or any other failure). Both carry the
+ * cuts taken and the record of each cut that had one, so no thinking is
+ * dropped. Anything that is not a provider error propagates as thrown. */
+type CapRetryResult =
+  | {
+      readonly kind: 'reply';
+      readonly completion: Completion;
+      readonly cuts: number;
+      readonly cutRecords: readonly ModelCallRecord[];
+    }
+  | {
+      readonly kind: 'failed';
+      readonly error: LlmError;
+      readonly cuts: number;
+      readonly cutRecords: readonly ModelCallRecord[];
+    };
+
+/** The model's reply to the messages under the cap policy. */
 async function completeWithCapRetry(
   state: TurnState,
   options: TurnOptions,
-): Promise<{ readonly completion: Completion; readonly cuts: number }> {
+): Promise<CapRetryResult> {
+  let cutRecords: readonly ModelCallRecord[] = [];
   for (let cuts = 0; ; cuts += 1) {
     try {
       const completion = await options.adapter.completeWithTools(
@@ -236,9 +326,12 @@ async function completeWithCapRetry(
         state.messages,
         requestAfterCuts(cuts, state, options),
       );
-      return { completion, cuts };
+      return { kind: 'reply', completion, cuts, cutRecords };
     } catch (error: unknown) {
-      if (!isCutReply(error) || cuts >= CAP_RETRIES) throw error;
+      if (!(error instanceof LlmError)) throw error;
+      if (!isCutReply(error)) return { kind: 'failed', error, cuts, cutRecords };
+      if (error.record !== null) cutRecords = [...cutRecords, error.record];
+      if (cuts >= CAP_RETRIES) return { kind: 'failed', error, cuts: cuts + 1, cutRecords };
     }
   }
 }
@@ -332,29 +425,44 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
     rejections: [],
     truncated: 0,
     thinkingOff: false,
+    modelCalls: [],
   };
   while (state.rejections.length < maxAttempts) {
-    let completion: Completion;
-    let cuts: number;
-    try {
-      ({ completion, cuts } = await completeWithCapRetry(state, options));
-    } catch (error: unknown) {
+    const result = await completeWithCapRetry(state, options);
+    if (result.kind === 'failed') {
+      const { error, cuts, cutRecords } = result;
+      const modelCalls = [
+        ...state.modelCalls,
+        ...recordedCuts(cutRecords),
+        ...recordedFailure(error),
+      ];
       if (isCutReply(error)) {
         throw new CutTurnError(
-          error as LlmError,
-          state.truncated + CAP_RETRIES + 1,
+          error,
+          state.truncated + cuts,
           state.queries,
           state.rejections,
+          modelCalls,
         );
       }
-      throw error;
+      throw new RecordedProviderError(
+        error,
+        state.queries,
+        state.rejections,
+        state.truncated + cuts,
+        modelCalls,
+      );
     }
+    const { completion, cuts, cutRecords } = result;
     state = {
       ...state,
       truncated: state.truncated + cuts,
       thinkingOff: state.thinkingOff || cuts > CHANGED_REQUEST_AFTER_CUTS,
+      modelCalls: [...state.modelCalls, ...recordedCuts(cutRecords)],
     };
     const verdict = judgeCompletion(completion, state, options);
+    const recorded = recordedCall(completion, verdict);
+    if (recorded !== null) state = { ...state, modelCalls: [...state.modelCalls, recorded] };
     if (verdict.kind === 'answer') {
       return {
         answer: verdict.answer,
@@ -362,11 +470,12 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
         rejectedReplies: state.rejections.length,
         rejections: state.rejections,
         truncatedReplies: state.truncated,
+        modelCalls: state.modelCalls,
       };
     }
     state = advance(state, completion, verdict);
   }
-  throw new TurnError(state.rejections, state.queries, state.truncated);
+  throw new TurnError(state.rejections, state.queries, state.truncated, state.modelCalls);
 }
 
 // --- rendering ---

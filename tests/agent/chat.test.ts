@@ -135,7 +135,14 @@ function okGuarded(
 }
 
 function outcomeOf(answer: AnswerEnvelope, queries: readonly ExecutedQuery[]): TurnOutcome {
-  return { answer, queries, rejectedReplies: 0, rejections: [], truncatedReplies: 0 };
+  return {
+    answer,
+    queries,
+    rejectedReplies: 0,
+    rejections: [],
+    truncatedReplies: 0,
+    modelCalls: [],
+  };
 }
 
 describe('runChat over the golden store', () => {

@@ -68,12 +68,40 @@ export interface ToolRequest {
   readonly thinking?: boolean;
 }
 
+/** What one model call returned besides the tool call or the text: the
+ * provider's stop reason, the token counts, and the thinking text the API
+ * sent back. Empty thinking means the API omitted it. Present when the
+ * provider reports it, including on a reply cut at the cap. */
+export interface ModelCallRecord {
+  readonly stopReason: string | null;
+  /** Refusal category and explanation when the provider sent stop_details.
+   * Null when the reply was not a refusal. The fallback credit token is
+   * never stored. */
+  readonly stopDetails: string | null;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  /** Thinking tokens when the provider breaks them out; null when it does not. */
+  readonly thinkingTokens: number | null;
+  readonly thinking: string;
+}
+
 /** The model's reply to a request with tools: the one tool call it made,
  * or its text when it made none. `message` is the assistant turn to
- * replay, provider record included. */
+ * replay, provider record included. `record` is the stop reason, usage
+ * and thinking, when the provider reported them. */
 export type Completion =
-  | { readonly kind: 'tool_call'; readonly call: ToolCall; readonly message: AdapterMessage }
-  | { readonly kind: 'text'; readonly text: string; readonly message: AdapterMessage };
+  | {
+      readonly kind: 'tool_call';
+      readonly call: ToolCall;
+      readonly message: AdapterMessage;
+      readonly record?: ModelCallRecord;
+    }
+  | {
+      readonly kind: 'text';
+      readonly text: string;
+      readonly message: AdapterMessage;
+      readonly record?: ModelCallRecord;
+    };
 
 /** `truncated`: the reply hit the provider's output cap (stop reason
  * max_tokens or length) - a runaway, asked for again by the turn loop
@@ -84,11 +112,21 @@ export type LlmErrorKind = 'auth' | 'rate_limit' | 'malformed_response' | 'trunc
  * ever importing a provider's own error classes. */
 export class LlmError extends Error {
   readonly kind: LlmErrorKind;
+  /** The call this error is about, when the provider returned one before
+   * failing (a reply cut at the cap, a malformed reply). Null when the
+   * request never completed. */
+  readonly record: ModelCallRecord | null;
 
-  constructor(kind: LlmErrorKind, message: string) {
-    super(message);
+  constructor(
+    kind: LlmErrorKind,
+    message: string,
+    record: ModelCallRecord | null = null,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
     this.name = 'LlmError';
     this.kind = kind;
+    this.record = record;
   }
 }
 
