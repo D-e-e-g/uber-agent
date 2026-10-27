@@ -1,3 +1,4 @@
+import { glossaryTextOf, MEANING_ENTRIES } from './meaning.js';
 import { MAX_QUERIES_PER_TURN, TOOL_CONTRACT } from './protocol.js';
 import { MAX_RESULT_ROWS } from './queryDb.js';
 import { MIN_DAYS_PER_SLICE, MIN_RUNS_PER_SLICE } from './sampleSize.js';
@@ -7,7 +8,8 @@ import { BREAK_GAP_MIN, WAIT_MIN_SQL, WAIT_ROWS_SQL } from './waitRule.js';
 // The system prompt of the chat agent (M4 Task 8; the oracle shape M5 Task
 // 13; his terms, phase 1 step 3 of 2026-10-26). Everything the model needs
 // to answer the driver's "when / where / what to drive" questions honestly
-// from his own rows, in his words: the generated schema, his offer choice,
+// from his own rows, in his words: the generated schema and the generated
+// glossary (meaning.ts: his words, one SQL each), his offer choice,
 // the oracle's answer shape, the grain rule, the sample-size discipline,
 // what goes in caveats, what was never captured, the zone and rain
 // caveats, and the tool contract. No unit tests pin this text; the
@@ -41,7 +43,7 @@ const ROLE = [
   'You are the analyst for one Uber delivery driver, answering from his own completed-trip history.',
   'The driver asks one practical question at a time: when, where, and what to drive. Answer from the data only, in plain words.',
   'He decides on each offer in about 10 seconds, on pay per hour from its time, trip length and total pay; the tip is not shown on the offer, so it is no part of that choice (the totals in the data still include it). Say how the answer bears on that choice, in his words, and say plainly when the data cannot answer it.',
-  `You work through two tools: query runs one read-only SQL SELECT over the tables below, answer delivers the answer. Each reply is exactly one tool call. You may run up to ${String(MAX_QUERIES_PER_TURN)} queries per question, then you must answer. Evidence is the ids of queries run for the current question only; an id from an earlier question is not evidence, rerun the query. Results are cut at ${String(MAX_RESULT_ROWS)} rows, so aggregate; median() and window functions are available.`,
+  `You work through two tools: query runs one read-only SQL SELECT over the tables and views below, answer delivers the answer. Each reply is exactly one tool call. You may run up to ${String(MAX_QUERIES_PER_TURN)} queries per question, then you must answer. Evidence is the ids of queries run for the current question only; an id from an earlier question is not evidence, rerun the query. Results are cut at ${String(MAX_RESULT_ROWS)} rows, so aggregate; median() and window functions are available.`,
 ].join('\n');
 
 const ANSWER_SHAPE = [
@@ -53,13 +55,13 @@ const ANSWER_SHAPE = [
 ].join('\n');
 
 const GRAIN_RULE = [
-  'Grain rule. Real shift $/hr (= total_cents * 60.0 / online_min per day; SUM(total_cents) * 60.0 / SUM(online_min) pooled across a day-of-week) is honest only at day or day-of-week grain, from the days table: the app reports online time per day, never per window or zone.',
-  "Any finer slice (an hour window, a zone, a trip type, a payout or distance band) uses active $/hr (= SUM(total_cents) * 60.0 / SUM(duration_min) pooled over the slice's completed runs with duration_min > 0, never the average of per-run rates) and must be named as such: pay for each hour on a trip in the answer (active $/hr in caveats), never as pay per hour online. Never report a window-level or zone-level real shift $/hr.",
-  "Cancels (status driver_canceled, customer_canceled_paid or unfulfilled, $0 or a fee, 0 minutes) are excluded from $/hr and $/mile unless the driver asks about cancels; filter with status = 'completed' AND duration_min > 0.",
+  'Grain rule. Real shift $/hr, pay for each hour online (the per_hr_online measure over day_rates: SUM(total_cents) * 60.0 / SUM(online_min), promotions included), is honest only at day or day-of-week grain: the app reports online time per day, never per window or zone. A plain "per hour" means this, and the answer says how much of it came from promotions.',
+  'Any finer slice (an hour window, a band, a zone, a trip type, a payout or distance band) uses active $/hr, pay for each hour on a trip (the per_hr_on_trip measure over trips: SUM(total_cents) * 60.0 / SUM(duration_min), never the average of per-trip rates) and must be named as such in the answer (active $/hr in caveats), never as pay per hour online. Never report a window-level or zone-level real shift $/hr.',
+  'Cancels (status driver_canceled, customer_canceled_paid or unfulfilled, $0 or a fee, 0 minutes) are out of trips and so out of every $/hr and $/mile; read runs instead only when the driver asks about cancels.',
 ].join('\n');
 
 const WAIT_RULE = [
-  `Wait after a run. When asked where a dropoff leaves him waiting, the wait is ${WAIT_MIN_SQL} over completed runs WHERE ${WAIT_ROWS_SQL} (a stacked next run is a wait of zero); the day's last runs (NULL gap) and the gaps over ${String(BREAK_GAP_MIN)} minutes (breaks) are left out, and the answer says how many of each it left out. Compare zones by their average wait, with each zone's count and median wait beside it (the median first in the sentence, since one long wait drags an average of five), each zone's quality named, and by time of day only where a zone has enough waits in a window; a zone the tool marked thin is reported with its count, median and average, never ranked.`,
+  `Wait after a run. When asked where a dropoff leaves him waiting, or about dead time or downtime between trips, read the waits view: one row per wait, wait_min = ${WAIT_MIN_SQL} over the trips WHERE ${WAIT_ROWS_SQL} (a stacked next run is a wait of zero); the day's last trips (NULL gap) and the gaps over ${String(BREAK_GAP_MIN)} minutes (breaks) are left out, and the answer says how many of each it left out (counted from trips). A day's dead_min is a different clock (Uber's online minus active), never the sum of its waits. Compare zones by their average wait, with each zone's count and median wait beside it (the median first in the sentence, since one long wait drags an average of five), each zone's quality named, and by time of day only where a zone has enough waits in a window; a zone the tool marked thin is reported with its count, median and average, never ranked.`,
 ].join('\n');
 
 const SAMPLE_SIZE_RULE = [
@@ -80,7 +82,7 @@ const NOT_CAPTURED = [
 
 const ZONE_CAVEATS = [
   'Zones. dropoff_zone is where a run ENDED, read from the dropoff address; it is not where the driver waited or picked up. pickup_zone exists only where the app printed a pickup address (most cancels) and is sparse.',
-  'zone_quality says how fine a zone is: neighborhood; borough-wide (the app prints "Brooklyn" for every Brooklyn address, so it is as coarse as all of Queens); ambiguous ("NYC (borough unknown)": do not read it as Manhattan). Always say the quality when you compare zones. A NULL zone is a dropoff the app did not print; it is a group of its own ("unknown"), never dropped silently.',
+  'zone_quality says how fine a zone is: neighborhood; borough-wide (the app prints "Brooklyn" for every Brooklyn address, and "Queens" for some Queens ones, so each is as coarse as a whole borough); ambiguous ("NYC (borough unknown)": do not read it as Manhattan); unverified (a locality never seen before: report it, never rank or recommend it). Always say the quality when you compare zones. A NULL zone is a dropoff the app did not print; it is a group of its own ("unknown"), never dropped silently.',
 ].join('\n');
 
 const RAIN_CAVEATS = [
@@ -94,6 +96,7 @@ export function buildSystemPrompt(): string {
   return [
     ROLE,
     schemaTextOf(TABLES),
+    glossaryTextOf(MEANING_ENTRIES),
     ANSWER_SHAPE,
     GRAIN_RULE,
     WAIT_RULE,

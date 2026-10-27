@@ -467,6 +467,27 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
     expect(check.detail).toMatch(/zone/i);
   });
 
+  it('zoneQualityLabelled passes a zone answer that names an unverified zone as such (a locality never seen before)', () => {
+    const zone = executed(
+      'q1',
+      okGuarded([{ dropoff_zone: 'Hoboken', n: 2 }], 'n', [0], ['dropoff_zone', 'n']),
+    );
+
+    const check = checkOf(
+      checkAnswerMechanically(
+        outcomeOf(
+          answerOf({ answer: 'Hoboken is unverified: 2 runs, a place never seen before.' }),
+          [zone],
+        ),
+        QUESTION_A,
+        undefined,
+      ),
+      'zoneQualityLabelled',
+    );
+
+    expect(check.pass).toBe(true);
+  });
+
   it('zoneQualityLabelled passes a zone answer that names its quality', () => {
     // Arrange
     const zone = executed(

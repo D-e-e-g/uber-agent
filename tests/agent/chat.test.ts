@@ -702,6 +702,7 @@ describe('buildBanner', () => {
       'Weeks: 1',
       'Zones: 24 distinct; 10 runs with no dropoff zone (the app printed Unknown, or the address could not be read)',
       'Unreadable dropoff addresses: 0 (not Unknown, yet no zone read: an address shape the reader has not seen)',
+      'Unverified dropoff zones: 0 (a locality never seen before, reported but never recommended; add it to KNOWN_NEIGHBORHOODS once checked)',
       'Weather: 0 runs without weather',
     ]);
   });
@@ -718,6 +719,7 @@ describe('buildBanner', () => {
       'Weeks: 0',
       'Zones: 0 distinct; 0 runs with no dropoff zone (the app printed Unknown, or the address could not be read)',
       'Unreadable dropoff addresses: 0 (not Unknown, yet no zone read: an address shape the reader has not seen)',
+      'Unverified dropoff zones: 0 (a locality never seen before, reported but never recommended; add it to KNOWN_NEIGHBORHOODS once checked)',
       'Weather: 0 runs without weather',
     ]);
   });

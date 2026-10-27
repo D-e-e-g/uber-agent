@@ -240,9 +240,9 @@ const ZONE_COLUMNS: ReadonlySet<string> = new Set(['dropoff_zone', 'pickup_zone'
 /** A zone column read under an alias still makes a zone answer (fails closed). */
 const ZONE_SQL_PATTERN = /\b(?:dropoff|pickup)_zone\b/i;
 const ZONE_QUALITY_COLUMN = 'zone_quality';
-/** The wordings that label a zone's quality in prose: the three qualities
+/** The wordings that label a zone's quality in prose: the four qualities
  * and the unknown group. */
-const ZONE_QUALITY_PATTERN = /neighborhood|borough|ambiguous|unknown zone/i;
+const ZONE_QUALITY_PATTERN = /neighborhood|borough|ambiguous|unverified|unknown zone/i;
 
 /** The chat's rule (protocol's isUngrounded): no evidence is ungrounded,
  * unless the word is not-in-data. */
@@ -307,7 +307,7 @@ function checkZoneQualityLabelled(outcome: TurnOutcome): CheckResult {
       ? citesQuality
         ? 'zone_quality column cited'
         : 'quality named in the answer or its caveats'
-      : 'a zone answer names no zone quality (neighborhood / borough-wide / NYC borough unknown / unknown zone) in the answer or its caveats',
+      : 'a zone answer names no zone quality (neighborhood / borough-wide / NYC borough unknown / unverified / unknown zone) in the answer or its caveats',
   };
 }
 
