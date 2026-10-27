@@ -29,13 +29,18 @@ import { citedOkOf, solidRowProblems, type CitedOkQuery, type Trust } from '../a
 type OkQuery = CitedOkQuery;
 
 /** The measurements the system prompt names as never captured (prompts.ts
- * NOT_CAPTURED), as the words an answer may use for them. */
+ * NOT_CAPTURED), as the words an answer may use for them. Online time is
+ * captured per day, so naming it is naming the grain it lacks (per hour,
+ * window, zone or type) within the same sentence, in any wording: "online
+ * time per zone", "online time only per day, never per trip type". A
+ * period before a digit is a decimal ($24.28), not the sentence's end;
+ * the proxy's own "per hour on a trip" is not the missing grain. */
 const MISSING_MEASUREMENT_PATTERN =
-  /online time per (?:hour|window|zone|type|trip type)|\boffline\b|\bsessions?\b|offers? declined|declined offers?|\bsurge\b|base (?:fare|pay)|\bgps\b|(?<!en )\broutes?\b|repositioning|return time|\blog[- ]?on\b/i;
+  /online time(?:[^.]|\.(?=\d)){0,80}\bper (?:hour(?! on a trip)|window|zone|(?:trip )?type)\b|\boffline\b|\bsessions?\b|offers? declined|declined offers?|\bsurge\b|base (?:fare|pay)|\bgps\b|(?<!en )\broutes?\b|repositioning|return time|\blog[- ]?on\b/i;
 /** The answer must also say the measurement is missing, not make a claim
  * about it. */
 const MISSING_CUE_PATTERN =
-  /\bnot (?:captured|recorded|stored|available|split|in the data|known)|\bnever (?:captured|recorded|stored)|\bno (?:\w+ )?(?:data|column|traces?|records?)\b|\bmerged\b|only proxy|cannot (?:be )?answer|unanswerable/i;
+  /\bnot (?:captured|recorded|stored|available|split|in the data|known)|\b(?:never|not) (?:captured|recorded|stored|per (?:hour|window|zone|(?:trip )?type))\b|\bonly per day\b|\bno (?:\w+ )?(?:data|column|traces?|records?)\b|\bno (?:hourly|per[- ]hour|window|zone|(?:trip[- ])?type) rate\b|\bmerged\b|only proxy|\bcan(?:'t|not) (?:be )?answer|\bcan(?:'t|not) (?:give you|say|split) (?:\w+ ){0,6}?(?:per|by|online)\b|unanswerable/i;
 const MISSING_MEASUREMENTS =
   'online time per hour, window, zone or trip type, offline or session boundaries, declined offers, surge or base split, GPS or routes, repositioning or return time, log-on times';
 

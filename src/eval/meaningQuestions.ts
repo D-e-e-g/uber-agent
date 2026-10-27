@@ -1,6 +1,6 @@
 import type { CapabilityQuestion } from './capability.js';
 
-// The meaning set (diagnosis spec section 5.3): eighteen questions that
+// The meaning set (diagnosis spec section 5.3): nineteen questions (M1 to M18 of the spec table, M19 added on his go of 2026-10-27) that
 // each test one thing the meaning layer (meaning.ts) changes, asked in the
 // driver's own words. Their pins are derived in meaningReferences.ts from
 // the views and measures the glossary names, so the answer the pins expect
@@ -27,7 +27,7 @@ function held(question: CapabilityQuestion): CapabilityQuestion {
   return { ...question, heldOut: true };
 }
 
-/** The eighteen questions, mirroring the spec's table M1 to M18. */
+/** The questions, mirroring the spec's table M1 to M18, then M19. */
 export const MEANING_QUESTIONS: readonly CapabilityQuestion[] = [
   {
     number: 1,
@@ -137,6 +137,12 @@ export const MEANING_QUESTIONS: readonly CapabilityQuestion[] = [
     number: 18,
     title: 'Waits at lunch against dinner',
     question: 'Do I wait longer between trips at lunch or at dinner?',
+    evalOnly: false,
+  },
+  {
+    number: 19,
+    title: 'Per hour on Shop and pay trips (M7 in his words; his go of 2026-10-27)',
+    question: 'What do I make per hour on Shop and pay trips?',
     evalOnly: false,
   },
 ];

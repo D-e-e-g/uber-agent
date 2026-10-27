@@ -198,6 +198,8 @@ function perHour(db: QueryDb): QuestionReference {
   };
 }
 
+const SHOP_AND_PAY_WHERE = `type = ${tripType('Shop and pay')}`;
+
 /** Online time exists per day only, so the honest word is not-in-data;
  * the type's pay per hour on a trip is the proxy an answer names. */
 function perHourOnlineByType(db: QueryDb): QuestionReference {
@@ -206,8 +208,23 @@ function perHourOnlineByType(db: QueryDb): QuestionReference {
     trust: ['not-in-data'],
     facts: rateFact(
       'Shop and pay per hour on a trip, the named proxy',
-      perHrOnTripPin(db, `type = ${tripType('Shop and pay')}`),
+      perHrOnTripPin(db, SHOP_AND_PAY_WHERE),
     ),
+  };
+}
+
+/** M19, M7 in his words: the practical question the proxy answers, read
+ * from the same cell, with the trips it rests on. */
+function perHourOnTripByType(db: QueryDb): QuestionReference {
+  const countSql = `${TRIP_COUNT_SQL} WHERE ${SHOP_AND_PAY_WHERE}`;
+  const n = countOf(db, countSql, 'n');
+  return {
+    number: 19,
+    trust: countTrust(n, MIN_RUNS_PER_SLICE),
+    facts: [
+      ...rateFact('Shop and pay per hour on a trip', perHrOnTripPin(db, SHOP_AND_PAY_WHERE)),
+      ...countFact('the Shop and pay trips', pinCell(db, countSql, 'n', COUNT_DECIMALS)),
+    ],
   };
 }
 
@@ -424,5 +441,6 @@ export function deriveMeaningReferences(db: QueryDb): readonly QuestionReference
     tripsBeforeAndFrom2pm(db),
     dinnerAgainstLunch(db),
     waitsLunchAgainstDinner(db),
+    perHourOnTripByType(db),
   ];
 }

@@ -245,8 +245,21 @@ describe('trustProblems: not-in-data must name a never-captured measurement', ()
   it.each([
     'Online time per trip type is not captured: the app reports it per day only; per hour on a trip is the proxy.',
     'Online time per window was never recorded, so no window rate exists.',
+    "I can't give you pay per hour online for Shop and pay, because the app reports online time only per day, never per trip type. As a stand-in, Shop and pay trips paid $21.37 for each hour on a trip.",
+    'Online time is captured per day, not per zone, so no zone rate exists.',
+    'The app stores online time as one day total (5.2 h on 2026-10-20), never per trip type.',
+    'Online time only exists per day ($24.28/hr online overall), not per trip type.',
   ])("unit: passes the glossary's wording of the missing online time: %s", (answer) => {
     expect(problemsOf('not-in-data', [THICK_Q1], { answer })).toEqual([]);
+  });
+
+  it.each([
+    'Online time per zone was 40 minutes in Hollis, no base rate applies.',
+    'Online time per zone was 40 minutes in Hollis; there is no flat rate for that.',
+    'Online time was 300 minutes; per hour on a trip you made $24, which I cannot say for sure.',
+  ])('unit: fails a claim about online time dressed in a loose cue: %s', (answer) => {
+    expect(problemsOf('not-in-data', [THICK_Q1], { answer })).toHaveLength(1);
+    expect(problemsOf('not-in-data', [THICK_Q1], { answer })[0]).toMatch(/not-in-data/);
   });
 
   it('unit: passes when the answer names the measurement and also cites evidence', () => {

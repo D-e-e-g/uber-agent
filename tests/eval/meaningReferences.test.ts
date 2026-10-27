@@ -13,7 +13,7 @@ import {
   type QuestionReference,
 } from '../../src/eval/references.js';
 
-// The meaning set (diagnosis spec section 5.3): eighteen questions in his
+// The meaning set (diagnosis spec section 5.3): the eighteen questions in his
 // words, each testing one thing the meaning layer changes, with pins
 // derived from the views the glossary names. The committed
 // golden-web/references-meaning.json is verified against the golden-web
@@ -50,10 +50,10 @@ function valuesOf(number: number): readonly number[] {
   return pinned(number).facts.flatMap((fact) => fact.anyOf.map((value) => value.value));
 }
 
-describe('MEANING_QUESTIONS: the spec table M1 to M18', () => {
-  it('holds eighteen questions numbered 1 to 18 in order, none eval-only', () => {
+describe('MEANING_QUESTIONS: the spec table M1 to M18, then M19', () => {
+  it('holds nineteen questions numbered 1 to 19 in order, none eval-only', () => {
     expect(MEANING_QUESTIONS.map((question) => question.number)).toEqual(
-      Array.from({ length: 18 }, (_, index) => index + 1),
+      Array.from({ length: 19 }, (_, index) => index + 1),
     );
     expect(MEANING_QUESTIONS.every((question) => !question.evalOnly)).toBe(true);
     expect(MEANING_QUESTIONS.every((question) => question.question.trim() !== '')).toBe(true);
@@ -188,6 +188,17 @@ describe('the templates over the golden week', () => {
       'the median wait at lunch (0 minutes)',
       'the median wait at dinner (0.5 minutes)',
     ]);
+  });
+
+  it('M19, M7 in his words: pins Shop and pay per hour on a trip ($24.28) over its 16 golden trips, solid or thin, the same cell M7 names as the proxy', () => {
+    expect(pinned(19).trust).toEqual(['solid', 'thin']);
+    expect(labelsOf(19)).toEqual([
+      'Shop and pay per hour on a trip ($24.28/hr)',
+      'the Shop and pay trips (16)',
+    ]);
+    expect(pinned(19).facts[0]?.anyOf[0]?.sql).toBe(pinned(7).facts[0]?.anyOf[0]?.sql);
+    expect(MEANING_QUESTIONS[18]?.question).toBe('What do I make per hour on Shop and pay trips?');
+    expect(MEANING_QUESTIONS[18]?.heldOut).toBeUndefined();
   });
 
   it('every label states its pinned value as the driver reads it, and every pin reads back', () => {

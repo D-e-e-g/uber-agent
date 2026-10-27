@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pinnedAt": "2026-10-27T04:46:10.999Z",
+  "pinnedAt": "2026-10-27T14:15:44.883Z",
   "questions": [
     {
       "number": 1,
@@ -436,6 +436,37 @@
               "column": "median_wait_min",
               "value": 0.5,
               "decimals": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 19,
+      "trust": [
+        "solid",
+        "thin"
+      ],
+      "facts": [
+        {
+          "label": "Shop and pay per hour on a trip ($24.28/hr)",
+          "anyOf": [
+            {
+              "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS per_hr_on_trip FROM trips WHERE type = 'Shop and pay'",
+              "column": "per_hr_on_trip",
+              "value": 2427.87,
+              "decimals": 2
+            }
+          ]
+        },
+        {
+          "label": "the Shop and pay trips (16)",
+          "anyOf": [
+            {
+              "sql": "SELECT COUNT(*) AS n FROM trips WHERE type = 'Shop and pay'",
+              "column": "n",
+              "value": 16,
+              "decimals": 0
             }
           ]
         }

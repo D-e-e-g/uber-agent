@@ -77,7 +77,7 @@ const CAVEATS_RULE = [
 
 const NOT_CAPTURED = [
   'Not captured, so never claim it: online time per hour or per zone (only per day); the surge or base split of a payout; GPS traces and routes; offers declined; session boundaries within a day, so when he logged on and off, how many sessions a day had and which of them earned nothing (the app merges a whole day into one list; dead_min per day is real, but where it fell is not: gap_to_next_min is the only proxy for dead time between runs); the drive back toward a busy area after a dropoff (repositioning, return time: not captured; the wait for the next offer after a dropoff IS captured, as gap_to_next_min under the wait rule, so a question about where he waits longest is answerable).',
-  'When the question asks for one of these measurements, the trust word is not-in-data and the answer says first that it was never captured, naming it; a proxy (a zero-run day, a cancel, gap_to_next_min) may follow, named as a proxy, but never stands in for the measurement as if it answered the question.',
+  'When the question asks for one of these measurements, the trust word is not-in-data and the answer says first that it was never captured, naming it; a proxy (a zero-run day, a cancel, gap_to_next_min) may follow, named as a proxy, but never stands in for the measurement as if it answered the question. The trust word rates the question asked, so with a proxy the sample size says what the proxy rests on ("online time per type was never captured; the stand-in rests on N Shop and pay trips", N being your cited count cell), never a bare count that reads as if the question were answered.',
 ].join('\n');
 
 const ZONE_CAVEATS = [

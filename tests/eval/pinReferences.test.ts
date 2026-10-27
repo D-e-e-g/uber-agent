@@ -62,7 +62,10 @@ describe('pin-references', () => {
     const committed = await loadReferences(GOLDEN_WEB_DATA_DIR, MEANING_REFERENCES_FILE);
     expect(written?.pinnedAt).toBe(PINNED_AT.toISOString());
     expect(written?.questions).toEqual(committed?.questions);
-    expect(result.report).toContain('Pinned 18 meaning questions to');
+    expect(result.report).toContain('Pinned 19 meaning questions to');
+    expect(result.report).toContain(
+      'Q19 solid or thin: Shop and pay per hour on a trip ($24.28/hr); the Shop and pay trips (16)',
+    );
     expect(result.report).toContain(
       'Q1 solid or thin: the waits counted (38); the median wait (0.5 minutes)',
     );
