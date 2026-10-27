@@ -82,7 +82,16 @@ export const TIME_OF_DAY_SQL = `CASE ${TIME_OF_DAY_BANDS.map(
 
 /** Minutes after midnight of the EARNINGS date (the 4 AM day): a spillover
  * run at 1 AM reads 1500, after the evening it belongs to. */
-const DAY_CLOCK_MIN_SQL = `start_minute + is_spillover * ${String(MINUTES_PER_DAY)}`;
+export const DAY_CLOCK_MIN_SQL = `start_minute + is_spillover * ${String(MINUTES_PER_DAY)}`;
+
+/** The offer types as the app names them. */
+export const TRIP_TYPES: readonly string[] = [
+  'EATS Delivery',
+  'Shop and pay',
+  'Courier',
+  'Courier Saver',
+  'Order and pay',
+];
 
 export type MeaningSource =
   'the trip list' | "Uber's day summary" | 'a rule' | 'the dropoff address';
@@ -270,7 +279,7 @@ const TRIP_TYPES_LIST: ListEntry = {
   words: ['Eats', 'food', 'shop', 'Shop and pay', 'courier', 'order and pay'],
   meaning: `the offer type as the app names it: 'EATS Delivery' (Eats, food), 'Shop and pay' (shop), 'Courier', 'Courier Saver', 'Order and pay'`,
   source: 'the trip list',
-  values: ['EATS Delivery', 'Shop and pay', 'Courier', 'Courier Saver', 'Order and pay'],
+  values: TRIP_TYPES,
   limits: 'a column of runs and trips; the exact text, single-quoted',
 };
 

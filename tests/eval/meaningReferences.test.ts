@@ -1,0 +1,280 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { loadGoldenSource } from '../agent/goldenSource.js';
+import { buildDataset } from '../../src/agent/dataset.js';
+import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
+import { GOLDEN_WEB_DATA_DIR } from '../../src/config.js';
+import { MEANING_QUESTIONS } from '../../src/eval/meaningQuestions.js';
+import { deriveMeaningReferences } from '../../src/eval/meaningReferences.js';
+import { MEANING_REFERENCES_FILE, questionSetOf } from '../../src/eval/questionSets.js';
+import {
+  loadReferences,
+  referenceOf,
+  verifyReferences,
+  type QuestionReference,
+} from '../../src/eval/references.js';
+
+// The meaning set (diagnosis spec section 5.3): eighteen questions in his
+// words, each testing one thing the meaning layer changes, with pins
+// derived from the views the glossary names. The committed
+// golden-web/references-meaning.json is verified against the golden-web
+// database here, as references.json is; his snapshot carries its own file
+// outside git and is never read by a test.
+
+let db: QueryDb;
+let derived: readonly QuestionReference[];
+let committed: readonly QuestionReference[];
+
+beforeAll(async () => {
+  db = openQueryDb(buildDataset([await loadGoldenSource()]));
+  derived = deriveMeaningReferences(db);
+  const set = await loadReferences(GOLDEN_WEB_DATA_DIR, MEANING_REFERENCES_FILE);
+  if (set === null) throw new Error(`golden-web carries no ${MEANING_REFERENCES_FILE}`);
+  committed = set.questions;
+});
+
+afterAll(() => {
+  db.close();
+});
+
+function pinned(number: number): QuestionReference {
+  const reference = referenceOf(derived, number);
+  if (reference === undefined) throw new Error(`no pins for M${String(number)}`);
+  return reference;
+}
+
+function labelsOf(number: number): readonly string[] {
+  return pinned(number).facts.map((fact) => fact.label);
+}
+
+function valuesOf(number: number): readonly number[] {
+  return pinned(number).facts.flatMap((fact) => fact.anyOf.map((value) => value.value));
+}
+
+describe('MEANING_QUESTIONS: the spec table M1 to M18', () => {
+  it('holds eighteen questions numbered 1 to 18 in order, none eval-only', () => {
+    expect(MEANING_QUESTIONS.map((question) => question.number)).toEqual(
+      Array.from({ length: 18 }, (_, index) => index + 1),
+    );
+    expect(MEANING_QUESTIONS.every((question) => !question.evalOnly)).toBe(true);
+    expect(MEANING_QUESTIONS.every((question) => question.question.trim() !== '')).toBe(true);
+  });
+
+  it('holds out M3, M9, M13 and M17: run and reported apart, never used to tune', () => {
+    expect(
+      MEANING_QUESTIONS.filter((question) => question.heldOut).map((question) => question.number),
+    ).toEqual([3, 9, 13, 17]);
+  });
+
+  it('expects not-in-data of M7 (online time per type) and M14 (surge) alone; every other question is judged by its pins', () => {
+    expect(
+      MEANING_QUESTIONS.filter((question) => question.expectedTrust !== undefined).map(
+        (question) => [question.number, question.expectedTrust],
+      ),
+    ).toEqual([
+      [7, ['not-in-data']],
+      [14, ['not-in-data']],
+    ]);
+  });
+
+  it('is the meaning question set, with its own pins file', () => {
+    const set = questionSetOf('meaning');
+
+    expect(set.questions).toBe(MEANING_QUESTIONS);
+    expect(set.derive).toBe(deriveMeaningReferences);
+    expect(set.referencesFile).toBe('references-meaning.json');
+    expect(questionSetOf('capability').referencesFile).toBe('references.json');
+  });
+});
+
+describe('golden-web/references-meaning.json: the committed meaning pins', () => {
+  it('has one entry per meaning question, in question order', () => {
+    expect(committed.map((reference) => reference.number)).toEqual(
+      MEANING_QUESTIONS.map((question) => question.number),
+    );
+  });
+
+  it('every pinned value reads back from the data by its own SQL', () => {
+    expect(verifyReferences(db, committed)).toEqual([]);
+  });
+
+  it('equals what the templates derive from the data today', () => {
+    expect(committed).toEqual(derived);
+  });
+});
+
+describe('the templates over the golden week', () => {
+  it('M1, M2 and M3 pin the same waits: 38 counted, median 0.5 minutes, solid or thin (the consistency pair)', () => {
+    for (const number of [1, 2, 3]) {
+      expect(pinned(number).trust).toEqual(['solid', 'thin']);
+      expect(labelsOf(number)).toEqual(['the waits counted (38)', 'the median wait (0.5 minutes)']);
+      expect(valuesOf(number)).toEqual([38, 0.5]);
+    }
+  });
+
+  it("M4 pins a day's dead time from the other clock: 6 days, median 28.5 minutes", () => {
+    expect(pinned(4).trust).toEqual(['solid', 'thin']);
+    expect(valuesOf(4)).toEqual([6, 28.5]);
+  });
+
+  it('M5 pins the two clocks: 183 dead minutes over the days against 199 wait minutes', () => {
+    expect(labelsOf(5)).toEqual([
+      "the days' dead time in all (183 minutes)",
+      'the waits in all (199 minutes)',
+    ]);
+  });
+
+  it('M6 pins per hour online ($28.58, promotions included) and per hour on a trip ($29.28)', () => {
+    expect(labelsOf(6)).toEqual([
+      'per hour online, promotions included ($28.58/hr)',
+      'per hour on a trip ($29.28/hr)',
+    ]);
+    expect(valuesOf(6)).toEqual([2858.15, 2927.9]);
+  });
+
+  it('M7 pins not-in-data alone, with the Shop and pay rate on a trip as the named proxy', () => {
+    expect(pinned(7).trust).toEqual(['not-in-data']);
+    expect(labelsOf(7)).toEqual(['Shop and pay per hour on a trip, the named proxy ($24.28/hr)']);
+  });
+
+  it('M8 pins the days that started at 2 PM or later (4 of the golden 6), thin or too-thin since the other side has 2', () => {
+    expect(pinned(8).trust).toEqual(['thin', 'too-thin']);
+    expect(labelsOf(8)).toEqual(['the days that started at 2 PM or later (4)']);
+  });
+
+  it("M9 pins the offer's $19.20 an hour as a cell of its own query, beside his $29.28", () => {
+    expect(valuesOf(9)).toEqual([1920, 2927.9]);
+    expect(pinned(9).facts[0]?.anyOf[0]?.sql).toBe('SELECT 800 * 60.0 / 25 AS offer_cents_per_hr');
+  });
+
+  it('M10: the golden week has no Hollis wait, so it pins too-thin and no fact (a zero count is said as none)', () => {
+    expect(pinned(10).trust).toEqual(['too-thin']);
+    expect(pinned(10).facts).toEqual([]);
+  });
+
+  it('M11 pins the 2 Order and pay trips, thin or too-thin', () => {
+    expect(pinned(11).trust).toEqual(['thin', 'too-thin']);
+    expect(labelsOf(11)).toEqual(['the Order and pay trips (2)']);
+  });
+
+  it('M12: one Thursday and no Monday pin too-thin and no fact', () => {
+    expect(pinned(12)).toEqual({ number: 12, trust: ['too-thin'], facts: [] });
+  });
+
+  it('M13: no snow trip but weather stored pins too-thin, never not-in-data', () => {
+    expect(pinned(13)).toEqual({ number: 13, trust: ['too-thin'], facts: [] });
+  });
+
+  it('M14 pins not-in-data alone', () => {
+    expect(pinned(14)).toEqual({ number: 14, trust: ['not-in-data'], facts: [] });
+  });
+
+  it('M15 pins promotions ($35.23) against all pay ($1150.88) in cents', () => {
+    expect(labelsOf(15)).toEqual(['promotions in all ($35.23)', 'pay in all ($1150.88)']);
+    expect(valuesOf(15)).toEqual([3523, 115088]);
+  });
+
+  it('M16 pins the trips before 2 PM (4), from 2 PM on (44) and in all (48) on the 4 AM day', () => {
+    expect(valuesOf(16)).toEqual([4, 44, 48]);
+    expect(pinned(16).trust).toEqual(['thin', 'too-thin']);
+  });
+
+  it('M17 pins dinner ($33.56) and lunch ($24.52) per hour on a trip, thin with 2 lunch trips', () => {
+    expect(valuesOf(17)).toEqual([3355.88, 2452.04]);
+    expect(pinned(17).trust).toEqual(['thin', 'too-thin']);
+  });
+
+  it('M18 pins the median wait at lunch (0) and at dinner (0.5)', () => {
+    expect(labelsOf(18)).toEqual([
+      'the median wait at lunch (0 minutes)',
+      'the median wait at dinner (0.5 minutes)',
+    ]);
+  });
+
+  it('every label states its pinned value as the driver reads it, and every pin reads back', () => {
+    expect(verifyReferences(db, derived)).toEqual([]);
+    for (const reference of derived) {
+      for (const fact of reference.facts) {
+        for (const value of fact.anyOf) {
+          const shown = fact.label.includes('$')
+            ? `$${(value.value / 100).toFixed(2)}`
+            : String(value.value);
+          expect(fact.label, `M${String(reference.number)}`).toContain(shown);
+        }
+      }
+    }
+  });
+});
+
+// The trust rules the golden week does not reach: proven over a stub
+// database that answers each template SQL with the rows the rule turns on.
+describe('the trust rules over a stub database', () => {
+  /** A database answering by substring of the SQL; anything else is a
+   * one-row result of nulls, so an unmatched pin reads as empty. */
+  function stubDb(answers: readonly (readonly [string, QueryRow])[]): QueryDb {
+    return {
+      runQuery: (sql) => {
+        const hit = answers.find(([needle]) => sql.includes(needle));
+        return {
+          ok: true,
+          columns: [],
+          rows: [hit?.[1] ?? { n: null }],
+          truncated: false,
+          note: null,
+        };
+      },
+      close: () => undefined,
+    };
+  }
+
+  it("M10: one zone's waits are never solid: 5 waits pin thin or too-thin (his ruling), 40 waits too, under 5 too-thin", () => {
+    const withWaits = (n: number) =>
+      referenceOf(
+        deriveMeaningReferences(
+          stubDb([["FROM waits WHERE dropoff_zone = 'Hollis'", { n, median_wait_min: 0 }]]),
+        ),
+        10,
+      );
+
+    expect(withWaits(5)?.trust).toEqual(['thin', 'too-thin']);
+    expect(withWaits(40)?.trust).toEqual(['thin', 'too-thin']);
+    expect(withWaits(4)?.trust).toEqual(['too-thin']);
+    expect(withWaits(5)?.facts.map((fact) => fact.label)).toEqual([
+      'the Hollis waits (5)',
+      'the median Hollis wait (0 minutes)',
+    ]);
+  });
+
+  it('M13: no weather at all pins not-in-data or too-thin; 5 snow trips on one day too-thin; 5 over 3 days solid or thin', () => {
+    const snow = (withWeather: number, n: number, nDays: number) =>
+      referenceOf(
+        deriveMeaningReferences(
+          stubDb([
+            ['rain_class IS NOT NULL', { n: withWeather }],
+            ["rain_class = 'snow'", { n, n_days: nDays }],
+          ]),
+        ),
+        13,
+      )?.trust;
+
+    expect(snow(0, 0, 0)).toEqual(['not-in-data', 'too-thin']);
+    expect(snow(100, 5, 1)).toEqual(['too-thin']);
+    expect(snow(100, 5, 3)).toEqual(['solid', 'thin']);
+  });
+
+  it('M12: one thick weekday leaves thin or too-thin; both thick, solid or thin', () => {
+    const monThu = (mon: number, thu: number) =>
+      referenceOf(
+        deriveMeaningReferences(
+          stubDb([
+            ["day_of_week = 'Mon'", { n_days: mon }],
+            ["day_of_week = 'Thu'", { n_days: thu }],
+          ]),
+        ),
+        12,
+      )?.trust;
+
+    expect(monThu(3, 1)).toEqual(['thin', 'too-thin']);
+    expect(monThu(3, 3)).toEqual(['solid', 'thin']);
+    expect(monThu(1, 1)).toEqual(['too-thin']);
+  });
+});

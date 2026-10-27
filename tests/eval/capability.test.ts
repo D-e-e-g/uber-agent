@@ -812,6 +812,33 @@ describe('runCapabilityEval over the golden store', () => {
     expect(report).toContain('Total calls: 5');
   });
 
+  it('a held-out question is tallied apart under its set name, and the capability set prints no held-out line', async () => {
+    // Arrange: Q-b held out, under the meaning set
+    const heldOut = { ...QUESTION_B, heldOut: true };
+
+    // Act
+    const meaning = await runCapabilityEval(
+      evalOptions(new ScriptedAdapter(PASSING_SCRIPT), {
+        questions: [QUESTION_A, heldOut],
+        questionSet: 'meaning',
+      }),
+    );
+    const capability = await runCapabilityEval(evalOptions(new ScriptedAdapter(PASSING_SCRIPT)));
+    const meaningReport = renderCapabilityReport(meaning);
+    const capabilityReport = renderCapabilityReport(capability);
+
+    // Assert
+    expect(meaning.pass).toBe(true);
+    expect(meaningReport).toContain('1 of 1 practical questions passed');
+    expect(meaningReport).toContain(
+      '1 of 1 held-out questions passed (reported apart, never tuned on)',
+    );
+    expect(meaningReport).toContain('Question set: meaning');
+    expect(capabilityReport).toContain('2 of 2 practical questions passed');
+    expect(capabilityReport).not.toContain('held-out');
+    expect(capabilityReport).toContain('Question set: capability');
+  });
+
   it('with the golden pins a Q1 answer with no Saturday figure fails referenceNumbers and the run; with no pins the check is skipped', async () => {
     // Arrange: the same zone script, run under each label set
     const script = [

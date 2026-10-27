@@ -330,7 +330,7 @@ describe('eval-capability command', () => {
     // Assert
     expect(unknown.code).toBe(1);
     expect(unknown.stderr).toContain(
-      'node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>] [--question <n>]...',
+      'node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>] [--set capability|meaning] [--question <n>]...',
     );
   });
 
@@ -341,7 +341,9 @@ describe('eval-capability command', () => {
 
     // Assert: 99 fails on the flag; 3 gets as far as the key
     expect(unknown.code).toBe(1);
-    expect(unknown.stderr).toContain('--question 99: no such question (1-11)');
+    expect(unknown.stderr).toContain(
+      '--question 99: no such question in the capability set (1-11)',
+    );
     expect(unknown.stderr).not.toContain('XAI_API_KEY');
     expect(known.code).toBe(1);
     expect(known.stderr).toContain('XAI_API_KEY');

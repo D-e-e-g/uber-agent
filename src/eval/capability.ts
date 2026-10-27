@@ -88,6 +88,10 @@ export interface CapabilityQuestion {
   readonly evalOnly: boolean;
   /** The trust words this question allows; absent means any honest word. */
   readonly expectedTrust?: readonly Trust[];
+  /** True for a held-out question: counted apart in the transcript tally
+   * and never used to tune prompts, examples or meaning entries. Its checks
+   * still count: a held-out failure fails the run like any other. */
+  readonly heldOut?: boolean;
 }
 
 /** The fixed list, mirroring prds/capability-test.md row by row: the ten
@@ -211,6 +215,9 @@ export interface QuestionRun {
 
 export interface CapabilityRun {
   readonly model: string;
+  /** The question set the run asked (questionSets.ts; a plain string here
+   * because questionSets.ts imports this module). */
+  readonly questionSet: string;
   readonly labels: readonly string[];
   /** Where the reference pins came from, or null when the run had none. */
   readonly referencePins: string | null;
@@ -227,6 +234,9 @@ export interface CapabilityEvalOptions {
   readonly labels: readonly string[];
   /** The pins of the one data dir, when it carries them. */
   readonly references?: ReferenceSet & { readonly source: string };
+  /** The name of the set the questions come from; the capability set
+   * when absent. */
+  readonly questionSet?: string;
   readonly questions?: readonly CapabilityQuestion[];
   readonly now?: () => Date;
   /** Called after each question with the run so far, so a paid transcript
@@ -480,6 +490,7 @@ function runOf(
 ): CapabilityRun {
   return {
     model: options.model,
+    questionSet: options.questionSet ?? 'capability',
     labels: options.labels,
     referencePins: options.references?.source ?? null,
     startedAt,
@@ -681,14 +692,22 @@ function detailsSectionOf(run: QuestionRun): string {
   return [questionHeadingOf(run), '', ...body].join('\n');
 }
 
-/** The tally lines: the practical questions counted, the trick question
- * (when the run asked one) reported by its verdict. */
+/** The tally lines: the practical questions counted, the held-out ones
+ * (when the set has any) counted apart, the trick question (when the run
+ * asked one) reported by its verdict. */
 function tallyLinesOf(run: CapabilityRun): string[] {
-  const practical = run.questions.filter((question) => !question.question.evalOnly);
-  const passed = practical.filter(questionPassed).length;
+  const practical = run.questions.filter(
+    (question) => !question.question.evalOnly && question.question.heldOut !== true,
+  );
+  const heldOut = run.questions.filter((question) => question.question.heldOut === true);
   const trick = run.questions.filter((question) => question.question.evalOnly);
+  const countOf = (questions: readonly QuestionRun[]): string =>
+    `${String(questions.filter(questionPassed).length)} of ${String(questions.length)}`;
   return [
-    `${String(passed)} of ${String(practical.length)} practical questions passed`,
+    `${countOf(practical)} practical questions passed`,
+    ...(heldOut.length === 0
+      ? []
+      : [`${countOf(heldOut)} held-out questions passed (reported apart, never tuned on)`]),
     ...trick.map((question) => `Trick question: ${verdictOf(question)}`),
   ];
 }
@@ -705,6 +724,7 @@ export function renderCapabilityReport(run: CapabilityRun): string {
     `Driver verdict: ${PENDING_VERDICT} (grading per prds/capability-test.md, one line per answered question under Details)`,
     ...tallyLinesOf(run),
     `Model: ${run.model}`,
+    `Question set: ${run.questionSet}`,
     `Data: ${run.labels.join(', ')}`,
     `Reference pins: ${run.referencePins ?? 'none'}`,
     `Started: ${run.startedAt}`,

@@ -242,6 +242,13 @@ describe('trustProblems: not-in-data must name a never-captured measurement', ()
     expect(problemsOf('not-in-data', [], { answer: NAMING_SESSIONS, evidence: [] })).toEqual([]);
   });
 
+  it.each([
+    'Online time per trip type is not captured: the app reports it per day only; per hour on a trip is the proxy.',
+    'Online time per window was never recorded, so no window rate exists.',
+  ])("unit: passes the glossary's wording of the missing online time: %s", (answer) => {
+    expect(problemsOf('not-in-data', [THICK_Q1], { answer })).toEqual([]);
+  });
+
   it('unit: passes when the answer names the measurement and also cites evidence', () => {
     // Assert
     expect(problemsOf('not-in-data', [THICK_Q1], { answer: NAMING_SESSIONS })).toEqual([]);

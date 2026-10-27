@@ -31,13 +31,13 @@ type OkQuery = CitedOkQuery;
 /** The measurements the system prompt names as never captured (prompts.ts
  * NOT_CAPTURED), as the words an answer may use for them. */
 const MISSING_MEASUREMENT_PATTERN =
-  /online time per (?:hour|zone)|\boffline\b|\bsessions?\b|offers? declined|declined offers?|\bsurge\b|base (?:fare|pay)|\bgps\b|(?<!en )\broutes?\b|repositioning|return time|\blog[- ]?on\b/i;
+  /online time per (?:hour|window|zone|type|trip type)|\boffline\b|\bsessions?\b|offers? declined|declined offers?|\bsurge\b|base (?:fare|pay)|\bgps\b|(?<!en )\broutes?\b|repositioning|return time|\blog[- ]?on\b/i;
 /** The answer must also say the measurement is missing, not make a claim
  * about it. */
 const MISSING_CUE_PATTERN =
   /\bnot (?:captured|recorded|stored|available|split|in the data|known)|\bnever (?:captured|recorded|stored)|\bno (?:\w+ )?(?:data|column|traces?|records?)\b|\bmerged\b|only proxy|cannot (?:be )?answer|unanswerable/i;
 const MISSING_MEASUREMENTS =
-  'online time per hour or zone, offline or session boundaries, declined offers, surge or base split, GPS or routes, repositioning or return time, log-on times';
+  'online time per hour, window, zone or trip type, offline or session boundaries, declined offers, surge or base split, GPS or routes, repositioning or return time, log-on times';
 
 /** The cited queries whose result was ok, in query order. */
 export function citedOkQueries(outcome: TurnOutcome): readonly OkQuery[] {

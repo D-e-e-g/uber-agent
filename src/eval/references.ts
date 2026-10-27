@@ -76,11 +76,13 @@ export interface ReferenceSet {
   readonly questions: readonly QuestionReference[];
 }
 
+/** The pins of the capability questions (1 to 11). A second question set
+ * keeps its own file beside the data (questionSets.ts). */
 export const REFERENCES_FILE = 'references.json';
 const SCHEMA_VERSION = 1;
-const RATE_DECIMALS = 2;
-const COUNT_DECIMALS = 0;
-const WAIT_DECIMALS = 1;
+export const RATE_DECIMALS = 2;
+export const COUNT_DECIMALS = 0;
+export const WAIT_DECIMALS = 1;
 
 const COMPLETED = `status = 'completed' AND duration_min > 0`;
 const ACTIVE_RATE = 'SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr';
@@ -89,9 +91,9 @@ const SHIFT_RATE = 'SUM(total_cents) * 60.0 / SUM(online_min) AS shift_cents_per
 const DRIVEN = 'online_min > 0';
 const WINDOW_HOURS = 3;
 
-const SOLID_OR_THIN: readonly Trust[] = ['solid', 'thin'];
-const THIN_OR_TOO_THIN: readonly Trust[] = ['thin', 'too-thin'];
-const TOO_THIN: readonly Trust[] = ['too-thin'];
+export const SOLID_OR_THIN: readonly Trust[] = ['solid', 'thin'];
+export const THIN_OR_TOO_THIN: readonly Trust[] = ['thin', 'too-thin'];
+export const TOO_THIN: readonly Trust[] = ['too-thin'];
 /** No rain run at all: too thin to say, or not in the data when no weather
  * was stored for these days. */
 const NO_RAIN: readonly Trust[] = ['too-thin', 'not-in-data'];
@@ -103,22 +105,22 @@ function roundTo(value: number, decimals: number): number {
   return Math.round(value * factor) / factor;
 }
 
-function sqlLiteral(text: string): string {
+export function sqlLiteral(text: string): string {
   return `'${text.replaceAll("'", "''")}'`;
 }
 
-function dollars(cents: number): string {
+export function dollars(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }
 
 /** The rows of one SELECT; a failing SQL is a bug in a template. */
-function rowsOf(db: QueryDb, sql: string): readonly QueryRow[] {
+export function rowsOf(db: QueryDb, sql: string): readonly QueryRow[] {
   const result = db.runQuery(sql);
   if (!result.ok) throw new Error(`reference SQL failed (${result.kind}): ${result.message}`);
   return result.rows;
 }
 
-function numberOf(row: QueryRow | undefined, column: string): number | null {
+export function numberOf(row: QueryRow | undefined, column: string): number | null {
   const value = row?.[column];
   return typeof value === 'number' ? value : null;
 }
@@ -130,7 +132,12 @@ function textOf(row: QueryRow | undefined, column: string): string | null {
 
 /** A pinned cell: the one row of `sql` read at `column`, rounded as the
  * pins are written; null when the slice is empty. */
-function pinCell(db: QueryDb, sql: string, column: string, decimals: number): PinnedValue | null {
+export function pinCell(
+  db: QueryDb,
+  sql: string,
+  column: string,
+  decimals: number,
+): PinnedValue | null {
   const value = numberOf(rowsOf(db, sql)[0], column);
   return value === null ? null : { sql, column, value: roundTo(value, decimals), decimals };
 }
@@ -453,8 +460,8 @@ const referenceFileSchema = z.object({
   ),
 });
 
-export function referencesPathOf(dataDir: string): string {
-  return path.join(dataDir, REFERENCES_FILE);
+export function referencesPathOf(dataDir: string, file = REFERENCES_FILE): string {
+  return path.join(dataDir, file);
 }
 
 /** references.json as written beside a data dir. */
@@ -464,8 +471,11 @@ export function renderReferencesFile(set: ReferenceSet): string {
 
 /** The pins beside a data dir, or null when the dir carries none; a file
  * that is not a pin file refuses by name. */
-export async function loadReferences(dataDir: string): Promise<ReferenceSet | null> {
-  const filePath = referencesPathOf(dataDir);
+export async function loadReferences(
+  dataDir: string,
+  file = REFERENCES_FILE,
+): Promise<ReferenceSet | null> {
+  const filePath = referencesPathOf(dataDir, file);
   let text: string;
   try {
     text = await readFile(filePath, 'utf8');
