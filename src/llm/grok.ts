@@ -1,5 +1,18 @@
 import { errorMessageOf } from '../errors.js';
-import { LlmError, type AdapterMessage, type LlmAdapter } from './adapter.js';
+import {
+  LlmError,
+  type AdapterMessage,
+  type Completion,
+  type LlmAdapter,
+  type ToolRequest,
+  type ToolSpec,
+} from './adapter.js';
+
+// The xAI adapter over the OpenAI-shaped chat completions endpoint. Tools
+// go on the request as strict functions (his order of 2026-10-20); the
+// model answers with `tool_calls`, whose arguments are a JSON string the
+// adapter parses, and a result goes back as a `tool` turn matched by id.
+// One call per reply: parallel tool calls are off.
 
 /** The slice of fetch's Response the adapter reads - injectable for tests. */
 export interface GrokHttpResponseLike {
@@ -34,6 +47,20 @@ type GrokContentBlock =
   | { type: 'text'; text: string };
 type GrokContent = string | GrokContentBlock[];
 
+interface GrokToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+}
+
+type GrokMessage =
+  | {
+      role: 'system' | 'user' | 'assistant';
+      content: GrokContent | null;
+      tool_calls?: GrokToolCall[];
+    }
+  | { role: 'tool'; tool_call_id: string; content: string };
+
 function toGrokContent(message: AdapterMessage): GrokContent {
   const images = message.images ?? [];
   if (images.length === 0) {
@@ -47,6 +74,48 @@ function toGrokContent(message: AdapterMessage): GrokContent {
     },
   }));
   return [...imageBlocks, { type: 'text', text: message.text }];
+}
+
+/** The system message, the cut note appended when the request carries one. */
+function systemOf(system: string, cutNote: string | undefined): string {
+  return cutNote === undefined ? system : `${system}\n\n${cutNote}`;
+}
+
+function toGrokMessage(message: AdapterMessage): GrokMessage {
+  if (message.toolResult !== undefined) {
+    return {
+      role: 'tool',
+      tool_call_id: message.toolResult.callId,
+      content: message.toolResult.content,
+    };
+  }
+  if (message.role === 'assistant' && message.toolCall !== undefined) {
+    const call = message.toolCall;
+    return {
+      role: 'assistant',
+      content: message.text === '' ? null : message.text,
+      tool_calls: [
+        {
+          id: call.id,
+          type: 'function',
+          function: { name: call.name, arguments: JSON.stringify(call.input) },
+        },
+      ],
+    };
+  }
+  return { role: message.role, content: toGrokContent(message) };
+}
+
+function toGrokTool(tool: ToolSpec): unknown {
+  return {
+    type: 'function',
+    function: {
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.inputSchema,
+      strict: true,
+    },
+  };
 }
 
 /** xAI error bodies come as {code, error: string} or OpenAI-style {error: {message}}. */
@@ -77,7 +146,31 @@ function errorKindForStatus(status: number): 'auth' | 'rate_limit' | 'api' {
 }
 
 interface GrokChatCompletion {
-  choices?: { message?: { content?: unknown }; finish_reason?: unknown }[];
+  choices?: {
+    message?: { content?: unknown; tool_calls?: unknown };
+    finish_reason?: unknown;
+  }[];
+}
+
+function isGrokToolCall(value: unknown): value is GrokToolCall {
+  if (typeof value !== 'object' || value === null) return false;
+  const call = value as { id?: unknown; function?: { name?: unknown; arguments?: unknown } };
+  return (
+    typeof call.id === 'string' &&
+    typeof call.function?.name === 'string' &&
+    typeof call.function.arguments === 'string'
+  );
+}
+
+function parseArguments(call: GrokToolCall): unknown {
+  try {
+    return JSON.parse(call.function.arguments) as unknown;
+  } catch {
+    throw new LlmError(
+      'malformed_response',
+      `tool call ${call.function.name} carried arguments that are not JSON`,
+    );
+  }
 }
 
 export class GrokAdapter implements LlmAdapter {
@@ -99,6 +192,48 @@ export class GrokAdapter implements LlmAdapter {
   }
 
   async complete(system: string, messages: readonly AdapterMessage[]): Promise<string> {
+    const choice = await this.request(system, messages, undefined);
+    const text = choice.message?.content;
+    if (typeof text !== 'string' || text === '') {
+      throw new LlmError('malformed_response', 'model returned no text content');
+    }
+    return text;
+  }
+
+  async completeWithTools(
+    system: string,
+    messages: readonly AdapterMessage[],
+    request: ToolRequest,
+  ): Promise<Completion> {
+    const choice = await this.request(system, messages, request);
+    const content = choice.message?.content;
+    const text = typeof content === 'string' ? content : '';
+    const calls: unknown[] = Array.isArray(choice.message?.tool_calls)
+      ? choice.message.tool_calls
+      : [];
+    if (calls.length > 1) {
+      throw new LlmError(
+        'malformed_response',
+        `model returned ${String(calls.length)} tool calls in one reply; one was asked for`,
+      );
+    }
+    const [first] = calls;
+    if (isGrokToolCall(first)) {
+      const call = { id: first.id, name: first.function.name, input: parseArguments(first) };
+      return { kind: 'tool_call', call, message: { role: 'assistant', text, toolCall: call } };
+    }
+    if (text === '') {
+      throw new LlmError('malformed_response', 'model returned neither a tool call nor text');
+    }
+    return { kind: 'text', text, message: { role: 'assistant', text } };
+  }
+
+  /** One request; the first choice back, a cut reply thrown as truncated. */
+  private async request(
+    system: string,
+    messages: readonly AdapterMessage[],
+    request: ToolRequest | undefined,
+  ): Promise<NonNullable<GrokChatCompletion['choices']>[number]> {
     let response: GrokHttpResponseLike;
     try {
       response = await this.fetchFn(`${this.baseUrl}/chat/completions`, {
@@ -111,12 +246,16 @@ export class GrokAdapter implements LlmAdapter {
           model: this.model,
           max_tokens: this.maxOutputTokens,
           messages: [
-            { role: 'system', content: system },
-            ...messages.map((message) => ({
-              role: message.role,
-              content: toGrokContent(message),
-            })),
+            { role: 'system', content: systemOf(system, request?.cutNote) },
+            ...messages.map(toGrokMessage),
           ],
+          ...(request === undefined
+            ? {}
+            : {
+                tools: request.tools.map(toGrokTool),
+                tool_choice: 'auto',
+                parallel_tool_calls: false,
+              }),
         }),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
@@ -144,14 +283,10 @@ export class GrokAdapter implements LlmAdapter {
     const choice = completion.choices?.[0];
     if (choice?.finish_reason === 'length') {
       throw new LlmError(
-        'malformed_response',
-        `model output truncated at ${String(this.maxOutputTokens)} tokens - raise maxOutputTokens`,
+        'truncated',
+        `reply cut at the ${String(this.maxOutputTokens)}-token cap (a thinking runaway)`,
       );
     }
-    const text = choice?.message?.content;
-    if (typeof text !== 'string' || text === '') {
-      throw new LlmError('malformed_response', 'model returned no text content');
-    }
-    return text;
+    return choice ?? {};
   }
 }

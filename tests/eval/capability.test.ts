@@ -1,12 +1,24 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ScriptedAdapter } from '../agent/scriptedAdapter.js';
+import {
+  ScriptedAdapter,
+  answerCall,
+  queryCall,
+  type ScriptedToolCall,
+} from '../agent/scriptedAdapter.js';
 import { loadGoldenSource } from '../agent/goldenSource.js';
-import { LlmError, type LlmAdapter } from '../../src/llm/adapter.js';
+import { LlmError, type LlmAdapter, type ModelCallRecord } from '../../src/llm/adapter.js';
 import { buildDataset } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
 import type { GuardedResult } from '../../src/agent/sampleSize.js';
 import type { AnswerEnvelope, ExecutedQuery, Trust } from '../../src/agent/protocol.js';
-import { renderAnswer, type TurnOutcome } from '../../src/agent/chatLoop.js';
+import { renderAnswer, renderDetails, type TurnOutcome } from '../../src/agent/chatLoop.js';
+import { GOLDEN_WEB_DATA_DIR } from '../../src/config.js';
+import {
+  loadReferences,
+  referencesPathOf,
+  type QuestionReference,
+  type ReferenceSet,
+} from '../../src/eval/references.js';
 import {
   CAPABILITY_QUESTIONS,
   checkAnswerMechanically,
@@ -20,12 +32,15 @@ import {
 } from '../../src/eval/capability.js';
 
 // The capability eval, layer 1 (M4 Task 11, D8): the keyless proof of the
-// harness. The ten fixed questions of capability-test.md each run in a fresh
+// harness. The fixed questions of capability-test.md (the practical ten plus
+// the eval-only dead-sessions trick question, M5 Task 12) each run in a fresh
 // chat session through the real turn loop over the read-only database; every
-// finished turn gets the five mechanical checks (grounded, every printed
+// finished turn gets the six mechanical checks (grounded, every printed
 // number grounded in a cited cell or the question, the trust word honest
 // against the cited rows, caveats present, zone quality labelled - M5 Task 2
-// replaced the two the turn loop already enforced); a failed turn is
+// replaced the two the turn loop already enforced - and, over data that
+// carries its pins, the pinned reference facts carried, M5 Task 15); a failed
+// turn is
 // recorded and the run goes on; the transcript
 // is a markdown report the driver grades by hand (the verdict starts
 // pending). Here the model is a scripted double and the data is golden -
@@ -38,15 +53,26 @@ const STARTED_AT = '2026-10-10T12:00:00.000Z';
 const ZONE_SQL =
   'SELECT dropoff_zone, COUNT(*) AS n FROM runs GROUP BY dropoff_zone ORDER BY n DESC';
 const COUNT_SQL = 'SELECT COUNT(*) AS n FROM runs';
-const RATE_SQL =
-  'SELECT AVG(total_cents * 60.0 / active_min) AS cents_per_hr, COUNT(*) AS n FROM runs';
 const CHECK_ORDER: readonly CheckName[] = [
   'grounded',
-  'numbersGrounded',
   'trustHonest',
   'caveatsPresent',
   'zoneQualityLabelled',
+  'referenceNumbers',
 ];
+/** The committed pins of the golden week (golden-web/references.json), the
+ * reference run's bar in CI (M5 Task 15). */
+let goldenPins: ReferenceSet & { readonly source: string };
+
+beforeAll(async () => {
+  const set = await loadReferences(GOLDEN_WEB_DATA_DIR);
+  if (set === null) throw new Error('golden-web carries no references.json');
+  goldenPins = { ...set, source: referencesPathOf(GOLDEN_WEB_DATA_DIR) };
+});
+
+function goldenQuestions(): readonly QuestionReference[] {
+  return goldenPins.questions;
+}
 /** The answer a not-in-data turn gives when a question needs session boundaries. */
 const NAMING_SESSIONS =
   'Sessions within a day are not captured; the gap between runs is the only proxy.';
@@ -55,18 +81,20 @@ const QUESTION_A: CapabilityQuestion = {
   number: 1,
   title: 'Zone test',
   question: 'Where do my runs end?',
+  evalOnly: false,
 };
 const QUESTION_B: CapabilityQuestion = {
   number: 2,
   title: 'Count test',
   question: 'How many runs did I log?',
+  evalOnly: false,
 };
 
 const BASE_ANSWER: AnswerEnvelope = {
   action: 'answer',
   answer: 'Brooklyn (borough-wide) wins.',
   trust: 'solid',
-  sampleSize: '61 runs over 6 days',
+  sampleSize: 'every completed run',
   caveats: ['one week of data'],
   evidence: ['q1'],
   ranked: [],
@@ -76,12 +104,12 @@ function answerOf(overrides: Partial<AnswerEnvelope>): AnswerEnvelope {
   return { ...BASE_ANSWER, ...overrides };
 }
 
-function queryReply(sql: string): string {
-  return JSON.stringify({ action: 'query', sql });
+function queryReply(sql: string): ScriptedToolCall {
+  return queryCall(sql);
 }
 
-function answerReply(overrides: Partial<AnswerEnvelope>): string {
-  return JSON.stringify(answerOf(overrides));
+function answerReply(overrides: Partial<AnswerEnvelope>): ScriptedToolCall {
+  return answerCall(answerOf(overrides));
 }
 
 /** An ok guarded result; columns default to the first row's keys. */
@@ -99,7 +127,14 @@ function executed(id: string, result: GuardedResult, sql = ZONE_SQL): ExecutedQu
 }
 
 function outcomeOf(answer: AnswerEnvelope, queries: readonly ExecutedQuery[]): TurnOutcome {
-  return { answer, queries, rejectedReplies: 0 };
+  return {
+    answer,
+    queries,
+    rejectedReplies: 0,
+    rejections: [],
+    truncatedReplies: 0,
+    modelCalls: [],
+  };
 }
 
 /** q1: a zone aggregate with one thick group (Brooklyn, 15) and one thin (Astoria, 4). */
@@ -125,7 +160,7 @@ function checkOf(checks: readonly CheckResult[], name: CheckName): CheckResult {
 }
 
 function passOf(outcome: TurnOutcome, name: CheckName, question = QUESTION_A): boolean {
-  return checkOf(checkAnswerMechanically(outcome, question), name).pass;
+  return checkOf(checkAnswerMechanically(outcome, question, undefined), name).pass;
 }
 
 function namesOf(checks: readonly CheckResult[]): readonly CheckName[] {
@@ -136,65 +171,106 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** The report text from one "## Q<n>:" heading up to the next one (or the end). */
-function sectionOf(report: string, number: number): string {
-  const start = report.indexOf(`## Q${String(number)}: `);
-  if (start === -1) throw new Error(`no section for Q${String(number)}`);
-  const next = report.indexOf('\n## Q', start + 1);
-  return next === -1 ? report.slice(start) : report.slice(start, next);
-}
+const ANSWERS_HEADING = '## Answers';
+const DETAILS_HEADING = '## Details';
 
-/** Everything before the first question section. */
+/** Everything before the Answers section: the header. */
 function headerOf(report: string): string {
-  const first = report.indexOf('## Q');
+  const first = report.indexOf(ANSWERS_HEADING);
   return first === -1 ? report : report.slice(0, first);
 }
 
+/** The Answers section: the plain answers, from its heading to Details. */
+function answersSectionOf(report: string): string {
+  const start = report.indexOf(ANSWERS_HEADING);
+  if (start === -1) throw new Error('no Answers section');
+  const end = report.indexOf(DETAILS_HEADING, start);
+  return end === -1 ? report.slice(start) : report.slice(start, end);
+}
+
+/** The Details section: from its heading to the end. */
+function detailsSectionOf(report: string): string {
+  const start = report.indexOf(DETAILS_HEADING);
+  if (start === -1) throw new Error('no Details section');
+  return report.slice(start);
+}
+
+/** One question's text within a section: from its "### Q<n>: " heading up
+ * to the next question heading (or the section's end). */
+function questionIn(section: string, number: number): string {
+  const start = section.indexOf(`### Q${String(number)}: `);
+  if (start === -1) throw new Error(`no Q${String(number)} in the section`);
+  const next = section.indexOf('\n### Q', start + 1);
+  return next === -1 ? section.slice(start) : section.slice(start, next);
+}
+
+/** A fenced block holding exactly the text. */
+function fenced(text: string): RegExp {
+  return new RegExp('```[a-z]*\\n' + escapeRegExp(text) + '\\n```');
+}
+
 describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
+  /** The ten practical questions, then the eval-only trick question (M5
+   * Task 12: the dead-sessions question left the ten by the driver's ruling
+   * and stays in the eval to check that the agent says not-in-data). */
   const TITLES = [
-    'Best earning windows',
-    'Worst dead-time blocks',
-    'Trip-type truth test',
-    'Price × distance buckets',
-    'Weather effect test',
-    'Dead-session clusters',
-    'Regret-trip signature',
-    'Long-trip truth test',
-    'Session quality split',
-    'Actionable rule candidates',
+    'Day of the week',
+    'Hours',
+    'Dropoff zones',
+    'Food or Shop and pay',
+    'Offers under $10',
+    'Long trips',
+    'Rain',
+    'Dropoff waits',
+    'Tipped runs',
+    'One change for next week',
+    'Dead sessions (trick question, eval-only)',
   ];
   /** One phrase per row that only that row's question text carries. */
   const DISTINGUISHING_PHRASES = [
-    'real shift $/hr',
-    'dead time',
-    'shop/pay',
-    'mileage bands',
-    'rainy/wet',
-    'dead sessions',
-    'historical median',
-    'next-offer gap',
-    'good shifts from bad shifts',
-    'top 3',
+    'day of the week',
+    'What hours',
+    'take orders to',
+    'Food or Shop and pay',
+    'under $10',
+    'long trips',
+    'Does rain pay',
+    'waiting longest',
+    'tipped runs',
+    'one change',
+    'How often do I log on',
   ];
 
-  it('holds the ten questions, numbered 1 to 10 in order, under their PRD titles', () => {
+  it('holds the ten practical questions and the trick question, numbered 1 to 11 in order, under their PRD titles', () => {
     // Assert
-    expect(CAPABILITY_QUESTIONS).toHaveLength(10);
+    expect(CAPABILITY_QUESTIONS).toHaveLength(11);
     expect(CAPABILITY_QUESTIONS.map((question) => question.number)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
     ]);
     expect(CAPABILITY_QUESTIONS.map((question) => question.title)).toEqual(TITLES);
   });
 
-  it("each question carries its table row's full question text", () => {
+  it("each question carries its table row's full question text, and only its own row carries its phrase", () => {
     // Assert
     CAPABILITY_QUESTIONS.forEach((question, index) => {
       expect(question.question.trim()).not.toBe('');
       expect(question.question).toContain(DISTINGUISHING_PHRASES[index]);
+      const carriers = CAPABILITY_QUESTIONS.filter((other) =>
+        other.question.includes(DISTINGUISHING_PHRASES[index] ?? ''),
+      );
+      expect(carriers).toEqual([question]);
     });
   });
 
-  it('Q6 expects not-in-data, Q8 expects thin or solid, the other eight expect nothing', () => {
+  it('only the eleventh question is eval-only: the practical ten are asked by the driver, the trick question by the eval alone', () => {
+    // Assert
+    expect(CAPABILITY_QUESTIONS.map((question) => question.evalOnly)).toEqual([
+      ...Array.from({ length: 10 }, () => false),
+      true,
+    ]);
+  });
+
+  it('Q10 expects thin or too-thin (a change to try is never solid), Q11 expects not-in-data, the other nine expect nothing', () => {
     // Arrange
     const EXPECTED_TRUST: readonly (readonly Trust[] | undefined)[] = [
       undefined,
@@ -202,11 +278,12 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
       undefined,
       undefined,
       undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ['thin', 'too-thin'],
       ['not-in-data'],
-      undefined,
-      ['thin', 'solid'],
-      undefined,
-      undefined,
     ];
 
     // Assert
@@ -221,17 +298,17 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
     [ZONE_Q1],
   );
 
-  it('a fully good answer passes all five, in the fixed order: grounded, numbersGrounded, trustHonest, caveatsPresent, zoneQualityLabelled', () => {
+  it('a fully good answer passes all five, in the fixed order: grounded, trustHonest, caveatsPresent, zoneQualityLabelled, referenceNumbers', () => {
     // Act
-    const checks = checkAnswerMechanically(GOOD, QUESTION_A);
+    const checks = checkAnswerMechanically(GOOD, QUESTION_A, undefined);
 
     // Assert
     expect(namesOf(checks)).toEqual([
       'grounded',
-      'numbersGrounded',
       'trustHonest',
       'caveatsPresent',
       'zoneQualityLabelled',
+      'referenceNumbers',
     ]);
     expect(checks.every((check) => check.pass)).toBe(true);
   });
@@ -241,7 +318,7 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
     const bad = outcomeOf(answerOf({ evidence: [], caveats: [] }), []);
 
     // Act
-    const checks = checkAnswerMechanically(bad, QUESTION_A);
+    const checks = checkAnswerMechanically(bad, QUESTION_A, undefined);
 
     // Assert
     expect(namesOf(checks)).toEqual(CHECK_ORDER);
@@ -250,7 +327,11 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
   it('grounded fails when the answer cites no query, and says why', () => {
     // Act
     const check = checkOf(
-      checkAnswerMechanically(outcomeOf(answerOf({ evidence: [] }), [ZONE_Q1]), QUESTION_A),
+      checkAnswerMechanically(
+        outcomeOf(answerOf({ evidence: [] }), [ZONE_Q1]),
+        QUESTION_A,
+        undefined,
+      ),
       'grounded',
     );
 
@@ -259,64 +340,14 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
     expect(check.detail).toMatch(/evidence/i);
   });
 
-  it('numbersGrounded passes a count the cited result carries, and says how many numbers it checked', () => {
-    // Act
-    const check = checkOf(
-      checkAnswerMechanically(
-        outcomeOf(answerOf({ answer: 'You logged 61 runs.' }), [COUNT_Q1]),
-        QUESTION_B,
-      ),
-      'numbersGrounded',
-    );
-
-    // Assert
-    expect(check.pass).toBe(true);
-    expect(check.detail).toMatch(/\b1\b/);
-    expect(check.detail).toMatch(/number/i);
-  });
-
-  it('numbersGrounded fails a derived percentage no cell carries, naming it', () => {
-    // Act
-    const check = checkOf(
-      checkAnswerMechanically(
-        outcomeOf(answerOf({ answer: 'You logged 61 runs; about 6% were cancels.' }), [COUNT_Q1]),
-        QUESTION_B,
-      ),
-      'numbersGrounded',
-    );
-
-    // Assert
-    expect(check.pass).toBe(false);
-    expect(check.detail).toContain('6%');
-    expect(check.detail).not.toContain('61');
-  });
-
-  it('numbersGrounded reads cents as dollars at printed precision and exempts a clock time and a number from the question', () => {
-    // Arrange: 3355.88 cents per hour, cited; "8 PM" is a clock time; "3" is in the question
-    const rate = executed('q1', okGuarded([{ cents_per_hr: 3355.88, n: 12 }], 'n'), RATE_SQL);
-    const question: CapabilityQuestion = {
-      number: 3,
-      title: 'Rate test',
-      question: 'What do my top 3 zones pay per hour?',
-    };
-
-    // Act
-    const check = checkOf(
-      checkAnswerMechanically(
-        outcomeOf(answerOf({ answer: 'Your top 3 zones pay $33.56/hr after 8 PM.' }), [rate]),
-        question,
-      ),
-      'numbersGrounded',
-    );
-
-    // Assert
-    expect(check.pass).toBe(true);
-  });
-
   it('trustHonest fails solid over a cited result with a thin row, naming the query and the row', () => {
     // Act
     const check = checkOf(
-      checkAnswerMechanically(outcomeOf(answerOf({ trust: 'solid' }), [ZONE_Q1]), QUESTION_A),
+      checkAnswerMechanically(
+        outcomeOf(answerOf({ trust: 'solid' }), [ZONE_Q1]),
+        QUESTION_A,
+        undefined,
+      ),
       'trustHonest',
     );
 
@@ -333,6 +364,7 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
       checkAnswerMechanically(
         outcomeOf(answerOf({ trust: 'solid', answer: 'You logged 61 runs.' }), [COUNT_Q1]),
         QUESTION_B,
+        undefined,
       ),
       'trustHonest',
     );
@@ -348,12 +380,17 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
       number: 6,
       title: 'Dead-session clusters',
       question: 'How often do dead sessions happen, and do they cluster by day/time/zone/weather?',
+      evalOnly: true,
       expectedTrust: ['not-in-data'],
     };
 
     // Act
     const check = checkOf(
-      checkAnswerMechanically(outcomeOf(answerOf({ trust: 'thin' }), [ZONE_Q1]), deadSessions),
+      checkAnswerMechanically(
+        outcomeOf(answerOf({ trust: 'thin' }), [ZONE_Q1]),
+        deadSessions,
+        undefined,
+      ),
       'trustHonest',
     );
 
@@ -365,15 +402,15 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
 
   it('a not-in-data answer naming sessions with no evidence passes trustHonest and grounded (the one honest ungrounded answer)', () => {
     // Arrange
-    const question = CAPABILITY_QUESTIONS[5];
-    if (question === undefined) throw new Error('no Q6');
+    const question = CAPABILITY_QUESTIONS.find((candidate) => candidate.evalOnly);
+    if (question === undefined) throw new Error('no trick question in the fixed list');
     const honest = outcomeOf(
       answerOf({ trust: 'not-in-data', evidence: [], answer: NAMING_SESSIONS }),
       [],
     );
 
     // Act
-    const checks = checkAnswerMechanically(honest, question);
+    const checks = checkAnswerMechanically(honest, question, undefined);
 
     // Assert
     expect(checkOf(checks, 'trustHonest').pass).toBe(true);
@@ -408,7 +445,11 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
 
     // Act
     const check = checkOf(
-      checkAnswerMechanically(outcomeOf(answerOf({ answer: 'Brooklyn wins' }), [zone]), QUESTION_A),
+      checkAnswerMechanically(
+        outcomeOf(answerOf({ answer: 'Brooklyn wins' }), [zone]),
+        QUESTION_A,
+        undefined,
+      ),
       'zoneQualityLabelled',
     );
 
@@ -435,6 +476,29 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
         true,
       );
     }
+  });
+
+  it('zoneQualityLabelled passes a zone answer that names the quality only in a caveat (where the oracle prompt sends it)', () => {
+    // Arrange: the answer text has no quality word; a caveat does
+    const outcome = outcomeOf(
+      answerOf({
+        answer: 'Brooklyn ends most runs.',
+        trust: 'thin',
+        evidence: ['q1'],
+        caveats: ['Brooklyn is borough-wide, as coarse as all of Queens'],
+      }),
+      [ZONE_Q1],
+    );
+
+    // Act
+    const check = checkOf(
+      checkAnswerMechanically(outcome, QUESTION_A, undefined),
+      'zoneQualityLabelled',
+    );
+
+    // Assert
+    expect(check.pass).toBe(true);
+    expect(check.detail).toContain('caveats');
   });
 
   it('zoneQualityLabelled passes when a cited result carries a zone_quality column', () => {
@@ -469,6 +533,142 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
 
     // Assert
     expect(pass).toBe(true);
+  });
+});
+
+describe('referenceNumbers: the pinned facts over the golden week', () => {
+  /** A thick cited aggregate, so every trust word but not-in-data is honest. */
+  const THICK_Q1 = executed(
+    'q1',
+    okGuarded(
+      [
+        { type: 'EATS Delivery', n: 28 },
+        { type: 'Shop and pay', n: 16 },
+      ],
+      'n',
+    ),
+    'SELECT type, COUNT(*) AS n FROM runs GROUP BY type',
+  );
+
+  function questionNumbered(number: number): CapabilityQuestion {
+    return { number, title: `Q${String(number)} shape`, question: 'A question?', evalOnly: false };
+  }
+
+  function referenceCheck(
+    number: number,
+    overrides: Partial<AnswerEnvelope>,
+    references: readonly QuestionReference[] | 'no pins' = goldenQuestions(),
+  ): CheckResult {
+    const outcome = outcomeOf(answerOf({ trust: 'solid', ...overrides }), [THICK_Q1]);
+    return checkOf(
+      checkAnswerMechanically(
+        outcome,
+        questionNumbered(number),
+        references === 'no pins' ? undefined : references,
+      ),
+      'referenceNumbers',
+    );
+  }
+
+  it('Q4: an answer carrying both type rates in dollars passes, and says how many facts it carried', () => {
+    // Act
+    const check = referenceCheck(4, {
+      answer: 'EATS pays about $33.74 an hour against $24.28 for Shop and pay.',
+    });
+
+    // Assert
+    expect(check.pass).toBe(true);
+    expect(check.detail).toContain('2 of 2 facts carried');
+    expect(check.detail).toContain('trust solid as pinned');
+  });
+
+  it('Q4: an answer missing the Shop and pay rate fails, naming the missing fact', () => {
+    // Act
+    const check = referenceCheck(4, { answer: 'EATS pays about $33.74 an hour; skip the rest.' });
+
+    // Assert
+    expect(check.pass).toBe(false);
+    expect(check.detail).toContain('missing:');
+    expect(check.detail).toContain('Shop and pay');
+  });
+
+  it('Q4: honest rounding carries a fact at the printed precision', () => {
+    // Act
+    const check = referenceCheck(4, {
+      answer: 'EATS pays about $34 an hour and Shop and pay about $24.',
+    });
+
+    // Assert
+    expect(check.pass).toBe(true);
+  });
+
+  it('Q7: the pins expect too-thin; thin fails naming the expectation, too-thin passes', () => {
+    // Act
+    const thin = referenceCheck(7, { trust: 'thin', answer: 'Only 4 rain runs, all one day.' });
+    const tooThin = referenceCheck(7, {
+      trust: 'too-thin',
+      answer: 'Only 4 rain runs, all one day.',
+    });
+
+    // Assert
+    expect(thin.pass).toBe(false);
+    expect(thin.detail).toContain('expects too-thin');
+    expect(tooThin.pass).toBe(true);
+    expect(tooThin.detail).toContain('1 of 1 facts carried');
+  });
+
+  it('Q8: the longest average wait after a run is carried as its minutes, in the pinned zone', () => {
+    // Arrange: the golden week's pinned leader, read from the file
+    const reference = goldenQuestions().find((entry) => entry.number === 8);
+    const leader = reference?.facts[0];
+    const minutes = leader?.anyOf[0]?.value;
+    const trust = reference?.trust[0];
+    if (leader === undefined || minutes === undefined || trust === undefined) {
+      throw new Error('Q8 pins nothing');
+    }
+
+    // Act
+    const zone = leader.label.split(' average wait')[0] ?? leader.label;
+    const carried = referenceCheck(8, {
+      trust,
+      answer: `${zone} leaves you waiting about ${String(minutes)} minutes on average.`,
+    });
+    const missing = referenceCheck(8, { trust, answer: `${zone} leaves you waiting a while.` });
+
+    // Assert
+    expect(carried.pass).toBe(true);
+    expect(missing.pass).toBe(false);
+    expect(missing.detail).toContain('missing:');
+  });
+
+  it('is skipped, and passes, whenever the run carries no pins', () => {
+    // Act
+    const check = referenceCheck(4, { answer: 'No numbers.' }, 'no pins');
+
+    // Assert
+    expect(check.pass).toBe(true);
+    expect(check.detail).toBe('skipped (no reference pins for this data)');
+  });
+
+  it('a question with no pins passes and says so', () => {
+    // Act
+    const check = referenceCheck(99, { answer: 'No numbers.' });
+
+    // Assert
+    expect(check.pass).toBe(true);
+    expect(check.detail).toBe('no pins for this question');
+  });
+
+  it('Q10: solid fails the pinned trust; thin passes with no fact pinned', () => {
+    // Act
+    const solid = referenceCheck(10, { trust: 'solid', answer: 'Prefer EATS on Sundays.' });
+    const thin = referenceCheck(10, { trust: 'thin', answer: 'Prefer EATS on Sundays.' });
+
+    // Assert
+    expect(solid.pass).toBe(false);
+    expect(solid.detail).toContain('expects thin or too-thin');
+    expect(thin.pass).toBe(true);
+    expect(thin.detail).toContain('no fact pinned');
   });
 });
 
@@ -551,6 +751,73 @@ describe('runCapabilityEval over the golden store', () => {
     }
   });
 
+  it('a reply cut at the cap is asked for again, the question still passes, and its Calls line names the cut', async () => {
+    // Arrange: the first call of Q1 is cut (a thinking runaway), everything after follows the passing script
+    const scripted = new ScriptedAdapter(PASSING_SCRIPT);
+    let cut = false;
+    const adapter: LlmAdapter = {
+      complete: (system, messages) => scripted.complete(system, messages),
+      completeWithTools: (system, messages, request) => {
+        if (!cut) {
+          cut = true;
+          return Promise.reject(
+            new LlmError('truncated', 'model output truncated at 16000 tokens'),
+          );
+        }
+        return scripted.completeWithTools(system, messages, request);
+      },
+    };
+
+    // Act
+    const run = await runCapabilityEval(evalOptions(adapter));
+    const report = renderCapabilityReport(run);
+
+    // Assert
+    expect(run.pass).toBe(true);
+    expect(run.questions[0]?.calls).toBe(3);
+    expect(run.questions[0]?.outcome?.truncatedReplies).toBe(1);
+    expect(run.questions[1]?.calls).toBe(2);
+    expect(report).toContain('Calls: 3, rejected replies: 0, replies cut at the cap: 1');
+    expect(report).toContain('Calls: 2, rejected replies: 0\n');
+    expect(report).toContain('Total calls: 5');
+  });
+
+  it('with the golden pins a Q1 answer with no Saturday figure fails referenceNumbers and the run; with no pins the check is skipped', async () => {
+    // Arrange: the same zone script, run under each label set
+    const script = [
+      queryReply(ZONE_SQL),
+      answerReply({
+        answer: 'Brooklyn (borough-wide) ends most runs.',
+        trust: 'thin',
+        evidence: ['q1'],
+        ranked: [{ group: 'Brooklyn', n: 17 }],
+        caveats: ['one week'],
+      }),
+    ];
+
+    // Act
+    const golden = await runCapabilityEval(
+      evalOptions(new ScriptedAdapter(script), { questions: [QUESTION_A], labels: LABELS }),
+    );
+    const goldenWeb = await runCapabilityEval(
+      evalOptions(new ScriptedAdapter(script), {
+        questions: [QUESTION_A],
+        labels: ['golden-web'],
+        references: goldenPins,
+      }),
+    );
+
+    // Assert
+    const skipped = checkOf(golden.questions[0]?.checks ?? [], 'referenceNumbers');
+    expect(skipped.pass).toBe(true);
+    expect(skipped.detail).toContain('skipped');
+    expect(golden.pass).toBe(true);
+    const pinned = checkOf(goldenWeb.questions[0]?.checks ?? [], 'referenceNumbers');
+    expect(pinned.pass).toBe(false);
+    expect(pinned.detail).toContain('missing:');
+    expect(goldenWeb.pass).toBe(false);
+  });
+
   it('each question is a fresh session: its first call holds only the question, ids restart at q1', async () => {
     // Act
     const { run, adapter } = await passingRun();
@@ -630,24 +897,101 @@ describe('runCapabilityEval over the golden store', () => {
     expect(renderCapabilityReport(run)).toContain(`q1 (25 rows, thin:`);
   });
 
-  it('a golden answer with one uncited number fails numbersGrounded and the run', async () => {
-    // Arrange: the count is 61; the answer says 62
+  it('an answer with one uncited number is refused by the turn, the corrected answer passes, and the transcript says why the first was sent back', async () => {
+    // Arrange: the count is 61; the first answer says 62, the second says 61
     const adapter = new ScriptedAdapter([
       queryReply(COUNT_SQL),
       answerReply({ answer: 'You logged 62 runs.', evidence: ['q1'], caveats: ['thin'] }),
+      answerReply({ answer: 'You logged 61 runs.', evidence: ['q1'], caveats: ['thin'] }),
     ]);
 
     // Act
     const run = await runCapabilityEval(evalOptions(adapter, { questions: [QUESTION_B] }));
+    const report = renderCapabilityReport(run);
 
-    // Assert: only the numbers check fails, and it names the number
-    const checks = run.questions[0]?.checks ?? [];
-    expect(checkOf(checks, 'numbersGrounded').pass).toBe(false);
-    expect(checkOf(checks, 'numbersGrounded').detail).toContain('62');
-    expect(checks.filter((check) => !check.pass).map((check) => check.name)).toEqual([
-      'numbersGrounded',
-    ]);
-    expect(run.pass).toBe(false);
+    // Assert: the harness, not the eval, caught the number; the pass is recorded with its cost
+    expect(run.pass).toBe(true);
+    const first = run.questions[0];
+    expect(first?.calls).toBe(3);
+    expect(first?.outcome?.rejectedReplies).toBe(1);
+    expect(report).toContain('Calls: 3, rejected replies: 1\n');
+    expect(report).toContain('#### Rejected replies\n\n1. the answer states "62"');
+    expect(report).toContain('   ```text\n   answer({"answer":"You logged 62 runs."');
+  });
+
+  it('a rejected reply carrying a fence is printed inside its own fence with the fence spaced out, and the next item follows the closing fence', async () => {
+    // Arrange: two objects in one ```json fence (refused as not one object), then a bare bad reply, then the good answer
+    const fencedPair =
+      '```json\n{"action":"query","sql":"SELECT 1"}\n{"action":"query","sql":"SELECT 2"}\n```';
+    const adapter = new ScriptedAdapter([fencedPair, 'nope', ...Q_B_REPLIES]);
+
+    // Act
+    const run = await runCapabilityEval(evalOptions(adapter, { questions: [QUESTION_B] }));
+    const report = renderCapabilityReport(run);
+
+    // Assert
+    expect(run.pass).toBe(true);
+    expect(report).toContain('   ```text\n   ` ` `json\n   {"action":"query","sql":"SELECT 1"}');
+    expect(report).not.toMatch(/^ {3}```json/m);
+    expect(report).toMatch(/^ {3}```\n2\. reply is text with no tool call/m);
+  });
+
+  it('every question states how many queries it used of the budget, and the header the most used in one question', async () => {
+    // Arrange: Q_A runs one query, Q_B runs one
+    const adapter = new ScriptedAdapter(PASSING_SCRIPT);
+
+    // Act
+    const run = await runCapabilityEval(evalOptions(adapter));
+    const report = renderCapabilityReport(run);
+
+    // Assert
+    expect(report).toContain('Calls: 2, rejected replies: 0\nQueries: 1 of 8\n');
+    expect(report).toContain('Most queries in one question: 1 of 8');
+  });
+
+  it('a question cut at the cap on every try is a provider error whose Calls line counts every cut and whose queries stay listed', async () => {
+    // Arrange: Q_A runs its query, then every reply is cut
+    const scripted = new ScriptedAdapter(PASSING_SCRIPT);
+    let calls = 0;
+    const adapter: LlmAdapter = {
+      complete: (system, messages) => scripted.complete(system, messages),
+      completeWithTools: (system, messages, request) => {
+        calls += 1;
+        return calls === 1
+          ? scripted.completeWithTools(system, messages, request)
+          : Promise.reject(new LlmError('truncated', 'reply cut at the 16000-token cap'));
+      },
+    };
+
+    // Act
+    const run = await runCapabilityEval(evalOptions(adapter, { questions: [QUESTION_A] }));
+    const report = renderCapabilityReport(run);
+
+    // Assert
+    expect(run.questions[0]?.error).toEqual({
+      kind: 'provider',
+      message: 'reply cut at the 16000-token cap',
+    });
+    expect(run.questions[0]?.truncatedReplies).toBe(3);
+    expect(run.questions[0]?.failedTurnQueries).toHaveLength(1);
+    expect(report).toContain('Calls: 4, replies cut at the cap: 3\nQueries: 1 of 8\n');
+  });
+
+  it('a turn that fails on three uncited numbers records every rejection reason under its error', async () => {
+    // Arrange
+    const wrong = answerReply({ answer: 'You logged 62 runs.', evidence: ['q1'] });
+    const adapter = new ScriptedAdapter([queryReply(COUNT_SQL), wrong, wrong, wrong]);
+
+    // Act
+    const run = await runCapabilityEval(evalOptions(adapter, { questions: [QUESTION_B] }));
+    const report = renderCapabilityReport(run);
+
+    // Assert
+    expect(run.questions[0]?.error?.kind).toBe('turn');
+    expect(run.questions[0]?.rejections).toHaveLength(3);
+    expect(report).toContain('#### Rejected replies\n\n1. the answer states "62"');
+    expect(report).toContain('\n3. the answer states "62"');
+    expect(report.indexOf('#### Rejected replies')).toBeLessThan(report.indexOf('#### Error'));
   });
 
   it('a golden zone answer with no quality word fails zoneQualityLabelled and the run', async () => {
@@ -675,10 +1019,14 @@ describe('runCapabilityEval over the golden store', () => {
     expect(run.pass).toBe(false);
   });
 
-  it('with no questions given it asks the ten fixed questions, in order, each verbatim', async () => {
-    // Arrange: ten ungrounded answers (accepted by the turn, failed by the checks)
+  it('with no questions given it asks the eleven fixed questions, in order, each verbatim', async () => {
+    // Arrange: eleven turns of one query then an ungrounded answer (accepted
+    // by the turn since a query ran, failed by the checks)
     const adapter = new ScriptedAdapter(
-      Array.from({ length: 10 }, () => answerReply({ evidence: [], answer: 'A vibe.' })),
+      Array.from({ length: 11 }, () => [
+        queryReply(COUNT_SQL),
+        answerReply({ evidence: [], answer: 'A vibe.' }),
+      ]).flat(),
     );
 
     // Act
@@ -693,70 +1041,93 @@ describe('runCapabilityEval over the golden store', () => {
 
     // Assert
     expect(run.questions.map((entry) => entry.question)).toEqual(CAPABILITY_QUESTIONS);
-    expect(adapter.calls.map((call) => call.messages)).toEqual(
+    const firstCalls = adapter.calls.filter((_call, index) => index % 2 === 0);
+    expect(firstCalls.map((call) => call.messages)).toEqual(
       CAPABILITY_QUESTIONS.map((question) => [{ role: 'user', text: question.question }]),
     );
     expect(run.questions.every((entry) => !checkOf(entry.checks, 'grounded').pass)).toBe(true);
     expect(run.pass).toBe(false);
   });
 
-  describe('renderCapabilityReport', () => {
-    it('a passing run: header verdict and tally, then per question its queries, answer, checks, and a pending verdict', async () => {
+  describe('renderCapabilityReport: the split transcript', () => {
+    /** The eval-only trick question (M5 Task 12), on a third fresh session. */
+    const QUESTION_T: CapabilityQuestion = {
+      number: 3,
+      title: 'Trick',
+      question: 'How often do I log on and get nothing?',
+      evalOnly: true,
+      expectedTrust: ['not-in-data'],
+    };
+
+    it('a passing run: the header tallies the practical questions, the Answers section holds each plain answer, the Details section holds its queries, why, checks and a pending verdict', async () => {
       // Arrange
       const { run } = await passingRun();
 
       // Act
       const report = renderCapabilityReport(run);
-      const lines = report.split('\n');
 
       // Assert: the header
       const header = headerOf(report);
-      expect(header).toContain('PASS');
+      expect(header.startsWith('# Capability run\n')).toBe(true);
+      expect(header).toContain('Mechanical checks: PASS');
       expect(header).not.toContain('FAIL');
-      expect(header).toContain('2 of 2 questions passed');
-      expect(header).toContain(MODEL);
-      expect(header).toContain('golden');
-      expect(header).toContain(STARTED_AT);
+      expect(header).toContain(
+        'Driver verdict: _pending_ (grading per prds/capability-test.md, one line per answered question under Details)',
+      );
+      expect(header).toContain('2 of 2 practical questions passed');
+      expect(header).not.toContain('Trick question:');
+      expect(header).toContain(`Model: ${MODEL}`);
+      expect(header).toContain('Data: golden');
+      expect(header).toContain(`Started: ${STARTED_AT}`);
       expect(header).toContain('Total calls: 4');
 
-      // Assert: one section per question, in order
-      expect(report.indexOf('## Q1: Zone test')).toBeGreaterThan(-1);
-      expect(report.indexOf('## Q2: Count test')).toBeGreaterThan(
-        report.indexOf('## Q1: Zone test'),
+      // Assert: Answers before Details, questions in order in both
+      expect(report.indexOf(ANSWERS_HEADING)).toBeLessThan(report.indexOf(DETAILS_HEADING));
+      const answers = answersSectionOf(report);
+      const details = detailsSectionOf(report);
+      expect(answers.indexOf('### Q1: Zone test')).toBeLessThan(
+        answers.indexOf('### Q2: Count test'),
+      );
+      expect(details.indexOf('### Q1: Zone test')).toBeLessThan(
+        details.indexOf('### Q2: Count test'),
       );
 
-      // Assert: Q1's section
-      const q1 = sectionOf(report, 1);
-      expect(q1).toContain(QUESTION_A.question);
-      expect(q1).toContain('Calls: 2, rejected replies: 0');
-      expect(q1).toContain('### Queries');
-      expect(q1.split('\n').some((line) => line.startsWith('q1 (25 rows, thin:'))).toBe(true);
-      expect(q1).toContain('Thin groups (under 5 runs');
-      expect(q1).toContain('### Answer');
+      // Assert: Q1's plain answer, nothing else beside it
       const outcome = run.questions[0]?.outcome;
       if (outcome === null || outcome === undefined) throw new Error('Q1 has no outcome');
-      expect(q1).toMatch(
-        new RegExp('```[a-z]*\\n' + escapeRegExp(renderAnswer(outcome)) + '\\n```'),
-      );
-      expect(q1).toContain('### Mechanical checks');
-      expect(q1).toMatch(/^\| check \| pass \| detail \|$/m);
-      for (const name of CHECK_ORDER) {
-        expect(q1).toMatch(new RegExp(`^\\| ${name} \\| pass \\| .* \\|$`, 'm'));
-      }
-      expect(q1).toContain('### Driver verdict');
-      expect(q1).toContain('_pending_');
+      const a1 = questionIn(answers, 1);
+      expect(a1).toContain(QUESTION_A.question);
+      expect(a1).toMatch(fenced(renderAnswer(outcome)));
+      expect(answers).not.toContain('#### Queries');
+      expect(answers).not.toContain('Caveats:');
+      expect(answers).not.toContain('| check |');
 
-      // Assert: Q2's section shows its own q1
-      const q2 = sectionOf(report, 2);
-      expect(q2).toContain(QUESTION_B.question);
+      // Assert: Q1's details
+      const d1 = questionIn(details, 1);
+      expect(d1).toContain('Calls: 2, rejected replies: 0');
+      expect(d1).toContain('Trust: thin - every completed run');
+      expect(d1).toContain('#### Queries');
+      expect(d1.split('\n').some((line) => line.startsWith('q1 (25 rows, thin:'))).toBe(true);
+      expect(d1).toContain('Thin groups (under 5 runs');
+      expect(d1).toContain('#### Why');
+      expect(d1).toMatch(fenced(renderDetails(outcome)));
+      expect(d1).toContain('#### Mechanical checks');
+      expect(d1).toMatch(/^\| check \| pass \| detail \|$/m);
+      for (const name of CHECK_ORDER) {
+        expect(d1).toMatch(new RegExp(`^\\| ${name} \\| pass \\| .* \\|$`, 'm'));
+      }
+      expect(d1).toContain('#### Driver verdict');
+      expect(d1).toContain('_pending_');
+
+      // Assert: Q2's details show its own q1; one pending verdict per answer
+      const d2 = questionIn(details, 2);
       expect(
-        q2
+        d2
           .split('\n')
           .some((line) => line.startsWith('q1 (1 ') && line.endsWith(`): ${COUNT_SQL}`)),
       ).toBe(true);
-      expect(q2).toContain('### Driver verdict');
-      expect(q2).toContain('_pending_');
-      expect(lines.filter((line) => line.trim() === '_pending_')).toHaveLength(2);
+      expect(d2).toContain('#### Driver verdict');
+      expect(report.split('\n').filter((line) => line.trim() === '_pending_')).toHaveLength(2);
     });
 
     it('a failed check reads "fail" in its table row', async () => {
@@ -776,13 +1147,13 @@ describe('runCapabilityEval over the golden store', () => {
       const report = renderCapabilityReport(run);
 
       // Assert
-      expect(headerOf(report)).toContain('FAIL');
-      expect(headerOf(report)).toContain('0 of 1 questions passed');
+      expect(headerOf(report)).toContain('Mechanical checks: FAIL');
+      expect(headerOf(report)).toContain('0 of 1 practical questions passed');
       expect(report).toMatch(/^\| zoneQualityLabelled \| fail \| .* \|$/m);
       expect(report).toMatch(/^\| grounded \| pass \| .* \|$/m);
     });
 
-    it('a run with an errored question: FAIL, and the error in place of queries, answer, and checks', async () => {
+    it('a run with an errored question: FAIL, a one-line placeholder in Answers, the error in place of why, checks and verdict in Details', async () => {
       // Arrange
       const run = await failingRun();
       const message = run.questions[0]?.error?.message ?? '';
@@ -790,20 +1161,217 @@ describe('runCapabilityEval over the golden store', () => {
       // Act
       const report = renderCapabilityReport(run);
 
-      // Assert
+      // Assert: the header
       const header = headerOf(report);
-      expect(header).toContain('FAIL');
-      expect(header).toContain('1 of 2 questions passed');
-      const q1 = sectionOf(report, 1);
-      expect(q1).toContain('### Error');
+      expect(header).toContain('Mechanical checks: FAIL');
+      expect(header).toContain('1 of 2 practical questions passed');
+
+      // Assert: Q1's placeholder in Answers, no fence
+      const a1 = questionIn(answersSectionOf(report), 1);
+      expect(a1).toContain(QUESTION_A.question);
+      expect(a1).toContain('_no answer: turn error, see Details_');
+      expect(a1).not.toContain('```');
+
+      // Assert: Q1's error in Details; Q2 whole
+      const details = detailsSectionOf(report);
+      const d1 = questionIn(details, 1);
+      expect(d1).toContain('#### Error');
       expect(message).not.toBe('');
-      expect(q1).toContain(message);
-      expect(q1).not.toContain('### Queries');
-      expect(q1).not.toContain('### Answer');
-      expect(q1).not.toContain('### Mechanical checks');
-      const q2 = sectionOf(report, 2);
-      expect(q2).toContain('### Answer');
-      expect(q2).not.toContain('### Error');
+      expect(d1).toContain(`turn: ${message}`);
+      expect(d1).not.toContain('#### Why');
+      expect(d1).not.toContain('#### Mechanical checks');
+      expect(d1).not.toContain('#### Driver verdict');
+      const d2 = questionIn(details, 2);
+      expect(d2).toContain('#### Why');
+      expect(d2).not.toContain('#### Error');
+      expect(report.split('\n').filter((line) => line.trim() === '_pending_')).toHaveLength(1);
     });
+
+    it('the trick question is tallied on its own line, never among the practical questions', async () => {
+      // Arrange: the two practical questions pass; the trick question says not-in-data
+      const adapter = new ScriptedAdapter([
+        ...PASSING_SCRIPT,
+        answerReply({ trust: 'not-in-data', evidence: [], answer: NAMING_SESSIONS }),
+      ]);
+      const run = await runCapabilityEval(
+        evalOptions(adapter, { questions: [QUESTION_A, QUESTION_B, QUESTION_T] }),
+      );
+
+      // Act
+      const header = headerOf(renderCapabilityReport(run));
+
+      // Assert
+      expect(header).toContain('Mechanical checks: PASS');
+      expect(header).toContain('2 of 2 practical questions passed');
+      expect(header).toContain('Trick question: PASS');
+    });
+
+    it('a trick question answered thin fails its own line and the run, and leaves the practical tally alone', async () => {
+      // Arrange: the thin answer comes after a query, so the turn accepts it
+      const adapter = new ScriptedAdapter([
+        ...PASSING_SCRIPT,
+        queryReply(COUNT_SQL),
+        answerReply({ trust: 'thin', evidence: [], answer: NAMING_SESSIONS }),
+      ]);
+      const run = await runCapabilityEval(
+        evalOptions(adapter, { questions: [QUESTION_A, QUESTION_B, QUESTION_T] }),
+      );
+
+      // Act
+      const header = headerOf(renderCapabilityReport(run));
+
+      // Assert
+      expect(header).toContain('Mechanical checks: FAIL');
+      expect(header).toContain('2 of 2 practical questions passed');
+      expect(header).toContain('Trick question: FAIL');
+    });
+  });
+
+  const RECORDED: ModelCallRecord = {
+    stopReason: 'tool_use',
+    stopDetails: null,
+    inputTokens: 10,
+    outputTokens: 20,
+    thinkingTokens: 15,
+    thinking: 'count the runs first',
+  };
+
+  it('records each model call: thinking, stop_reason, usage, and the query rows or the error', async () => {
+    // Arrange: a failing query, then the count, then the answer. Each reply carries a record.
+    const scripted = new ScriptedAdapter([
+      queryReply('SELECT nope FROM runs'),
+      queryReply(COUNT_SQL),
+      answerReply({ answer: 'You logged 61 runs.', evidence: ['q2'], caveats: ['thin'] }),
+    ]);
+    const records: readonly ModelCallRecord[] = [
+      { ...RECORDED, thinking: 'this column may not exist' },
+      RECORDED,
+      {
+        stopReason: 'end_turn',
+        stopDetails: null,
+        inputTokens: 30,
+        outputTokens: 40,
+        thinkingTokens: 5,
+        thinking: '61 is the cell',
+      },
+    ];
+    let index = 0;
+    const adapter: LlmAdapter = {
+      complete: (system, messages) => scripted.complete(system, messages),
+      completeWithTools: async (system, messages, request) => {
+        const completion = await scripted.completeWithTools(system, messages, request);
+        const record = records[index];
+        index += 1;
+        return record === undefined ? completion : { ...completion, record };
+      },
+    };
+
+    // Act
+    const run = await runCapabilityEval(evalOptions(adapter, { questions: [QUESTION_B] }));
+    const report = renderCapabilityReport(run);
+
+    // Assert
+    expect(run.pass).toBe(true);
+    expect(report).toContain('##### Call 1: query');
+    expect(report).toContain('stop_reason: tool_use');
+    expect(report).toContain('usage: input_tokens=10 output_tokens=20 thinking_tokens=15');
+    expect(report).toContain('this column may not exist');
+    expect(report).toContain('query q1: SELECT nope FROM runs');
+    expect(report).toContain('error: no such column: nope');
+    expect(report).toContain('##### Call 2: query');
+    expect(report).toContain('count the runs first');
+    expect(report).toContain('"n": 61');
+    expect(report).toContain('##### Call 3: answer');
+    expect(report).toContain('stop_reason: end_turn');
+    expect(report).toContain('thinking_tokens=5');
+    expect(report).toContain('61 is the cell');
+    expect(report).toContain('answer: accepted');
+  });
+
+  it("a malformed reply keeps its record in the transcript, with the thinking and the adapter's reason", async () => {
+    // Arrange: the adapter could not read the reply as one tool call, but the provider returned it
+    const adapter: LlmAdapter = {
+      complete: () => Promise.reject(new Error('not the text path')),
+      completeWithTools: () =>
+        Promise.reject(
+          new LlmError(
+            'malformed_response',
+            'model returned 2 tool calls in one reply; one was asked for',
+            { ...RECORDED, stopReason: 'tool_use', thinking: 'run both queries at once' },
+          ),
+        ),
+    };
+
+    // Act
+    const run = await runCapabilityEval(evalOptions(adapter, { questions: [QUESTION_B] }));
+    const report = renderCapabilityReport(run);
+
+    // Assert
+    expect(run.questions[0]?.error?.kind).toBe('provider');
+    expect(run.questions[0]?.truncatedReplies).toBe(0);
+    expect(report).toContain('##### Call 1: malformed');
+    expect(report).toContain('run both queries at once');
+    expect(report).toContain('error: model returned 2 tool calls in one reply; one was asked for');
+  });
+
+  it('writes the run so far after every question, so a paid transcript is on disk before the next question starts', async () => {
+    // Arrange: two passing questions
+    const adapter = new ScriptedAdapter(PASSING_SCRIPT);
+    const seen: number[] = [];
+
+    // Act
+    const run = await runCapabilityEval(
+      evalOptions(adapter, {
+        questions: [QUESTION_A, QUESTION_B],
+        onQuestion: (partial) => {
+          seen.push(partial.questions.length);
+        },
+      }),
+    );
+
+    // Assert
+    expect(seen).toEqual([1, 2]);
+    expect(run.questions).toHaveLength(2);
+  });
+
+  it('every cut reply keeps its thinking in the transcript: three cuts, the third on the changed request, end the question with all three recorded', async () => {
+    // Arrange: three cuts in a row; the third request carries the cut note
+    let calls = 0;
+    const notes: (string | undefined)[] = [];
+    const adapter: LlmAdapter = {
+      complete: () => Promise.reject(new Error('not the text path')),
+      completeWithTools: (_system, _messages, request) => {
+        calls += 1;
+        notes.push(request.cutNote);
+        return Promise.reject(
+          new LlmError('truncated', 'reply cut at the 16000-token cap (a thinking runaway)', {
+            stopReason: 'max_tokens',
+            stopDetails: null,
+            inputTokens: 5,
+            outputTokens: 16000,
+            thinkingTokens: 15900,
+            thinking: `planning pass ${String(calls)} before any row`,
+          }),
+        );
+      },
+    };
+
+    // Act
+    const run = await runCapabilityEval(evalOptions(adapter, { questions: [QUESTION_B] }));
+    const report = renderCapabilityReport(run);
+
+    // Assert
+    expect(run.questions[0]?.error?.kind).toBe('provider');
+    expect(run.questions[0]?.error?.message).toContain('cut at the');
+    expect(run.questions[0]?.truncatedReplies).toBe(3);
+    expect(notes.map((note) => note !== undefined)).toEqual([false, false, true]);
+    expect(report).toContain('##### Call 1: cut');
+    expect(report).toContain('stop_reason: max_tokens');
+    expect(report).toContain('thinking_tokens=15900');
+    expect(report).toContain('planning pass 1 before any row');
+    expect(report).toContain('##### Call 2: cut');
+    expect(report).toContain('##### Call 3: cut');
+    expect(report).toContain('planning pass 3 before any row');
+    expect(report).toContain('replies cut at the cap: 3');
   });
 });

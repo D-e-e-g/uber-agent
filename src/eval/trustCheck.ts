@@ -1,17 +1,20 @@
 import type { TurnOutcome } from '../agent/chatLoop.js';
-import type { ExecutedQuery, Trust } from '../agent/protocol.js';
+import { citedOkOf, solidRowProblems, type CitedOkQuery, type Trust } from '../agent/protocol.js';
 
-// The trust word against the cited rows (M5 Task 2, D3). The turn loop only
-// checks that the word is one of four; the capability report checks here
-// that it is honest, so this check can fail (D2: a report check that the
-// loop already enforces cannot). Pure function over one finished turn.
+// The trust word against the cited rows (M5 Task 2, D3). The turn loop
+// enforces the solid-row rule (protocol's solidRowProblems, shared here
+// since his decision 1 of 2026-10-21); the capability report adds the two
+// solid checks the loop does not make (solid citing nothing, solid over an
+// empty result) and judges the other three words, so those checks can
+// fail (D2). Pure function over one finished turn.
 //
 // Vocabulary
 // - cited result: an executed query of the turn whose id the answer lists
 //   as evidence and whose result was ok. A failed or uncited query backs
 //   nothing.
-// - honest word: solid needs cited results that all have rows and no thin
-//   row in any of them; thin needs a thin row or an empty cited result
+// - honest word: solid needs cited results that all have rows, and no thin
+//   row among the rows the answer uses (with no row used, no thin row at
+//   all); thin needs a thin row or an empty cited result
 //   (nothing to count is as thin as it gets); too-thin only needs something
 //   cited (the model may judge rows the guard let through too few for the
 //   claim, as rain on one day is); not-in-data needs the
@@ -23,7 +26,7 @@ import type { ExecutedQuery, Trust } from '../agent/protocol.js';
 //   word is structural (dead sessions can only be not-in-data). Absent, any
 //   honest word passes.
 
-type OkQuery = ExecutedQuery & { readonly result: { readonly ok: true } };
+type OkQuery = CitedOkQuery;
 
 /** The measurements the system prompt names as never captured (prompts.ts
  * NOT_CAPTURED), as the words an answer may use for them. */
@@ -38,31 +41,17 @@ const MISSING_MEASUREMENTS =
 
 /** The cited queries whose result was ok, in query order. */
 export function citedOkQueries(outcome: TurnOutcome): readonly OkQuery[] {
-  return outcome.queries.filter(
-    (query): query is OkQuery => outcome.answer.evidence.includes(query.id) && query.result.ok,
-  );
+  return citedOkOf(outcome.answer, outcome.queries);
 }
 
-/** "q1 row 2; q3 rows 1, 4": the thin rows of each cited result, 1-based. */
-function thinRowsLabel(cited: readonly OkQuery[]): string {
-  return cited
-    .filter((query) => query.result.thinRows.length > 0)
-    .map((query) => {
-      const positions = query.result.thinRows.map((index) => String(index + 1));
-      return `${query.id} ${positions.length === 1 ? 'row' : 'rows'} ${positions.join(', ')}`;
-    })
-    .join('; ');
-}
-
-function solidProblems(cited: readonly OkQuery[]): readonly string[] {
+function solidProblems(outcome: TurnOutcome, cited: readonly OkQuery[]): readonly string[] {
   if (cited.length === 0) {
     return ['trust solid cites no successful query (solid needs thick cited rows)'];
   }
   const empty = cited.filter((query) => query.result.rows.length === 0).map((query) => query.id);
-  const thin = thinRowsLabel(cited);
   return [
     ...(empty.length === 0 ? [] : [`trust solid over an empty result: ${empty.join(', ')}`]),
-    ...(thin === '' ? [] : [`trust solid over thin rows: ${thin}`]),
+    ...solidRowProblems(outcome.answer, outcome.queries),
   ];
 }
 
@@ -99,7 +88,7 @@ function rowProblems(outcome: TurnOutcome): readonly string[] {
   const cited = citedOkQueries(outcome);
   switch (trust) {
     case 'solid':
-      return solidProblems(cited);
+      return solidProblems(outcome, cited);
     case 'thin':
       return thinProblems(cited);
     case 'too-thin':

@@ -3,7 +3,7 @@ import { access, mkdtemp, readdir, readFile, unlink, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { SYNTHETIC_DAY, writeSyntheticWeek } from './web/syntheticWeek.js';
 
 // The one E2E that runs the shipped artifact exactly the way the driver does:
@@ -20,6 +20,11 @@ const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve('.');
 const CLI_PATH = path.join(REPO_ROOT, 'dist', 'cli.js');
 const BUILD_TIMEOUT_MS = 120_000;
+/** A subprocess that loads a store and opens the read model takes seconds
+ * when the whole suite runs beside it; the default 5 s flaked once
+ * (2026-10-15) on `chat ... exit`. */
+const SUBPROCESS_TEST_TIMEOUT_MS = 30_000;
+vi.setConfig({ testTimeout: SUBPROCESS_TEST_TIMEOUT_MS });
 
 interface CliResult {
   code: number;
@@ -197,7 +202,8 @@ describe('chat command', () => {
   /** A key that is present but never used: stdin closes before any turn, so
    * no request is ever sent. */
   function placeholderKeyEnv(): NodeJS.ProcessEnv {
-    return { ...keylessEnv(), XAI_API_KEY: 'placeholder' };
+    const keyVariable = 'XAI_API_KEY';
+    return { ...keylessEnv(), [keyVariable]: 'placeholder' };
   }
 
   it('a missing API key refuses with the env var named', async () => {
@@ -230,6 +236,7 @@ describe('chat command', () => {
 
     // Assert
     expect(result.code).toBe(0);
+    expect(result.stdout).toContain('Type why after an answer');
     expect(result.stdout).not.toContain('error:');
     expect(result.stderr).not.toContain('error:');
   });
@@ -288,7 +295,7 @@ describe('eval-capability command', () => {
   it('a missing API key refuses with the env var named, before any file is read or written', async () => {
     // Arrange - the report would land in a directory that does not exist yet
     const outDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-capability-'));
-    const reportPath = path.join(outDir, 'reports', 'm4-capability-run.md');
+    const reportPath = path.join(outDir, 'reports', 'capability-run.md');
 
     // Act - the default model is grok-4.6, so the key is XAI_API_KEY
     const result = await runCli(
@@ -323,8 +330,21 @@ describe('eval-capability command', () => {
     // Assert
     expect(unknown.code).toBe(1);
     expect(unknown.stderr).toContain(
-      'node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]',
+      'node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>] [--question <n>]...',
     );
+  });
+
+  it('--question names a fixed question by number; an unknown number is refused before the key is checked', async () => {
+    // Act
+    const unknown = await runCli(['eval-capability', '--question', '99'], keylessEnv());
+    const known = await runCli(['eval-capability', '--question', '3'], keylessEnv());
+
+    // Assert: 99 fails on the flag; 3 gets as far as the key
+    expect(unknown.code).toBe(1);
+    expect(unknown.stderr).toContain('--question 99: no such question (1-11)');
+    expect(unknown.stderr).not.toContain('XAI_API_KEY');
+    expect(known.code).toBe(1);
+    expect(known.stderr).toContain('XAI_API_KEY');
   });
 });
 
@@ -450,6 +470,10 @@ describe('capture-week command', () => {
     expect(result.code).toBe(1);
     expect(result.stderr).not.toContain('usage');
     expect(result.stderr).toContain('CHROME_DEVTOOLS_AXI_AUTO_CONNECT');
+    // One `Error: ...` line, never Node's source excerpt and stack (the
+    // command's promise is awaited inside main's try)
+    expect(result.stderr.trim()).toMatch(/^Error: /);
+    expect(result.stderr).not.toMatch(/^ {4}at /m);
     await expect(access(outDir)).rejects.toThrow(/ENOENT/);
   });
 

@@ -2,6 +2,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runChatCommand, type DataDirArg } from './agent/chatCommand.js';
 import { runCapabilityCommand } from './eval/capabilityCommand.js';
+import { CAPABILITY_QUESTIONS } from './eval/capability.js';
+import { pinReferences } from './eval/pinReferences.js';
 import { loadScreenshots, resolveCaptureTarget } from './captures.js';
 import {
   GOLDEN_CACHE_DIR,
@@ -14,7 +16,7 @@ import {
 import { assertOutsideGoldenDir, isSameOrInside } from './paths.js';
 import { extractImagesWithCache, formatCacheStats } from './extract/extractionCache.js';
 import { evalGolden } from './eval/golden.js';
-import type { LlmAdapter } from './llm/adapter.js';
+import { textOnlyAdapter, type LlmAdapter } from './llm/adapter.js';
 import { createAdapter } from './llm/createAdapter.js';
 import { assemble, sourceExtractions, type AssembledDataset } from './pipeline/assemble.js';
 import { reconcile, type ReconcileReport } from './pipeline/reconcile.js';
@@ -150,8 +152,9 @@ const USAGE = [
   '       node dist/cli.js set-day-minutes <YYYY-MM-DD> <online-min> <active-min> [--data <data-dir>]',
   '       node dist/cli.js ingest-web <captures-web/week-dir> [--data <data-dir>]',
   '       node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]',
-  '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data and golden-web)',
-  '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (same --data default as chat)',
+  '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data; type why after an answer, exit to quit)',
+  '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>] [--question <n>]...   (same --data default as chat; --question runs only those questions)',
+  '       node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/references.json, the reference pins derived from that data)',
   '     fallback path (screenshots):',
   '       node dist/cli.js ingest <captures-dir> [--data <data-dir>] [--cache <cache-dir>]',
   '       node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]',
@@ -170,6 +173,7 @@ const KNOWN_COMMANDS = [
   'ingest-web',
   'chat',
   'eval-capability',
+  'pin-references',
 ] as const;
 type KnownCommand = (typeof KNOWN_COMMANDS)[number];
 
@@ -189,6 +193,7 @@ export type ParsedArgs =
   | { command: 'show-cache'; capturesDir: string; cacheDir: string }
   | { command: 'extract'; targets: readonly string[]; cacheDir: string }
   | { command: 'fetch-weather'; dataDir: string; range: WeatherDateRange | null }
+  | { command: 'pin-references'; dataDir: string }
   | { command: 'capture-week'; weekStart: string; outDir: string }
   | { command: 'ingest-web'; capturesDir: string; dataDir: string }
   | {
@@ -199,7 +204,12 @@ export type ParsedArgs =
       activeMin: number;
     }
   | { command: 'chat'; dataDirs: readonly DataDirArg[] }
-  | { command: 'eval-capability'; dataDirs: readonly DataDirArg[]; reportPath: string };
+  | {
+      command: 'eval-capability';
+      dataDirs: readonly DataDirArg[];
+      reportPath: string;
+      questionNumbers: readonly number[];
+    };
 
 /** The raw web captures (gitignored: uuids, addresses, map URLs). */
 const DEFAULT_CAPTURES_WEB_DIR = path.resolve('captures-web');
@@ -210,20 +220,29 @@ const DEFAULT_CAPABILITY_REPORT = path.resolve(
   '..',
   'uber-agent-workspace',
   'reports',
-  'm4-capability-run.md',
+  'capability-run.md',
 );
 
-/** The --data dirs of a read-model command; with none, the live store and
- * the web golden week (M5 D9: the settled totals), in that order (D4). A dir
- * given twice is passed twice and refused by buildDataset. */
+/** The --data dirs of a read-model command; with none, the live store alone
+ * (his call of 2026-10-16: the questions are judged on his real weeks; the
+ * golden week is the offline CI fixture, read only when named). A dir given
+ * twice is passed twice and refused by buildDataset. */
 function dataDirsOf(values: readonly string[]): readonly DataDirArg[] {
   if (values.length === 0) {
-    return [
-      { label: 'data', dir: path.resolve('data') },
-      { label: 'golden-web', dir: GOLDEN_WEB_DATA_DIR },
-    ];
+    return [{ label: 'data', dir: path.resolve('data') }];
   }
-  return values.map((value) => ({ label: value, dir: path.resolve(value) }));
+  return values.map((value) => ({ label: labelOf(value), dir: path.resolve(value) }));
+}
+
+/** A --data dir's label: its path relative to the working directory, so
+ * `golden-web`, `golden-web/` and `./golden-web` all read golden-web (the
+ * reference run keys on that label); a dir outside the repo keeps its
+ * absolute path. */
+function labelOf(value: string): string {
+  const dir = path.resolve(value);
+  const relative = path.relative(process.cwd(), dir);
+  if (relative === '') return '.';
+  return relative.startsWith('..') ? dir : relative;
 }
 
 /** Flag/value pairs only; `allowed` names the flags the command takes. */
@@ -251,9 +270,21 @@ function parseChatArgs(rest: readonly string[]): ParsedArgs {
   return { command: 'chat', dataDirs: dataDirsOf(pairs.get('--data') ?? []) };
 }
 
-/** eval-capability accepts repeated --data and one --report. */
+/** A --question value: the number of one of the fixed questions. */
+function questionNumberOf(value: string): number {
+  const known = CAPABILITY_QUESTIONS.map((question) => question.number);
+  const range = `${String(known[0])}-${String(known.at(-1))}`;
+  if (!/^\d+$/.test(value) || !known.includes(Number(value))) {
+    throw new Error(`--question ${value}: no such question (${range})`);
+  }
+  return Number(value);
+}
+
+/** eval-capability accepts repeated --data, one --report and repeated
+ * --question (a subset of the fixed questions, to prove one fix on the
+ * question it is for with the fewest paid calls). */
 function parseEvalCapabilityArgs(rest: readonly string[]): ParsedArgs {
-  const pairs = pairsOf(rest, ['--data', '--report']);
+  const pairs = pairsOf(rest, ['--data', '--report', '--question']);
   const reports = pairs.get('--report') ?? [];
   if (reports.length > 1) throw new Error(USAGE);
   const [report] = reports;
@@ -270,6 +301,7 @@ function parseEvalCapabilityArgs(rest: readonly string[]): ParsedArgs {
     command: 'eval-capability',
     dataDirs: dataDirsOf(pairs.get('--data') ?? []),
     reportPath,
+    questionNumbers: (pairs.get('--question') ?? []).map(questionNumberOf),
   };
 }
 
@@ -358,6 +390,14 @@ function parseFetchWeatherArgs(scanned: ScannedFlags): ParsedArgs {
   };
 }
 
+/** pin-references takes --data alone. */
+function parsePinReferencesArgs(scanned: ScannedFlags): ParsedArgs {
+  const { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly } = scanned;
+  if (positional.length > 0 || cacheDirFlag !== null || cacheOnly) throw new Error(USAGE);
+  if (fromFlag !== null || toFlag !== null) throw new Error(USAGE);
+  return { command: 'pin-references', dataDir: dataDirFlag ?? path.resolve('data') };
+}
+
 /** set-day-minutes takes exactly three positionals and --data; every value
  * is refused by name here, before any file is touched. */
 function parseSetDayMinutesArgs(scanned: ScannedFlags): ParsedArgs {
@@ -425,6 +465,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   const scanned = scanFlags(rest);
   const { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly } = scanned;
   if (command === 'fetch-weather') return parseFetchWeatherArgs(scanned);
+  if (command === 'pin-references') return parsePinReferencesArgs(scanned);
   if (command === 'set-day-minutes') return parseSetDayMinutesArgs(scanned);
   if (command === 'ingest-web') return parseIngestWebArgs(scanned);
   if (fromFlag !== null || toFlag !== null) throw new Error(USAGE);
@@ -506,6 +547,7 @@ async function main(argv: readonly string[]): Promise<number> {
       const pass = await runCapabilityCommand({
         dataDirs: args.dataDirs,
         reportPath: args.reportPath,
+        questionNumbers: args.questionNumbers,
         adapter: createAdapter(LLM_MODEL, process.env),
         model: LLM_MODEL,
         print: (line) => {
@@ -537,13 +579,23 @@ async function main(argv: readonly string[]): Promise<number> {
       console.log(result.report);
       return 0;
     }
+    if (args.command === 'pin-references') {
+      const result = await pinReferences({ dataDir: args.dataDir });
+      console.log(result.report);
+      return 0;
+    }
     if (args.command === 'set-day-minutes') {
       const result = await setDayMinutes(args);
       console.log(result.report);
       return 0;
     }
-    if (args.command === 'capture-week') return runCaptureWeek(args.weekStart, args.outDir);
-    if (args.command === 'ingest-web') return runIngestWeb(args.capturesDir, args.dataDir);
+    // `return await`, not `return`: a bare return of the promise leaves the
+    // try before it settles, so a refusal skips the catch below and Node
+    // prints a source excerpt and a stack instead of the one Error line.
+    if (args.command === 'capture-week') {
+      return await runCaptureWeek(args.weekStart, args.outDir);
+    }
+    if (args.command === 'ingest-web') return await runIngestWeb(args.capturesDir, args.dataDir);
     switch (args.command) {
       case 'extract': {
         const result = await extractAndShow({
@@ -571,9 +623,7 @@ async function main(argv: readonly string[]): Promise<number> {
         // must serve entirely from the committed cache, and a miss refuses in
         // the cache layer before this stub could ever be reached.
         const adapter: LlmAdapter = args.cacheOnly
-          ? {
-              complete: () => Promise.reject(new Error('cache-only mode never calls the LLM')),
-            }
+          ? textOnlyAdapter(() => Promise.reject(new Error('cache-only mode never calls the LLM')))
           : createAdapter(LLM_MODEL, process.env);
         const images = await loadScreenshots(args.capturesDir);
         const result = await evalGolden({

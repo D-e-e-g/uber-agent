@@ -22,6 +22,10 @@ class ScriptedAdapter implements LlmAdapter {
     }
     return Promise.resolve(reply);
   }
+
+  completeWithTools(): Promise<never> {
+    return Promise.reject(new Error('extraction never registers tools'));
+  }
 }
 
 const VALID_TRIP_LIST = JSON.stringify({

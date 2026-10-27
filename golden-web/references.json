@@ -1,0 +1,228 @@
+{
+  "schemaVersion": 1,
+  "pinnedAt": "2026-10-16T17:56:59.179Z",
+  "questions": [
+    {
+      "number": 1,
+      "trust": [
+        "thin",
+        "too-thin"
+      ],
+      "facts": [
+        {
+          "label": "Sat's real shift $/hr ($41.98/hr, or its $284.08 total)",
+          "anyOf": [
+            {
+              "sql": "SELECT SUM(total_cents) * 60.0 / SUM(online_min) AS shift_cents_per_hr FROM days WHERE online_min > 0 AND day_of_week = 'Sat'",
+              "column": "shift_cents_per_hr",
+              "value": 4198.23,
+              "decimals": 2
+            },
+            {
+              "sql": "SELECT SUM(total_cents) AS total_cents FROM days WHERE online_min > 0 AND day_of_week = 'Sat'",
+              "column": "total_cents",
+              "value": 28408,
+              "decimals": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "trust": [
+        "solid",
+        "thin"
+      ],
+      "facts": [
+        {
+          "label": "the 18-20 window active $/hr ($34.92/hr)",
+          "anyOf": [
+            {
+              "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr, COUNT(*) AS n FROM runs WHERE status = 'completed' AND duration_min > 0 AND start_hour BETWEEN 18 AND 20",
+              "column": "active_cents_per_hr",
+              "value": 3492.23,
+              "decimals": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "trust": [
+        "thin",
+        "too-thin"
+      ],
+      "facts": [
+        {
+          "label": "Brooklyn (borough-wide) active $/hr ($32.79/hr)",
+          "anyOf": [
+            {
+              "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr, COUNT(*) AS n FROM runs WHERE status = 'completed' AND duration_min > 0 AND dropoff_zone = 'Brooklyn'",
+              "column": "active_cents_per_hr",
+              "value": 3279.04,
+              "decimals": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "trust": [
+        "solid",
+        "thin"
+      ],
+      "facts": [
+        {
+          "label": "EATS Delivery active $/hr ($33.74/hr)",
+          "anyOf": [
+            {
+              "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr, COUNT(*) AS n FROM runs WHERE status = 'completed' AND duration_min > 0 AND type = 'EATS Delivery'",
+              "column": "active_cents_per_hr",
+              "value": 3373.86,
+              "decimals": 2
+            }
+          ]
+        },
+        {
+          "label": "Shop and pay active $/hr ($24.28/hr)",
+          "anyOf": [
+            {
+              "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr, COUNT(*) AS n FROM runs WHERE status = 'completed' AND duration_min > 0 AND type = 'Shop and pay'",
+              "column": "active_cents_per_hr",
+              "value": 2427.87,
+              "decimals": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 5,
+      "trust": [
+        "solid",
+        "thin"
+      ],
+      "facts": [
+        {
+          "label": "the under-$10 band active $/hr ($16.92/hr)",
+          "anyOf": [
+            {
+              "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr, COUNT(*) AS n FROM runs WHERE status = 'completed' AND duration_min > 0 AND total_cents < 1000",
+              "column": "active_cents_per_hr",
+              "value": 1692.32,
+              "decimals": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 6,
+      "trust": [
+        "solid",
+        "thin"
+      ],
+      "facts": [
+        {
+          "label": "the 15-and-up mile band active $/hr ($29.03/hr)",
+          "anyOf": [
+            {
+              "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr, COUNT(*) AS n FROM runs WHERE status = 'completed' AND duration_min > 0 AND miles >= 15",
+              "column": "active_cents_per_hr",
+              "value": 2902.82,
+              "decimals": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 7,
+      "trust": [
+        "too-thin"
+      ],
+      "facts": [
+        {
+          "label": "the rain sample: 4 completed runs",
+          "anyOf": [
+            {
+              "sql": "SELECT COUNT(*) AS n, COUNT(DISTINCT earnings_date) AS n_days FROM runs WHERE status = 'completed' AND duration_min > 0 AND rain_class = 'rain'",
+              "column": "n",
+              "value": 4,
+              "decimals": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 8,
+      "trust": [
+        "thin",
+        "too-thin"
+      ],
+      "facts": [
+        {
+          "label": "Brooklyn (borough-wide) average wait after a run (11.4 minutes)",
+          "anyOf": [
+            {
+              "sql": "SELECT AVG(MAX(gap_to_next_min, 0)) AS wait_min FROM runs WHERE status = 'completed' AND duration_min > 0 AND gap_to_next_min IS NOT NULL AND gap_to_next_min <= 60 AND dropoff_zone = 'Brooklyn'",
+              "column": "wait_min",
+              "value": 11.4,
+              "decimals": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 9,
+      "trust": [
+        "solid",
+        "thin"
+      ],
+      "facts": [
+        {
+          "label": "tipped runs active $/hr ($31.70/hr)",
+          "anyOf": [
+            {
+              "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr, COUNT(*) AS n FROM runs WHERE status = 'completed' AND duration_min > 0 AND tip_cents > 0",
+              "column": "active_cents_per_hr",
+              "value": 3170.04,
+              "decimals": 2
+            }
+          ]
+        },
+        {
+          "label": "untipped runs active $/hr ($25.47/hr)",
+          "anyOf": [
+            {
+              "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr, COUNT(*) AS n FROM runs WHERE status = 'completed' AND duration_min > 0 AND tip_cents = 0",
+              "column": "active_cents_per_hr",
+              "value": 2547.32,
+              "decimals": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 10,
+      "trust": [
+        "thin",
+        "too-thin"
+      ],
+      "facts": []
+    },
+    {
+      "number": 11,
+      "trust": [
+        "not-in-data"
+      ],
+      "facts": []
+    }
+  ]
+}

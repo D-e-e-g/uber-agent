@@ -1,6 +1,12 @@
 import { PassThrough, Readable, Writable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadGoldenSource } from './goldenSource.js';
+import {
+  ScriptedAdapter,
+  answerCall,
+  queryCall,
+  type ScriptedToolCall,
+} from './scriptedAdapter.js';
 import { LlmError, type AdapterMessage, type LlmAdapter } from '../../src/llm/adapter.js';
 import { buildDataset, type Dataset, type DatasetSource } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
@@ -9,6 +15,7 @@ import type { AnswerEnvelope, ExecutedQuery } from '../../src/agent/protocol.js'
 import {
   carryForward,
   renderAnswer,
+  renderDetails,
   runChat,
   type ChatOptions,
   type TurnOutcome,
@@ -16,33 +23,21 @@ import {
 } from '../../src/agent/chatLoop.js';
 import { buildBanner } from '../../src/agent/banner.js';
 
-// The chat session (M4 Task 9): the driver types a question per line, the
-// harness runs one turn per line, and prints the answer the way he reads it -
-// the answer, its sample size, its caveats, and the queries it rests on
-// (with the guard's verdict per query), under an UNGROUNDED banner when no
-// query backs it. A finished turn is carried into the next as the question
-// plus the answer envelope and the SQL it cited - never the result rows. A
-// provider failure or a turn that runs out of attempts prints one error line
-// and the session goes on. The startup banner states what was loaded.
-
-// Adapter double: replays a script of replies (an Error entry rejects that
-// call) and records every call.
-class ScriptedAdapter implements LlmAdapter {
-  readonly calls: { system: string; messages: readonly AdapterMessage[] }[] = [];
-
-  constructor(private readonly responses: readonly (string | Error)[]) {}
-
-  complete(system: string, messages: readonly AdapterMessage[]): Promise<string> {
-    this.calls.push({ system, messages: [...messages] });
-    const reply = this.responses[this.calls.length - 1];
-    if (reply === undefined) {
-      return Promise.reject(new Error('scripted adapter ran out of replies'));
-    }
-    return reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply);
-  }
-}
+// The chat session (M4 Task 9, oracle shape in M5 Task 13): the driver types
+// a question per line, the harness runs one turn per line, and prints the
+// answer the way he reads it - the answer and its trust line, under an
+// UNGROUNDED banner when no query backs it - and nothing else. `why` is a
+// session command, not a turn: it prints the last accepted answer's details
+// (caveats, the queries it rests on with the guard's verdict per query, the
+// ranking) without a model call and without entering the history. A finished
+// turn is carried into the next as the question plus the answer envelope and
+// the SQL it cited - never the result rows. A provider failure or a turn that
+// runs out of attempts prints one error line, clears what `why` would
+// explain, and the session goes on. The startup banner states what was loaded.
 
 const SYSTEM = 'You answer the driver from his own data.';
+/** The prompt alone, as the last non-blank line of a session that ended at EOF. */
+const PROMPT_ONLY = '> ';
 const ZONE_SQL =
   'SELECT dropoff_zone, COUNT(*) AS n FROM runs GROUP BY dropoff_zone ORDER BY n DESC';
 const COUNT_SQL = 'SELECT COUNT(*) AS n FROM runs';
@@ -51,7 +46,7 @@ const BASE_ANSWER: AnswerEnvelope = {
   action: 'answer',
   answer: 'Brooklyn is where most runs end.',
   trust: 'solid',
-  sampleSize: '61 runs over 6 days',
+  sampleSize: 'every completed run',
   caveats: ['most zones are thin'],
   evidence: [],
   ranked: [],
@@ -61,12 +56,24 @@ function answerOf(overrides: Partial<AnswerEnvelope>): AnswerEnvelope {
   return { ...BASE_ANSWER, ...overrides };
 }
 
-function queryReply(sql: string): string {
-  return JSON.stringify({ action: 'query', sql });
+function queryReply(sql: string): ScriptedToolCall {
+  return queryCall(sql);
 }
 
-function answerReply(overrides: Partial<AnswerEnvelope>): string {
-  return JSON.stringify(answerOf(overrides));
+function answerReply(overrides: Partial<AnswerEnvelope>): ScriptedToolCall {
+  return answerCall(answerOf(overrides));
+}
+
+/** The one answer a turn accepts before any query ran: not-in-data, the
+ * measurement named, nothing cited (every other first-call answer is
+ * refused and sent to query first). */
+function answerFromNothing(overrides: Partial<AnswerEnvelope> = {}): ScriptedToolCall {
+  return answerReply({
+    trust: 'not-in-data',
+    sampleSize: 'no rows: never captured',
+    evidence: [],
+    ...overrides,
+  });
 }
 
 /** Each element is one line the driver typed; the stream then ends (EOF). */
@@ -128,7 +135,14 @@ function okGuarded(
 }
 
 function outcomeOf(answer: AnswerEnvelope, queries: readonly ExecutedQuery[]): TurnOutcome {
-  return { answer, queries, rejectedReplies: 0 };
+  return {
+    answer,
+    queries,
+    rejectedReplies: 0,
+    rejections: [],
+    truncatedReplies: 0,
+    modelCalls: [],
+  };
 }
 
 describe('runChat over the golden store', () => {
@@ -178,23 +192,102 @@ describe('runChat over the golden store', () => {
     expect(adapter.calls).toHaveLength(3);
     expect(adapter.calls.every((call) => call.system === SYSTEM)).toBe(true);
 
-    // Assert: the answer as the driver reads it
-    const lines = linesOf(output);
-    expect(output).toContain('Brooklyn is where most runs end.');
-    expect(lines).toContain('Trust: solid - 61 runs over 6 days');
-    expect(output).not.toContain('Sample size:');
-    expect(lines).toContain('- most zones are thin');
-    expect(lines).toContain('Evidence:');
-    expect(lines).toContain(`q1 (25 rows, thin: ${positions(4, 25)}): ${ZONE_SQL}`);
-    expect(lines).toContain(`q2 (1 row): ${COUNT_SQL}`);
-    expect(lines).toContain('Ranked:');
-    expect(lines).toContain('- Brooklyn (n 17)');
+    // Assert: the answer as the driver reads it - the text and the trust
+    // line between the two prompts, and nothing else (the details wait for
+    // `why`)
     expect(output).not.toContain('UNGROUNDED');
+    expect(nonBlankLinesOf(output)).toEqual([
+      'BANNER',
+      '> Brooklyn is where most runs end.',
+      'Trust: solid - every completed run',
+      '> ',
+    ]);
+    expect(output).not.toContain('Caveats:');
+    expect(output).not.toContain('Evidence:');
+    expect(output).not.toContain('Ranked:');
+  });
+
+  it("'why' after a turn prints that turn's caveats, evidence and ranking, without a model call and outside the history", async () => {
+    // Arrange: the same two-query turn, then `why`, then a third line that
+    // starts a new turn so the history can be inspected
+    const adapter = new ScriptedAdapter([
+      queryReply(ZONE_SQL),
+      queryReply(COUNT_SQL),
+      answerReply({ evidence: ['q1', 'q2'], ranked: [{ group: 'Brooklyn', n: 17 }] }),
+      answerFromNothing({ answer: 'Second answer.' }),
+    ]);
+
+    // Act
+    const output = await chat(adapter, ['Where do my runs end?', 'why', 'And again?']);
+
+    // Assert: `why` cost no call; the details print after the second prompt
+    expect(adapter.calls).toHaveLength(4);
+    const lines = linesOf(output);
+    const trustAt = lines.findIndex((line) => line === 'Trust: solid - every completed run');
+    expect(trustAt).toBeGreaterThan(-1);
+    const details = lines.slice(trustAt + 1);
+    expect(details[0]).toBe('> Caveats:');
+    expect(details).toContain('- most zones are thin');
+    expect(details).toContain('Evidence:');
+    expect(details).toContain(`q1 (25 rows, thin: ${positions(4, 25)}): ${ZONE_SQL}`);
+    expect(details).toContain(`q2 (1 row): ${COUNT_SQL}`);
+    expect(details).toContain('Ranked:');
+    expect(details).toContain('- Brooklyn (n 17)');
+    const secondAt = details.findIndex((line) => line.endsWith('Second answer.'));
+    expect(secondAt).toBeGreaterThan(-1);
+    expect(details.indexOf('- Brooklyn (n 17)')).toBeLessThan(secondAt);
+
+    // Assert: the next turn's history holds the question and the answer, never `why`
+    const nextTurn = callMessages(adapter, 3);
+    expect(nextTurn).toHaveLength(3);
+    expect(nextTurn[0]).toEqual({ role: 'user', text: 'Where do my runs end?' });
+    expect(nextTurn[2]).toEqual({ role: 'user', text: 'And again?' });
+    expect(nextTurn.some((message) => message.text.trim() === 'why')).toBe(false);
+  });
+
+  it("'why' before any answer prints one line and never calls the model", async () => {
+    // Arrange
+    const adapter = new ScriptedAdapter([]);
+
+    // Act
+    const output = await chat(adapter, ['why']);
+
+    // Assert
+    expect(adapter.calls).toHaveLength(0);
+    expect(nonBlankLinesOf(output)).toEqual([
+      '> nothing to explain: no answer in this session yet',
+      '> ',
+    ]);
+  });
+
+  it("'why' after a turn that errored prints that the last question got no answer; a later answer makes it work again", async () => {
+    // Arrange: a good turn, a provider error, `why`, then a good turn and `why`
+    const adapter = new ScriptedAdapter([
+      queryReply(COUNT_SQL),
+      answerReply({ answer: 'First.', evidence: ['q1'], caveats: ['first caveat'] }),
+      new LlmError('api', 'xAI is down'),
+      answerFromNothing({ answer: 'Third.', caveats: ['third caveat'] }),
+    ]);
+
+    // Act
+    const output = await chat(adapter, ['First?', 'Second?', 'why', 'Third?', 'why']);
+
+    // Assert: the error cleared the first answer; the third answer is explained
+    expect(adapter.calls).toHaveLength(4);
+    const lines = nonBlankLinesOf(output);
+    const errorAt = lines.findIndex((line) => line.includes('xAI is down'));
+    expect(errorAt).toBeGreaterThan(-1);
+    expect(lines[errorAt + 1]).toBe('> nothing to explain: the last question got no answer');
+    expect(lines).not.toContain('- first caveat');
+    expect(lines.slice(-3)).toEqual(['- third caveat', 'Evidence: none', PROMPT_ONLY]);
+    expect(lines.indexOf('- third caveat')).toBeGreaterThan(
+      lines.findIndex((line) => line.endsWith('Third.')),
+    );
   });
 
   it('an ungrounded answer prints the banner', async () => {
-    // Arrange
-    const adapter = new ScriptedAdapter([answerReply({ evidence: [] })]);
+    // Arrange: a query ran, so the answer citing nothing is accepted and flagged
+    const adapter = new ScriptedAdapter([queryReply(COUNT_SQL), answerReply({ evidence: [] })]);
 
     // Act
     const output = await chat(adapter, ['Where do my runs end?']);
@@ -207,21 +300,25 @@ describe('runChat over the golden store', () => {
     const lines = linesOf(output);
     const bannerLine = lines.findIndex((line) => line.endsWith(UNGROUNDED_LINE));
     expect(lines[bannerLine + 1]).toBe('Brooklyn is where most runs end.');
+    expect(lines[bannerLine + 2]).toBe('Trust: solid - every completed run');
+    expect(lines[bannerLine + 3]).toBe('> ');
     expect(output).not.toMatch(/^q\d+ /m);
+    expect(output).not.toContain('Evidence:');
   });
 
   it("on a second scripted turn the adapter receives the first turn's question and answer, and a fresh session receives neither", async () => {
-    // Arrange: turn 1 answers from nothing; turn 2 runs one query (q1: turn 1
-    // ran none) and cites it; turn 3 just answers
+    // Arrange: turn 1 answers from nothing (not-in-data, the one answer
+    // accepted without a query); turn 2 runs one query (q1: turn 1 ran
+    // none) and cites it; turn 3 again answers from nothing
     const answerA = 'Answer A: no query needed.';
     const answerB = 'Answer B: 61 runs in all.';
     const answerC = 'Answer C: done.';
     const questions = ['Question one?', 'Question two?', 'Question three?'];
     const adapter = new ScriptedAdapter([
-      answerReply({ answer: answerA, evidence: [] }),
+      answerFromNothing({ answer: answerA }),
       queryReply(COUNT_SQL),
       answerReply({ answer: answerB, evidence: ['q1'] }),
-      answerReply({ answer: answerC, evidence: [] }),
+      answerFromNothing({ answer: answerC }),
     ]);
 
     // Act
@@ -246,10 +343,12 @@ describe('runChat over the golden store', () => {
     expect(turnThree[3]?.text).toContain(`q1: ${COUNT_SQL}`);
     expect(turnThree[3]?.text).not.toContain('"rows"');
     expect(turnThree[4]).toEqual({ role: 'user', text: questions[2] });
-    expect(linesOf(output)).toContain(`q1 (1 row): ${COUNT_SQL}`);
+    // Assert: the chat printed the answers only; the evidence waits for `why`
+    expect(output).toContain(answerB);
+    expect(output).not.toContain(`q1 (1 row): ${COUNT_SQL}`);
 
     // Act: a fresh session
-    const fresh = new ScriptedAdapter([answerReply({ evidence: [] })]);
+    const fresh = new ScriptedAdapter([answerFromNothing()]);
     await chat(fresh, ['A new question?']);
 
     // Assert: it starts from nothing
@@ -257,7 +356,7 @@ describe('runChat over the golden store', () => {
   });
 
   it('query ids continue across turns: turn 2 after a one-query turn 1 runs q2', async () => {
-    // Arrange
+    // Arrange: `why` after each turn shows the id the turn ran
     const adapter = new ScriptedAdapter([
       queryReply(COUNT_SQL),
       answerReply({ answer: 'First.', evidence: ['q1'] }),
@@ -266,7 +365,7 @@ describe('runChat over the golden store', () => {
     ]);
 
     // Act
-    const output = await chat(adapter, ['How many runs?', 'And again?']);
+    const output = await chat(adapter, ['How many runs?', 'why', 'And again?', 'why']);
 
     // Assert: turn 2's answer citing q2 was accepted on its first reply
     expect(adapter.calls).toHaveLength(4);
@@ -281,7 +380,7 @@ describe('runChat over the golden store', () => {
     // Arrange
     const adapter = new ScriptedAdapter([
       new LlmError('api', 'xAI is down'),
-      answerReply({ answer: 'Back up: Brooklyn.', evidence: [] }),
+      answerFromNothing({ answer: 'Back up: Brooklyn.' }),
     ]);
 
     // Act
@@ -299,7 +398,7 @@ describe('runChat over the golden store', () => {
       'garbage',
       'garbage',
       'garbage',
-      answerReply({ answer: 'Later answer.', evidence: [] }),
+      answerFromNothing({ answer: 'Later answer.' }),
     ]);
 
     // Act
@@ -313,7 +412,7 @@ describe('runChat over the golden store', () => {
 
   it("'exit' ends the session before later lines", async () => {
     // Arrange
-    const adapter = new ScriptedAdapter([answerReply({ evidence: [] })]);
+    const adapter = new ScriptedAdapter([answerFromNothing()]);
 
     // Act
     const output = await chat(adapter, ['exit', 'never asked']);
@@ -325,7 +424,7 @@ describe('runChat over the golden store', () => {
 
   it('a blank line is not a turn', async () => {
     // Arrange
-    const adapter = new ScriptedAdapter([answerReply({ evidence: [] })]);
+    const adapter = new ScriptedAdapter([answerFromNothing()]);
 
     // Act
     await chat(adapter, ['', '   ', 'A real question?']);
@@ -341,7 +440,10 @@ describe('runChat: an unexpected error releases the input', () => {
     // Arrange: a never-ending input and an adapter that fails outside the reported kinds
     const input = new PassThrough();
     const sink = outputSink();
-    const adapter: LlmAdapter = { complete: () => Promise.reject(new Error('boom')) };
+    const adapter: LlmAdapter = {
+      complete: () => Promise.reject(new Error('boom')),
+      completeWithTools: () => Promise.reject(new Error('boom')),
+    };
     const emptyDb = openQueryDb(buildDataset([]));
     input.write('A question?\n');
 
@@ -360,6 +462,88 @@ describe('runChat: an unexpected error releases the input', () => {
 describe('renderAnswer', () => {
   it('strips control characters from model text before it reaches the terminal', () => {
     const rendered = renderAnswer(
+      outcomeOf(answerOf({ answer: '\u001b[31mred\u001b[0m answer', evidence: [] }), []),
+    );
+
+    expect(rendered).not.toContain('\u001b');
+    expect(nonBlankLinesOf(rendered)).toContain('[31mred[0m answer');
+  });
+
+  it('prints the answer text and the trust line with the sample size, and nothing else', () => {
+    // Arrange
+    const outcome = outcomeOf(
+      answerOf({
+        answer: 'Zone 1 leads.',
+        trust: 'thin',
+        sampleSize: '60 runs',
+        caveats: ['one week', 'zones are coarse'],
+        evidence: ['q1'],
+        ranked: [{ group: 'Zone 1', n: 10 }],
+      }),
+      [{ id: 'q1', sql: ZONE_SQL, result: okGuarded([{ dropoff_zone: 'Zone 1', n: 10 }], 'n') }],
+    );
+
+    // Act
+    const rendered = renderAnswer(outcome);
+
+    // Assert
+    expect(nonBlankLinesOf(rendered)).toEqual(['Zone 1 leads.', 'Trust: thin - 60 runs']);
+  });
+
+  it('keeps the newlines of a multi-paragraph answer', () => {
+    // Act
+    const rendered = renderAnswer(
+      outcomeOf(answerOf({ answer: 'Line one.\nLine two.', evidence: ['q1'] }), [
+        { id: 'q1', sql: COUNT_SQL, result: okGuarded([{ n: 61 }], 'n') },
+      ]),
+    );
+
+    // Assert
+    expect(nonBlankLinesOf(rendered)).toEqual([
+      'Line one.',
+      'Line two.',
+      'Trust: solid - every completed run',
+    ]);
+  });
+
+  it('opens an answer with no evidence with the UNGROUNDED line, then the answer text and the trust line', () => {
+    // Act
+    const rendered = renderAnswer(outcomeOf(answerOf({ evidence: [] }), []));
+
+    // Assert
+    expect(nonBlankLinesOf(rendered)).toEqual([
+      UNGROUNDED_LINE,
+      'Brooklyn is where most runs end.',
+      'Trust: solid - every completed run',
+    ]);
+    expect(rendered).not.toContain('Caveats');
+    expect(rendered).not.toContain('Evidence');
+  });
+
+  it('unit: a not-in-data answer with no evidence is the one honest ungrounded answer and gets no UNGROUNDED line; a thin one still does', () => {
+    // Arrange
+    const notInData = answerOf({ trust: 'not-in-data', sampleSize: 'no rows', evidence: [] });
+    const thin = answerOf({ trust: 'thin', evidence: [] });
+
+    // Act
+    const renderedNotInData = renderAnswer(outcomeOf(notInData, []));
+    const renderedThin = renderAnswer(outcomeOf(thin, []));
+
+    // Assert: not-in-data opens on the answer text, no banner anywhere
+    expect(nonBlankLinesOf(renderedNotInData)).toEqual([
+      'Brooklyn is where most runs end.',
+      'Trust: not-in-data - no rows',
+    ]);
+    expect(renderedNotInData).not.toContain('UNGROUNDED');
+
+    // Assert: thin without evidence still opens on the banner
+    expect(nonBlankLinesOf(renderedThin)[0]).toBe(UNGROUNDED_LINE);
+  });
+});
+
+describe('renderDetails', () => {
+  it('strips control characters from model text before it reaches the terminal', () => {
+    const rendered = renderDetails(
       outcomeOf(answerOf({ caveats: ['\u001b[31mred\u001b[0m caveat'], evidence: [] }), []),
     );
 
@@ -381,7 +565,7 @@ describe('renderAnswer', () => {
     result: okGuarded(fiftyRows, null, [], true),
   };
 
-  it('prints the answer, the trust line with the sample size, caveats, the cited queries with their guard verdicts, and the ranking, in that order', () => {
+  it('prints the caveats, the cited queries with their guard verdicts, and the ranking, in that order - never the answer text or the trust line', () => {
     // Arrange
     const outcome = outcomeOf(
       answerOf({
@@ -396,12 +580,10 @@ describe('renderAnswer', () => {
     );
 
     // Act
-    const rendered = renderAnswer(outcome);
+    const rendered = renderDetails(outcome);
 
     // Assert
     expect(nonBlankLinesOf(rendered)).toEqual([
-      'Zone 1 leads.',
-      'Trust: thin - 60 runs',
       'Caveats:',
       '- one week',
       '- zones are coarse',
@@ -411,6 +593,8 @@ describe('renderAnswer', () => {
       'Ranked:',
       '- not known (NULL) (n 10)',
     ]);
+    expect(rendered).not.toContain('Zone 1 leads.');
+    expect(rendered).not.toContain('Trust:');
   });
 
   it('lists only the cited queries, in evidence order, and no Ranked section when nothing is ranked', () => {
@@ -418,7 +602,7 @@ describe('renderAnswer', () => {
     const outcome = outcomeOf(answerOf({ evidence: ['q2'], ranked: [] }), [q1, q2]);
 
     // Act
-    const rendered = renderAnswer(outcome);
+    const rendered = renderDetails(outcome);
 
     // Assert
     const lines = nonBlankLinesOf(rendered);
@@ -427,43 +611,13 @@ describe('renderAnswer', () => {
     expect(rendered).not.toContain('Ranked:');
   });
 
-  it('renders an empty caveats list as "Caveats: none"', () => {
+  it('renders an empty caveats list as "Caveats: none" and no evidence as "Evidence: none"', () => {
     // Act
-    const rendered = renderAnswer(outcomeOf(answerOf({ caveats: [], evidence: ['q1'] }), [q1]));
+    const rendered = renderDetails(outcomeOf(answerOf({ caveats: [], evidence: [] }), [q1]));
 
     // Assert
-    expect(nonBlankLinesOf(rendered)).toContain('Caveats: none');
+    expect(nonBlankLinesOf(rendered)).toEqual(['Caveats: none', 'Evidence: none']);
     expect(rendered).not.toMatch(/^Caveats:$/m);
-  });
-
-  it('opens an answer with no evidence with the UNGROUNDED line, then the answer text', () => {
-    // Act
-    const rendered = renderAnswer(outcomeOf(answerOf({ evidence: [] }), []));
-
-    // Assert
-    const lines = nonBlankLinesOf(rendered);
-    expect(lines[0]).toBe(UNGROUNDED_LINE);
-    expect(lines[1]).toBe('Brooklyn is where most runs end.');
-    expect(rendered).not.toMatch(/^q\d+ /m);
-  });
-
-  it('unit: a not-in-data answer with no evidence is the one honest ungrounded answer and gets no UNGROUNDED line; a thin one still does', () => {
-    // Arrange
-    const notInData = answerOf({ trust: 'not-in-data', sampleSize: 'no rows', evidence: [] });
-    const thin = answerOf({ trust: 'thin', evidence: [] });
-
-    // Act
-    const renderedNotInData = renderAnswer(outcomeOf(notInData, []));
-    const renderedThin = renderAnswer(outcomeOf(thin, []));
-
-    // Assert: not-in-data opens on the answer text, no banner anywhere
-    const notInDataLines = nonBlankLinesOf(renderedNotInData);
-    expect(notInDataLines[0]).toBe('Brooklyn is where most runs end.');
-    expect(notInDataLines[1]).toBe('Trust: not-in-data - no rows');
-    expect(renderedNotInData).not.toContain('UNGROUNDED');
-
-    // Assert: thin without evidence still opens on the banner
-    expect(nonBlankLinesOf(renderedThin)[0]).toBe(UNGROUNDED_LINE);
   });
 
   it('renders a cited query that failed as "<id> failed: <message>"', () => {
@@ -475,7 +629,7 @@ describe('renderAnswer', () => {
     };
 
     // Act
-    const rendered = renderAnswer(outcomeOf(answerOf({ evidence: ['q3'] }), [failed]));
+    const rendered = renderDetails(outcomeOf(answerOf({ evidence: ['q3'] }), [failed]));
 
     // Assert
     expect(nonBlankLinesOf(rendered)).toContain('q3 failed: no such column: nope');
@@ -490,7 +644,7 @@ describe('carryForward', () => {
   const cited: ExecutedQuery = { id: 'q1', sql: ZONE_SQL, result: okGuarded(rows, 'n') };
   const uncited: ExecutedQuery = { id: 'q2', sql: COUNT_SQL, result: okGuarded([{ n: 61 }], 'n') };
 
-  it('carries the question, then the answer envelope and the cited SQL - never the result rows', () => {
+  it('carries the question, then the answer as prose with its trust line and the cited SQL - never the result rows, never an envelope', () => {
     // Arrange
     const answer = answerOf({ evidence: ['q1'], ranked: [{ group: 'Zzyzx', n: 7 }] });
 
@@ -502,9 +656,10 @@ describe('carryForward', () => {
     expect(carried[0]).toEqual({ role: 'user', text: 'Where do my runs end?' });
     expect(carried[1]?.role).toBe('assistant');
     const text = carried[1]?.text ?? '';
-    const [envelopeText = '', ...queryLines] = text.split('\n\n');
-    expect(JSON.parse(envelopeText)).toEqual(answer);
+    const [prose = '', ...queryLines] = text.split('\n\n');
+    expect(prose.split('\n')).toEqual([answer.answer, `Trust: solid - ${answer.sampleSize}`]);
     expect(queryLines.join('\n\n').split('\n')).toEqual([`q1: ${ZONE_SQL}`]);
+    expect(text).not.toContain('{');
     expect(text).not.toContain('"rows"');
     expect(text).not.toContain(COUNT_SQL);
     expect(text).not.toContain('Rowonly');
@@ -519,7 +674,7 @@ describe('carryForward', () => {
 
     // Assert
     const text = carried[1]?.text ?? '';
-    expect(JSON.parse(text.split('\n\n')[0] ?? '')).toEqual(answer);
+    expect(text.split('\n')[0]).toBe(answer.answer);
     expect(text).not.toMatch(/^q\d+: /m);
   });
 });

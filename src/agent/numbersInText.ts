@@ -1,10 +1,14 @@
-import type { SqlValue } from '../agent/queryDb.js';
+import type { SqlValue } from './queryDb.js';
 
 // Numbers in an answer (M5 Task 2, D4): every number the model prints must
 // be a number the driver can find - in a cell of a cited result (as shown,
 // or as cents shown in dollars, at the precision printed) or in the question
 // itself. The model proposes the prose; the harness reads the numbers out of
-// it and decides. Pure functions, no database.
+// it and decides. Pure functions, no database. Enforced by the turn loop
+// (protocol's checkAnswer) since his ruling of 2026-10-19: as a prompt rule
+// alone it held on about half the passes (Q3 counted its own thin rows,
+// 33 zones, in two snapshot passes of three), and the eval's check only
+// reported the miss after the money was spent.
 //
 // Vocabulary
 // - printed number: one number as it appears in the text, with the decimals
@@ -136,13 +140,18 @@ export function matchesCell(printed: PrintedNumber, cell: number): boolean {
  * clock label ("17-20", "6:30 PM"). */
 const NUMERIC_STRING_PATTERN = /^-?\d+(?:\.\d+)?$/;
 
+/** The number a cell is: a finite number, or a string that is entirely one
+ * number; null for anything else (a label, NULL, infinity). */
+export function numericValueOf(cell: SqlValue): number | null {
+  if (typeof cell === 'number') return Number.isFinite(cell) ? cell : null;
+  if (typeof cell === 'string' && NUMERIC_STRING_PATTERN.test(cell.trim())) return Number(cell);
+  return null;
+}
+
 function numericCellsOf(cells: readonly SqlValue[]): readonly number[] {
   return cells.flatMap((cell) => {
-    if (typeof cell === 'number') return Number.isFinite(cell) ? [cell] : [];
-    if (typeof cell === 'string' && NUMERIC_STRING_PATTERN.test(cell.trim())) {
-      return [Number(cell)];
-    }
-    return [];
+    const value = numericValueOf(cell);
+    return value === null ? [] : [value];
   });
 }
 
@@ -160,21 +169,46 @@ function withoutLabels(text: string, labels: readonly string[]): string {
   return labels.reduce((kept, label) => kept.replaceAll(label, ' '), text);
 }
 
+/** The spans of the answer that name a rule the system prompt handed the
+ * model, each removed before the numbers are read. */
+function withoutGivenSpans(text: string, givenSpans: readonly RegExp[]): string {
+  return givenSpans.reduce((kept, span) => kept.replaceAll(span, ' '), text);
+}
+
+/** The numbers the answer claims about the data: every number it prints
+ * once the cited results' own labels ("17-20", "6:30 PM") and the rule
+ * constants the prompt hands the model (`givenSpans`) are set aside. The
+ * one reading of the answer text that every check shares, so a number
+ * that grounds nothing and a number that marks a row as used are found
+ * the same way. */
+export function claimedNumbers(
+  answerText: string,
+  cells: readonly SqlValue[],
+  givenSpans: readonly RegExp[] = [],
+): readonly PrintedNumber[] {
+  const labels = labelCellsOf(cells);
+  return numbersInText(withoutGivenSpans(withoutLabels(answerText, labels), givenSpans));
+}
+
 /** The printed numbers of the answer that neither the question prints nor
  * any numeric cell of the cited results matches, in printed order. A
  * percentage is never grounded by a count cell (n, n_days): "6%" over six
- * days is a derived figure, not the count. */
+ * days is a derived figure, not the count. `givenSpans` are the rule
+ * constants the system prompt hands the model, bound to their unit (the
+ * wait rule's "60 minutes"): naming a rule is not a claim about the data,
+ * while the bare value is ($60 an hour is still a figure to ground). */
 export function ungroundedNumbers(
   answerText: string,
   questionText: string,
   cells: readonly SqlValue[],
   countCells: readonly SqlValue[] = [],
+  givenSpans: readonly RegExp[] = [],
 ): readonly PrintedNumber[] {
   const questionValues = new Set(numbersInText(questionText).map((number) => number.value));
   const valueCells = numericCellsOf(cells);
   const allCells = [...valueCells, ...numericCellsOf(countCells)];
-  const labels = labelCellsOf([...cells, ...countCells]);
-  return numbersInText(withoutLabels(answerText, labels)).filter((printed) => {
+  const claimed = claimedNumbers(answerText, [...cells, ...countCells], givenSpans);
+  return claimed.filter((printed) => {
     const grounding = isPercent(printed) ? valueCells : allCells;
     return (
       !questionValues.has(printed.value) && !grounding.some((cell) => matchesCell(printed, cell))

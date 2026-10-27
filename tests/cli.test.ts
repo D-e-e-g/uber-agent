@@ -474,13 +474,63 @@ describe('extractAndShow', () => {
   });
 });
 
+describe('parseArgs: pin-references', () => {
+  it('takes --data alone and defaults it to ./data', () => {
+    // Act
+    const defaulted = parseArgs(['pin-references']);
+    const named = parseArgs(['pin-references', '--data', 'data-snapshots/2026-10-16']);
+
+    // Assert
+    expect(defaulted).toEqual({ command: 'pin-references', dataDir: path.resolve('data') });
+    expect(named).toEqual({
+      command: 'pin-references',
+      dataDir: path.resolve('data-snapshots/2026-10-16'),
+    });
+    expect(() => parseArgs(['pin-references', 'extra'])).toThrow(/usage/i);
+    expect(() => parseArgs(['pin-references', '--cache', '/tmp/c'])).toThrow(/usage/i);
+  });
+});
+
 describe('parseArgs: eval-capability', () => {
   it('defaults the transcript to the agent workspace beside the repo', () => {
     const args = parseArgs(['eval-capability']);
 
     expect(args.command).toBe('eval-capability');
     expect(args.command === 'eval-capability' ? args.reportPath : '').toMatch(
-      /uber-agent-workspace\/reports\/m4-capability-run\.md$/,
+      /uber-agent-workspace\/reports\/capability-run\.md$/,
+    );
+  });
+
+  it('defaults --data to the live store alone for chat and eval-capability: the questions are judged on his real weeks, golden-web is the offline fixture (his call of 2026-10-16)', () => {
+    // Act
+    const chat = parseArgs(['chat']);
+    const evalRun = parseArgs(['eval-capability']);
+
+    // Assert
+    const labelsOf = (args: ReturnType<typeof parseArgs>): readonly string[] =>
+      args.command === 'chat' || args.command === 'eval-capability'
+        ? args.dataDirs.map((arg) => arg.label)
+        : [];
+    expect(labelsOf(chat)).toStrictEqual(['data']);
+    expect(labelsOf(evalRun)).toStrictEqual(['data']);
+    expect(evalRun.command === 'eval-capability' ? evalRun.dataDirs[0]?.dir : '').toBe(
+      path.resolve('data'),
+    );
+  });
+
+  it('labels a --data dir by its path relative to the working directory, so every spelling of the golden dir reads golden-web and the reference run cannot be skipped by a slash', () => {
+    // Act
+    const spellings = ['golden-web', 'golden-web/', './golden-web', path.resolve('golden-web')];
+    const labels = spellings.map((spelling) => {
+      const args = parseArgs(['eval-capability', '--data', spelling]);
+      return args.command === 'eval-capability' ? args.dataDirs.map((arg) => arg.label) : [];
+    });
+
+    // Assert
+    expect(labels).toStrictEqual([['golden-web'], ['golden-web'], ['golden-web'], ['golden-web']]);
+    const outside = parseArgs(['eval-capability', '--data', '/tmp/elsewhere']);
+    expect(outside.command === 'eval-capability' ? outside.dataDirs[0]?.label : '').toBe(
+      path.resolve('/tmp/elsewhere'),
     );
   });
 

@@ -1,25 +1,50 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadGoldenSource } from './goldenSource.js';
-import { LlmError, type AdapterMessage, type LlmAdapter } from '../../src/llm/adapter.js';
+import {
+  ScriptedAdapter,
+  answerCall,
+  queryCall,
+  type ScriptedReply,
+  type ScriptedToolCall,
+} from './scriptedAdapter.js';
+import { RECORDED_TEXT_REPLIES } from './fixtures/recordedReplies.js';
+import {
+  LlmError,
+  type AdapterMessage,
+  type LlmAdapter,
+  type ToolRequest,
+} from '../../src/llm/adapter.js';
 import { buildDataset } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
 import type { GuardedResult } from '../../src/agent/sampleSize.js';
 import {
+  ANSWER_TOOL,
   buildRetryFeedback,
   checkAnswer,
-  ENVELOPE_CONTRACT,
-  parseReply,
+  queryToolOf,
+  readToolCall,
   renderToolResult,
+  TEXT_REPLY_PROBLEM,
+  TOOL_CONTRACT,
   TRUST_WORDS,
   type AnswerEnvelope,
   type ExecutedQuery,
 } from '../../src/agent/protocol.js';
-import { runTurn, TurnError, type TurnOptions } from '../../src/agent/chatLoop.js';
+import {
+  CAP_RETRIES,
+  CUT_NOTE,
+  CutTurnError,
+  MAX_REJECTED_REPLY_CHARS,
+  runTurn,
+  TurnError,
+  type TurnOptions,
+} from '../../src/agent/chatLoop.js';
+import { BREAK_GAP_MIN } from '../../src/agent/waitRule.js';
 
-// The tool protocol (M4 Task 7, plan D2): the model proposes, the harness
-// decides. Every model reply is one JSON envelope - a `query` (one SQL
-// statement for the read-only database) or an `answer` (the reply to the
-// driver, with its sample size, caveats, the query ids it rests on, and the
+// The tool protocol (M4 Task 7, plan D2; native tools since 2026-10-20): the
+// model proposes, the harness decides. Every model reply is one tool call -
+// `query` (one SQL statement for the read-only database) or `answer` (the
+// reply to the driver, with its sample size, caveats, the query ids it rests on, and the
 // groups it ranks). The harness runs queries itself and refuses an answer
 // that cites a query it never ran or a query that failed, or that ranks a
 // group the cited results do not show or the guard marked thin. A refusal
@@ -27,31 +52,22 @@ import { runTurn, TurnError, type TurnOptions } from '../../src/agent/chatLoop.j
 // attempt limit the turn fails loudly.
 
 // Adapter double: replays a script of responses and records every call.
-class ScriptedAdapter implements LlmAdapter {
-  readonly calls: { system: string; messages: readonly AdapterMessage[] }[] = [];
-
-  constructor(private readonly responses: readonly string[]) {}
-
-  complete(system: string, messages: readonly AdapterMessage[]): Promise<string> {
-    this.calls.push({ system, messages: [...messages] });
-    const reply = this.responses[this.calls.length - 1];
-    if (reply === undefined) {
-      return Promise.reject(new Error('scripted adapter ran out of replies'));
-    }
-    return Promise.resolve(reply);
-  }
-}
-
 const ZONE_SQL =
   'SELECT dropoff_zone, COUNT(*) AS n FROM runs GROUP BY dropoff_zone ORDER BY n DESC';
+/** The count Q3 should have queried instead of counting its rows. */
+const THIN_ZONE_COUNT_SQL =
+  "SELECT COUNT(*) AS n FROM (SELECT dropoff_zone FROM runs WHERE status = 'completed' AND duration_min > 0 GROUP BY dropoff_zone HAVING COUNT(*) < 5)";
 const COUNT_SQL = 'SELECT COUNT(*) AS n FROM runs';
 const FAILING_SQL = 'SELECT nope FROM runs';
 
+/** The default answer says thin: the zone tables the fixtures cite carry a
+ * thin row, and solid over one is refused by the turn (his decision 1).
+ * solid is exercised in its own describe block below. */
 const BASE_ANSWER: AnswerEnvelope = {
   action: 'answer',
   answer: 'Brooklyn is where your runs end most often.',
-  trust: 'solid',
-  sampleSize: '61 runs',
+  trust: 'thin',
+  sampleSize: 'the cited runs',
   caveats: ['one week'],
   evidence: [],
   ranked: [],
@@ -61,12 +77,19 @@ function answerOf(overrides: Partial<AnswerEnvelope>): AnswerEnvelope {
   return { ...BASE_ANSWER, ...overrides };
 }
 
-function queryReply(sql: string): string {
-  return JSON.stringify({ action: 'query', sql });
+function queryReply(sql: string): ScriptedToolCall {
+  return queryCall(sql);
 }
 
-function answerReply(overrides: Partial<AnswerEnvelope>): string {
-  return JSON.stringify(answerOf(overrides));
+/** The question the fixtures answer; its numbers ground nothing here. */
+const QUESTION_TEXT = 'Where do my runs end most often?';
+
+function checkAnswerFor(answer: AnswerEnvelope, executed: readonly ExecutedQuery[]) {
+  return checkAnswer(answer, executed, QUESTION_TEXT);
+}
+
+function answerReply(overrides: Partial<AnswerEnvelope>): ScriptedToolCall {
+  return answerCall(answerOf(overrides));
 }
 
 /** An ok guarded result; columns default to the first row's keys. */
@@ -116,158 +139,124 @@ function hasProblem(problems: readonly string[], ...needles: (string | RegExp)[]
   );
 }
 
-describe('parseReply', () => {
-  it('refuses a reply holding two JSON objects rather than taking the first', () => {
-    const parsed = parseReply(`${queryReply(COUNT_SQL)}\n${queryReply(ZONE_SQL)}`);
-
-    expect(parsed.ok).toBe(false);
-  });
-
-  it('accepts a bare envelope whose answer text mentions a code fence', () => {
-    const parsed = parseReply(answerReply({ answer: 'I ran it in a ```sql fence``` for you.' }));
-
-    expect(parsed.ok).toBe(true);
-  });
-
-  const QUERY = { action: 'query', sql: COUNT_SQL };
-
-  it('reads a bare JSON query envelope', () => {
+describe('readToolCall: the two tools, read against their schemas', () => {
+  it('reads a query call to its SQL', () => {
     // Act
-    const parsed = parseReply(JSON.stringify(QUERY));
+    const read = readToolCall({ id: 'c1', name: 'query', input: { sql: COUNT_SQL } });
 
     // Assert
-    expect(parsed).toEqual({ ok: true, reply: QUERY });
+    expect(read).toEqual({ ok: true, action: 'query', sql: COUNT_SQL });
   });
 
-  it('reads a query envelope inside a ```json fence', () => {
+  it('reads an answer call to the envelope, action tag restored', () => {
     // Arrange
-    const text = ['```json', JSON.stringify(QUERY, null, 2), '```'].join('\n');
+    const { action: _action, ...input } = answerOf({ evidence: ['q1'] });
 
     // Act
-    const parsed = parseReply(text);
+    const read = readToolCall({ id: 'c1', name: 'answer', input });
 
     // Assert
-    expect(parsed).toEqual({ ok: true, reply: QUERY });
+    expect(read).toEqual({ ok: true, action: 'answer', answer: answerOf({ evidence: ['q1'] }) });
   });
 
-  it('reads the one JSON object out of surrounding prose', () => {
-    // Arrange
-    const text = `Sure, here is my query:\n${JSON.stringify(QUERY)}\nI will answer once it runs.`;
-
+  it('refuses a query call with no SQL, naming the field', () => {
     // Act
-    const parsed = parseReply(text);
+    const read = readToolCall({ id: 'c1', name: 'query', input: { sql: '   ' } });
 
     // Assert
-    expect(parsed).toEqual({ ok: true, reply: QUERY });
+    expect(read.ok).toBe(false);
+    expect(problemsOf(read).join(' ')).toMatch(/sql/);
   });
 
-  it('reads a full answer envelope', () => {
-    // Arrange
-    const answer = answerOf({ evidence: ['q1'], ranked: [{ group: 'Brooklyn', n: 17 }] });
-
+  it('refuses an answer call missing fields, naming each', () => {
     // Act
-    const parsed = parseReply(JSON.stringify(answer));
+    const read = readToolCall({ id: 'c1', name: 'answer', input: { answer: 'Brooklyn.' } });
 
     // Assert
-    expect(parsed).toEqual({ ok: true, reply: answer });
-  });
-
-  it('refuses text that is not JSON with a problem naming JSON', () => {
-    // Act
-    const parsed = parseReply('not json at all');
-
-    // Assert
-    expect(parsed.ok).toBe(false);
-    expect(parsed.ok ? [] : parsed.problems).toEqual([expect.stringMatching(/JSON/)]);
-  });
-
-  it('refuses an answer missing its fields, naming each missing field', () => {
-    // Act
-    const parsed = parseReply('{"action":"answer","answer":"x"}');
-
-    // Assert
-    expect(parsed.ok).toBe(false);
-    const problems = parsed.ok ? [] : parsed.problems;
-    for (const field of ['trust', 'sampleSize', 'caveats', 'evidence', 'ranked']) {
-      expect(problems.some((problem) => problem.includes(field))).toBe(true);
+    expect(read.ok).toBe(false);
+    const problems = problemsOf(read).join(' ');
+    for (const field of ['sampleSize', 'trust', 'caveats', 'evidence', 'ranked']) {
+      expect(problems).toContain(field);
     }
   });
 
-  it('unit: refuses an answer missing its trust word, naming the field trust', () => {
-    // Arrange: a full envelope with trust left out
-    const { trust: _omitted, ...withoutTrust } = answerOf({});
-
+  it('refuses an unknown trust word and a negative n', () => {
     // Act
-    const parsed = parseReply(JSON.stringify(withoutTrust));
+    const trust = readToolCall({
+      id: 'c1',
+      name: 'answer',
+      input: { ...answerOf({}), action: undefined, trust: 'maybe' },
+    });
+    const n = readToolCall({
+      id: 'c1',
+      name: 'answer',
+      input: { ...answerOf({ ranked: [{ group: 'Brooklyn', n: -1 }] }), action: undefined },
+    });
 
     // Assert
-    expect(parsed.ok).toBe(false);
-    expect(hasProblem(parsed.ok ? [] : parsed.problems, 'trust')).toBe(true);
+    expect(trust.ok).toBe(false);
+    expect(problemsOf(trust).join(' ')).toMatch(/trust/);
+    expect(n.ok).toBe(false);
+    expect(problemsOf(n).join(' ')).toMatch(/n\b/);
   });
 
-  it('unit: refuses an answer whose trust word is not one of the four, naming the field', () => {
-    // Arrange: 'confident' is not a trust word
-    const text = JSON.stringify({ ...answerOf({}), trust: 'confident' });
-
+  it('refuses a call to a tool that does not exist, naming the two that do', () => {
     // Act
-    const parsed = parseReply(text);
+    const read = readToolCall({ id: 'c1', name: 'x', input: {} });
 
     // Assert
-    expect(parsed.ok).toBe(false);
-    expect(hasProblem(parsed.ok ? [] : parsed.problems, 'trust')).toBe(true);
+    expect(read.ok).toBe(false);
+    expect(problemsOf(read)[0]).toMatch(/tool "x" does not exist: call query or answer/);
   });
 
-  it('unit: accepts each of the four trust words, solid, thin, too-thin and not-in-data', () => {
-    for (const trust of TRUST_WORDS) {
-      // Act
-      const parsed = parseReply(answerReply({ trust }));
-
-      // Assert
-      expect(parsed).toEqual({ ok: true, reply: answerOf({ trust }) });
+  it('the two tool specs carry strict-ready schemas: no draft header, every field required, no extra fields', () => {
+    for (const tool of [ANSWER_TOOL, queryToolOf(8, 50)]) {
+      expect(tool.inputSchema['$schema']).toBeUndefined();
+      expect(tool.inputSchema['additionalProperties']).toBe(false);
+      const required = tool.inputSchema['required'] as string[];
+      const properties = Object.keys(tool.inputSchema['properties'] as object);
+      expect([...required].sort()).toEqual([...properties].sort());
     }
+    expect(ANSWER_TOOL.inputSchema['properties']).not.toHaveProperty('action');
+    // The keywords strict tool use refuses are gone from the request side; the zod read keeps them
+    const keywordsIn = (value: unknown): string[] =>
+      Array.isArray(value)
+        ? value.flatMap(keywordsIn)
+        : typeof value === 'object' && value !== null
+          ? Object.entries(value).flatMap(([key, entry]) => [key, ...keywordsIn(entry)])
+          : [];
+    for (const tool of [ANSWER_TOOL, queryToolOf(8, 50)]) {
+      const keywords = keywordsIn(tool.inputSchema);
+      for (const banned of ['minLength', 'maxLength', 'minimum', 'maximum', 'pattern']) {
+        expect(keywords, tool.name).not.toContain(banned);
+      }
+    }
+    expect(readToolCall({ id: 'c', name: 'query', input: { sql: '' } }).ok).toBe(false);
+    expect(
+      readToolCall({
+        id: 'c',
+        name: 'answer',
+        input: { ...answerOf({ ranked: [{ group: 'x', n: -1 }] }), action: undefined },
+      }).ok,
+    ).toBe(false);
+    expect(queryToolOf(8, 50).description).toContain('8 queries');
+    expect(queryToolOf(8, 50).description).toContain('50 rows');
   });
 
-  it('the envelope contract shows the model the trust field with its four words', () => {
-    // Assert: the one placeholder the model copies from
-    expect(ENVELOPE_CONTRACT).toContain('"trust":"<solid | thin | too-thin | not-in-data>"');
-  });
-
-  it('refuses an envelope with an unknown action', () => {
-    // Act
-    const parsed = parseReply('{"action":"dance"}');
-
-    // Assert
-    expect(parsed.ok).toBe(false);
-    expect(parsed.ok ? [] : parsed.problems).not.toHaveLength(0);
-  });
-
-  it('refuses a query envelope with empty SQL', () => {
-    // Act
-    const parsed = parseReply('{"action":"query","sql":""}');
-
-    // Assert
-    expect(parsed.ok).toBe(false);
-    expect(hasProblem(parsed.ok ? [] : parsed.problems, 'sql')).toBe(true);
-  });
-
-  it('refuses a ranked entry with a negative n', () => {
-    // Arrange
-    const text = answerReply({ ranked: [{ group: 'Brooklyn', n: -1 }] });
-
-    // Act
-    const parsed = parseReply(text);
-
-    // Assert
-    expect(parsed.ok).toBe(false);
-    expect(hasProblem(parsed.ok ? [] : parsed.problems, 'ranked')).toBe(true);
+  it('the contract names the two tools and the trust words', () => {
+    expect(TOOL_CONTRACT).toMatch(/exactly one tool call/);
+    expect(TOOL_CONTRACT).toContain('query');
+    expect(TOOL_CONTRACT).toContain('answer');
+    for (const word of TRUST_WORDS) expect(TOOL_CONTRACT).toContain(word);
   });
 });
 
 describe('checkAnswer: evidence must name queries run this turn', () => {
   it('refuses a ranked entry when the answer cites nothing: nothing backs it', () => {
-    const check = checkAnswer(answerOf({ evidence: [], ranked: [{ group: 'Brooklyn', n: 15 }] }), [
-      ZONE_Q1,
-    ]);
+    const check = checkAnswerFor(
+      answerOf({ evidence: [], ranked: [{ group: 'Brooklyn', n: 15 }] }),
+      [ZONE_Q1],
+    );
 
     expect(check.ok).toBe(false);
     expect(hasProblem(problemsOf(check), 'Brooklyn', /not in the cited results/)).toBe(true);
@@ -283,7 +272,7 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
     );
 
     // Act
-    const check = checkAnswer(
+    const check = checkAnswerFor(
       answerOf({ evidence: ['q2', 'q1'], ranked: [{ group: 'Fri', n: 4 }] }),
       [byRuns, byDays],
     );
@@ -295,7 +284,7 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
 
   it('unit: an answer citing a query id that never ran is refused back to the model', () => {
     // Act
-    const check = checkAnswer(answerOf({ evidence: ['q1', 'q9'] }), [ZONE_Q1]);
+    const check = checkAnswerFor(answerOf({ evidence: ['q1', 'q9'] }), [ZONE_Q1]);
 
     // Assert
     expect(check.ok).toBe(false);
@@ -305,16 +294,153 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
 
   it('refuses an answer citing a query that failed', () => {
     // Act
-    const check = checkAnswer(answerOf({ evidence: ['q2'] }), [ZONE_Q1, FAILED_Q2]);
+    const check = checkAnswerFor(answerOf({ evidence: ['q2'] }), [ZONE_Q1, FAILED_Q2]);
 
     // Assert
     expect(check.ok).toBe(false);
     expect(hasProblem(problemsOf(check), 'q2', /failed/)).toBe(true);
   });
 
-  it('accepts an answer with no evidence (ungrounded is flagged by the chat, not refused)', () => {
+  it('accepts an answer with no evidence once a query ran (ungrounded is flagged by the chat, not refused)', () => {
     // Act
-    const check = checkAnswer(answerOf({ evidence: [] }), [ZONE_Q1]);
+    const check = checkAnswerFor(answerOf({ evidence: [] }), [ZONE_Q1]);
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('accepts an answer with no evidence when the only query that ran failed', () => {
+    // Act
+    const check = checkAnswerFor(answerOf({ evidence: [] }), [FAILED_Q2]);
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('refuses an answer that cites no query when the turn ran none, and sends the model to query first (his ruling of 2026-10-16)', () => {
+    // Act: Q7's shape in the second snapshot pass, answered on the first call
+    const check = checkAnswerFor(answerOf({ trust: 'too-thin', evidence: [] }), []);
+
+    // Assert
+    expect(check.ok).toBe(false);
+    const problems = problemsOf(check);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/no query/);
+    expect(problems[0]).toMatch(/query first/);
+    expect(problems[0]).toMatch(/not-in-data/);
+  });
+
+  it('accepts a not-in-data answer that cites nothing before any query ran: the one honest ungrounded answer', () => {
+    // Act
+    const check = checkAnswerFor(answerOf({ trust: 'not-in-data', evidence: [] }), []);
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('refuses an answer stating a number no cited cell carries: Q3 counted its own thin rows (his ruling of 2026-10-19)', () => {
+    // Arrange: ZONE_Q1 has two rows (n 15 and 4); the model wrote the count of thin zones itself
+    const answer = answerOf({
+      answer: 'Brooklyn leads with 15 runs. The other 33 zones are thin and not ranked.',
+      evidence: ['q1'],
+    });
+
+    // Act
+    const check = checkAnswerFor(answer, [ZONE_Q1]);
+
+    // Assert: only the hand count is refused, and the feedback says to query it
+    expect(check.ok).toBe(false);
+    const problems = problemsOf(check);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/states "33"/);
+    expect(problems[0]).not.toMatch(/15/);
+    expect(problems[0]).toMatch(/COUNT/);
+  });
+
+  it('accepts the same count once it is a cell of a cited query', () => {
+    // Arrange: one more query counted the thin zones
+    const thinCount = executed(
+      'q2',
+      okGuarded([{ n: 33 }], 'n'),
+      'SELECT COUNT(*) AS n FROM (...)',
+    );
+    const answer = answerOf({
+      answer: 'Brooklyn leads with 15 runs. The other 33 zones are thin and not ranked.',
+      evidence: ['q1', 'q2'],
+    });
+
+    // Act
+    const check = checkAnswerFor(answer, [ZONE_Q1, thinCount]);
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('a hand count in the sample size is refused too, naming the field; the cited n is accepted', () => {
+    // Arrange: the trust line prints the sample size to the driver, so it is held to the same rule
+    const handCount = answerOf({ sampleSize: '15 runs over 33 zones', evidence: ['q1'] });
+    const cited = answerOf({ sampleSize: '15 runs in Brooklyn', evidence: ['q1'] });
+
+    // Act
+    const refused = checkAnswerFor(handCount, [ZONE_Q1]);
+
+    // Assert
+    expect(problemsOf(refused)).toHaveLength(1);
+    expect(problemsOf(refused)[0]).toMatch(/the sample size states "33"/);
+    expect(checkAnswerFor(cited, [ZONE_Q1])).toEqual({ ok: true });
+  });
+
+  it("the wait rule's break cutoff may be named without a cell (Q8 of the fourth snapshot pass); a minute figure near it may not", () => {
+    // Arrange: the wait query cites no 60; the cutoff is the system prompt's own constant
+    const waits = executed('q1', okGuarded([{ dropoff_zone: 'Hollis', n: 7, avg_wait: 8.1 }], 'n'));
+    const namesRule = answerOf({
+      answer: 'Hollis leaves you waiting 8.1 minutes.',
+      sampleSize: `7 waits; gaps over ${String(BREAK_GAP_MIN)} minutes left out`,
+      evidence: ['q1'],
+    });
+    const claims = answerOf({ ...namesRule, sampleSize: '7 waits; gaps over 61 minutes left out' });
+
+    const bareValue = answerOf({ ...namesRule, answer: 'Hollis pays about $60 an hour.' });
+
+    // Act + Assert
+    expect(checkAnswerFor(namesRule, [waits])).toEqual({ ok: true });
+    expect(problemsOf(checkAnswerFor(claims, [waits]))[0]).toMatch(/states "61"/);
+    expect(problemsOf(checkAnswerFor(bareValue, [waits]))[0]).toMatch(/states "\$60"/);
+  });
+
+  it('a rate rounded to the dime is refused; the cell to the cent is accepted (Q2 of the first snapshot pass)', () => {
+    // Arrange
+    const rate = executed('q1', okGuarded([{ hour: 17, cents_per_hr: 2623.4, n: 12 }], 'n'));
+    const rounded = answerOf({ answer: 'Dinner pays about $26.20/hr.', evidence: ['q1'] });
+    const exact = answerOf({ answer: 'Dinner pays $26.23/hr.', evidence: ['q1'] });
+
+    // Act + Assert
+    expect(problemsOf(checkAnswerFor(rounded, [rate]))[0]).toMatch(/\$26\.20/);
+    expect(checkAnswerFor(exact, [rate])).toEqual({ ok: true });
+  });
+
+  it('a number the question itself prints is accepted without a cell', () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({ answer: 'Under $10 the runs pay less.', evidence: ['q1'] }),
+      [ZONE_Q1],
+      'Are offers under $10 worth taking?',
+    );
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('a number-free not-in-data answer is accepted with no cells at all', () => {
+    // Act
+    const check = checkAnswerFor(
+      answerOf({
+        trust: 'not-in-data',
+        evidence: [],
+        answer: 'The app never records when you log on.',
+      }),
+      [],
+    );
 
     // Assert
     expect(check).toEqual({ ok: true });
@@ -322,7 +448,7 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
 
   it('accepts an answer citing only a query that ran and succeeded', () => {
     // Act
-    const check = checkAnswer(answerOf({ evidence: ['q1'] }), [ZONE_Q1, FAILED_Q2]);
+    const check = checkAnswerFor(answerOf({ evidence: ['q1'] }), [ZONE_Q1, FAILED_Q2]);
 
     // Assert
     expect(check).toEqual({ ok: true });
@@ -332,7 +458,7 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
 describe('checkAnswer: ranked groups must be thick rows of the cited results', () => {
   it('unit: an answer ranking a group the tool marked thin is refused back to the model', () => {
     // Act
-    const check = checkAnswer(
+    const check = checkAnswerFor(
       answerOf({ evidence: ['q1'], ranked: [{ group: 'Astoria', n: 4 }] }),
       [ZONE_Q1],
     );
@@ -344,7 +470,7 @@ describe('checkAnswer: ranked groups must be thick rows of the cited results', (
 
   it('accepts ranking a thick group whose label and n match a cited row', () => {
     // Act
-    const check = checkAnswer(
+    const check = checkAnswerFor(
       answerOf({ evidence: ['q1'], ranked: [{ group: 'Brooklyn', n: 15 }] }),
       [ZONE_Q1],
     );
@@ -355,11 +481,11 @@ describe('checkAnswer: ranked groups must be thick rows of the cited results', (
 
   it('unit: a ranked entry whose group or n is not in the cited results is refused', () => {
     // Act
-    const unknownGroup = checkAnswer(
+    const unknownGroup = checkAnswerFor(
       answerOf({ evidence: ['q1'], ranked: [{ group: 'Queens', n: 15 }] }),
       [ZONE_Q1],
     );
-    const wrongN = checkAnswer(
+    const wrongN = checkAnswerFor(
       answerOf({ evidence: ['q1'], ranked: [{ group: 'Brooklyn', n: 14 }] }),
       [ZONE_Q1],
     );
@@ -375,7 +501,7 @@ describe('checkAnswer: ranked groups must be thick rows of the cited results', (
     const q3 = executed('q3', okGuarded([{ n: 61 }], 'n'), COUNT_SQL);
 
     // Act
-    const check = checkAnswer(
+    const check = checkAnswerFor(
       answerOf({ evidence: ['q3'], ranked: [{ group: 'Brooklyn', n: 15 }] }),
       [ZONE_Q1, q3],
     );
@@ -400,7 +526,7 @@ describe('checkAnswer: ranked groups must be thick rows of the cited results', (
     );
 
     // Act
-    const check = checkAnswer(
+    const check = checkAnswerFor(
       answerOf({ evidence: ['q1'], ranked: [{ group: 'Brooklyn', n: 15 }] }),
       [listing],
     );
@@ -424,7 +550,7 @@ describe('checkAnswer: ranked groups must be thick rows of the cited results', (
     );
 
     // Act
-    const check = checkAnswer(answerOf({ evidence: ['q1'], ranked: [{ group: null, n: 10 }] }), [
+    const check = checkAnswerFor(answerOf({ evidence: ['q1'], ranked: [{ group: null, n: 10 }] }), [
       zones,
     ]);
 
@@ -441,7 +567,7 @@ describe('checkAnswer: ranked groups must be thick rows of the cited results', (
     );
 
     // Act
-    const check = checkAnswer(answerOf({ evidence: ['q1'], ranked: [{ group: 17, n: 6 }] }), [
+    const check = checkAnswerFor(answerOf({ evidence: ['q1'], ranked: [{ group: 17, n: 6 }] }), [
       hours,
     ]);
 
@@ -458,7 +584,7 @@ describe('checkAnswer: ranked groups must be thick rows of the cited results', (
     );
 
     // Act
-    const check = checkAnswer(
+    const check = checkAnswerFor(
       answerOf({ evidence: ['q1'], ranked: [{ group: 'Brooklyn', n: 12 }] }),
       [zones],
     );
@@ -469,7 +595,7 @@ describe('checkAnswer: ranked groups must be thick rows of the cited results', (
 
   it('reports every problem at once', () => {
     // Act
-    const check = checkAnswer(
+    const check = checkAnswerFor(
       answerOf({
         evidence: ['q1', 'q9'],
         ranked: [
@@ -488,8 +614,212 @@ describe('checkAnswer: ranked groups must be thick rows of the cited results', (
   });
 });
 
+describe('checkAnswer: trust solid is judged on the rows the answer uses (his decision 1 of 2026-10-21)', () => {
+  /** Q4's shape in the passes of 2026-10-20: a by-type table whose third
+   * row (Order and pay, 2 runs) is thin and never used by the answer. */
+  const TYPES_Q1 = executed(
+    'q1',
+    okGuarded(
+      [
+        { type: 'EATS Delivery', n: 99, active_per_hr: 2278.4 },
+        { type: 'Shop and pay', n: 41, active_per_hr: 2137.1 },
+        { type: 'Order and pay', n: 2, active_per_hr: 3936.0 },
+      ],
+      'n',
+      [2],
+    ),
+    'SELECT type, COUNT(*) AS n, SUM(total_cents)*60.0/SUM(duration_min) AS active_per_hr FROM runs GROUP BY type',
+  );
+  const Q4_TEXT = 'Does EATS Delivery or Shop and pay pay better per hour?';
+
+  it('accepts solid when every cell the answer prints sits on a thick row, though a thin row it never uses is in the result', () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({
+        answer: 'EATS Delivery made $22.78 active $/hr against $21.37 for Shop and pay.',
+        trust: 'solid',
+        evidence: ['q1'],
+      }),
+      [TYPES_Q1],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('refuses solid when a cell the answer prints is on a thin row, naming the query and the 1-based row', () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({
+        answer: 'Order and pay pays best at $39.36 active $/hr, then EATS Delivery at $22.78.',
+        trust: 'solid',
+        evidence: ['q1'],
+      }),
+      [TYPES_Q1],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(check.ok).toBe(false);
+    expect(problemsOf(check)).toHaveLength(1);
+    expect(problemsOf(check)[0]).toMatch(/solid/);
+    expect(problemsOf(check)[0]).toMatch(/\bq1\b/);
+    expect(problemsOf(check)[0]).toMatch(/\brow 3\b/);
+  });
+
+  it("a count cell never makes a row used: printing only the thick row's count leaves no row used, so the thin row counts against solid", () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({ answer: 'You did 99 EATS Delivery runs.', trust: 'solid', evidence: ['q1'] }),
+      [TYPES_Q1],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(check.ok).toBe(false);
+    expect(problemsOf(check)[0]).toMatch(/solid/);
+    expect(problemsOf(check)[0]).toMatch(/\brow 3\b/);
+  });
+
+  it('refuses solid when the answer prints no cell and a cited result has a thin row: with no row used, every cited row must be thick', () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({ answer: 'Shop and pay is the better type.', trust: 'solid', evidence: ['q1'] }),
+      [TYPES_Q1],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(check.ok).toBe(false);
+    expect(problemsOf(check)[0]).toMatch(/solid/);
+    expect(problemsOf(check)[0]).toMatch(/\bq1\b/);
+  });
+
+  it('a ranked entry names its row as used: ranking the thin row is refused as a used thin row and as a thin rank', () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({
+        answer: 'Order and pay leads.',
+        trust: 'solid',
+        evidence: ['q1'],
+        ranked: [{ group: 'Order and pay', n: 2 }],
+      }),
+      [TYPES_Q1],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(problemsOf(check)).toHaveLength(2);
+    expect(problemsOf(check)[0]).toMatch(/rows the answer uses/);
+    expect(problemsOf(check)[0]).toMatch(/\brow 3\b/);
+    expect(problemsOf(check)[1]).toMatch(/not ranked/);
+  });
+
+  it('a ranked thick row is a used row: solid stands though an unranked thin row is in the result', () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({
+        answer: 'EATS Delivery leads.',
+        trust: 'solid',
+        evidence: ['q1'],
+        ranked: [{ group: 'EATS Delivery', n: 99 }],
+      }),
+      [TYPES_Q1],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('a figure two rows share counts for both: a thin row sharing the printed figure refuses solid', () => {
+    // Arrange: the thin row's rate rounds to the same $22.78
+    const shared = executed(
+      'q1',
+      okGuarded(
+        [
+          { type: 'EATS Delivery', n: 99, active_per_hr: 2278.4 },
+          { type: 'Order and pay', n: 2, active_per_hr: 2278.0 },
+        ],
+        'n',
+        [1],
+      ),
+    );
+
+    // Act
+    const check = checkAnswer(
+      answerOf({
+        answer: 'EATS Delivery made $22.78 active $/hr.',
+        trust: 'solid',
+        evidence: ['q1'],
+      }),
+      [shared],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(check.ok).toBe(false);
+    expect(problemsOf(check)[0]).toMatch(/\brow 2\b/);
+    expect(problemsOf(check)[0]).toMatch(/two rows share/);
+  });
+
+  it('the answer is read as the numbers rule reads it: a rule constant (60 minutes) and a result label (17-20) make no row used', () => {
+    // Arrange: the thin band's wait is 60.2 minutes; the answer names the 60-minute break cutoff
+    const bands = executed(
+      'q1',
+      okGuarded(
+        [
+          { band: '17-20', n: 30, avg_wait: 8.1 },
+          { band: '20-23', n: 3, avg_wait: 60.2 },
+        ],
+        'n',
+        [1],
+      ),
+    );
+
+    // Act
+    const check = checkAnswer(
+      answerOf({
+        answer: 'In the 17-20 band the wait is 8.1 minutes; gaps over 60 minutes are left out.',
+        trust: 'solid',
+        evidence: ['q1'],
+      }),
+      [bands],
+      'Where do I wait longest?',
+    );
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('the other trust words are not judged here: thin over the same answer is accepted', () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({ answer: 'Shop and pay is the better type.', trust: 'thin', evidence: ['q1'] }),
+      [TYPES_Q1],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('solid citing nothing after a query ran is still accepted by the turn: the chat prints it ungrounded', () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({ answer: 'Shop and pay is the better type.', trust: 'solid', evidence: [] }),
+      [TYPES_Q1],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+});
+
 describe('buildRetryFeedback and renderToolResult', () => {
-  it('feedback lists every problem and restates both envelope actions', () => {
+  it('feedback lists every problem and restates both tools', () => {
     // Arrange
     const problems = ['evidence q9 was not run this turn', 'ranked Astoria is thin'];
 
@@ -535,15 +865,208 @@ describe('buildRetryFeedback and renderToolResult', () => {
 });
 
 describe('runTurn', () => {
-  it('lets a provider error propagate unchanged and uncounted', async () => {
+  it('lets a provider error propagate unchanged and uncounted, after one call: only a cut reply is asked for again', async () => {
     // Arrange: an adapter that fails the way the xAI client does
+    let calls = 0;
     const failing: LlmAdapter = {
-      complete: () => Promise.reject(new LlmError('api', 'xAI is down')),
+      complete: () => Promise.reject(new Error('not the text path')),
+      completeWithTools: () => {
+        calls += 1;
+        return Promise.reject(new LlmError('api', 'xAI is down'));
+      },
     };
 
     // Act + Assert
     await expect(runTurn(turn(failing))).rejects.toThrow(LlmError);
     await expect(runTurn(turn(failing))).rejects.toThrow('xAI is down');
+    expect(calls).toBe(2);
+  });
+
+  it('asks the same call again when the reply was cut at the cap, and counts the cut reply', async () => {
+    // Arrange: the first reply hits the provider's cap (a thinking runaway), the retry is the query
+    const { adapter, calls } = cutThenScripted(1, [
+      queryReply(ZONE_SQL),
+      answerReply({ evidence: ['q1'] }),
+    ]);
+
+    // Act
+    const outcome = await runTurn(turn(adapter));
+
+    // Assert
+    expect(outcome.truncatedReplies).toBe(1);
+    expect(outcome.rejectedReplies).toBe(0);
+    expect(outcome.answer.evidence).toEqual(['q1']);
+    expect(calls).toHaveLength(3);
+    expect(calls[1]).toEqual(calls[0]);
+  });
+
+  it('a reply cut twice is asked for a third time, with the same messages (his ruling of 2026-10-16: Q6 was cut twice)', async () => {
+    // Arrange
+    expect(CAP_RETRIES).toBe(2);
+    const { adapter, calls } = cutThenScripted(2, [
+      queryReply(ZONE_SQL),
+      answerReply({ evidence: ['q1'] }),
+    ]);
+
+    // Act
+    const outcome = await runTurn(turn(adapter));
+
+    // Assert
+    expect(outcome.truncatedReplies).toBe(2);
+    expect(outcome.rejectedReplies).toBe(0);
+    expect(outcome.answer.evidence).toEqual(['q1']);
+    expect(calls).toHaveLength(4);
+    expect(calls[1]).toEqual(calls[0]);
+    expect(calls[2]).toEqual(calls[0]);
+  });
+
+  it('a cut on a later call is asked for again with the tool result in place, and a turn that then fails carries the count', async () => {
+    // Arrange: the query runs, the reply to its result is cut once, then two bad replies end the turn
+    const { adapter, calls } = cutThenScriptedAt(2, [queryReply(ZONE_SQL), 'not json', 'not json']);
+
+    // Act
+    const error = await turnErrorOf(runTurn(turn(adapter, { maxAttempts: 2 })));
+
+    // Assert
+    expect(error.truncatedReplies).toBe(1);
+    expect(error.queries.map((query) => query.id)).toEqual(['q1']);
+    expect(calls).toHaveLength(4);
+    expect(calls[2]).toEqual(calls[1]);
+    expect(lastText(calls[2] ?? [])).toContain('"id":"q1"');
+  });
+
+  it('a third cut ends the turn as a CutTurnError carrying the three cuts, after exactly three calls', async () => {
+    // Arrange
+    const { adapter, calls } = cutThenScripted(3, [queryReply(ZONE_SQL)]);
+
+    // Act
+    const error = await runTurn(turn(adapter)).catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toBeInstanceOf(CutTurnError);
+    expect((error as CutTurnError).truncatedReplies).toBe(3);
+    expect((error as CutTurnError).message).toMatch(/cut at the 16000-token cap/);
+    expect(calls).toHaveLength(3);
+  });
+
+  it('the cap policy: the same request once more, then one changed request that carries the cut note, with thinking and the tool choice untouched (his OK of 2026-10-26, step 5)', async () => {
+    // Arrange: two cuts, then the script runs on the changed request
+    const { adapter, requests } = cutThenScripted(2, [
+      queryReply(ZONE_SQL),
+      answerReply({ evidence: ['q1'] }),
+    ]);
+
+    // Act
+    const outcome = await runTurn(turn(adapter));
+
+    // Assert: requests 1 and 2 are the plain request; request 3 carries the note once; request 4 is plain again
+    expect(outcome.truncatedReplies).toBe(2);
+    expect(requests[0]?.cutNote).toBeUndefined();
+    expect(requests[1]).toEqual(requests[0]);
+    expect(requests[2]?.cutNote).toBe(CUT_NOTE);
+    expect(CUT_NOTE).toMatch(/output cap/);
+    expect(CUT_NOTE).toMatch(/run one query now/);
+    expect(CUT_NOTE).toMatch(/answer now/);
+    expect(requests[3]?.cutNote).toBeUndefined();
+    expect(requests.map((request) => request?.tools.map((tool) => tool.name))).toEqual(
+      Array.from({ length: 4 }, () => ['query', 'answer']),
+    );
+  });
+
+  it("the changed request is the same note once the query budget is spent, and the query tool's description carries the turn's budget", async () => {
+    // Arrange: a budget of one query, spent, then two cuts on the next call
+    const { adapter, requests } = cutThenScriptedAt(
+      2,
+      [queryReply(ZONE_SQL), answerReply({ evidence: ['q1'] })],
+      2,
+    );
+
+    // Act
+    const outcome = await runTurn(turn(adapter, { maxQueries: 1 }));
+
+    // Assert
+    expect(outcome.queries).toHaveLength(1);
+    expect(requests[3]?.cutNote).toBe(CUT_NOTE);
+    expect(requests[0]?.tools[0]?.description).toContain('up to 1 queries');
+  });
+
+  it('a cut on a later call after queries ran ends as a CutTurnError that keeps the queries, the rejections and every cut', async () => {
+    // Arrange: a query, a bad reply, then three cuts
+    const { adapter } = cutThenScriptedAt(3, [queryReply(ZONE_SQL), 'not json'], 3);
+
+    // Act
+    const error = await runTurn(turn(adapter)).catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toBeInstanceOf(CutTurnError);
+    const cut = error as CutTurnError;
+    expect(cut.truncatedReplies).toBe(3);
+    expect(cut.queries.map((query) => query.id)).toEqual(['q1']);
+    expect(cut.rejections).toHaveLength(1);
+  });
+
+  it('replay: every reply the model wrote as tool markup or prose on the fifth snapshot pass is one rejection as text, recorded as written', async () => {
+    for (const recorded of RECORDED_TEXT_REPLIES) {
+      // Arrange: the recorded text, then the script recovers
+      const adapter = new ScriptedAdapter([
+        recorded.text,
+        queryReply(COUNT_SQL),
+        answerReply({ evidence: ['q1'] }),
+      ]);
+
+      // Act
+      const outcome = await runTurn(turn(adapter));
+
+      // Assert
+      expect(outcome.rejectedReplies, recorded.name).toBe(1);
+      expect(outcome.rejections[0]?.problems, recorded.name).toEqual([TEXT_REPLY_PROBLEM]);
+      expect(outcome.rejections[0]?.reply, recorded.name).toBe(
+        recorded.text.trim() === '' ? '' : recorded.text,
+      );
+      expect(lastText(callMessages(adapter, 1)), recorded.name).toContain(TEXT_REPLY_PROBLEM);
+      expect(callMessages(adapter, 1).at(-1)?.toolResult, recorded.name).toBeUndefined();
+    }
+  });
+
+  it('a rejected tool call is answered with its own tool result flagged as an error; a text reply with a plain user turn', async () => {
+    // Arrange: an answer call before any query (refused), then a query, then the answer
+    const adapter = new ScriptedAdapter([
+      answerReply({ evidence: [] }),
+      queryReply(COUNT_SQL),
+      answerReply({ evidence: ['q1'] }),
+    ]);
+
+    // Act
+    await runTurn(turn(adapter));
+
+    // Assert
+    const feedback = callMessages(adapter, 1).at(-1);
+    expect(feedback?.role).toBe('user');
+    expect(feedback?.toolResult?.callId).toBe(callMessages(adapter, 1).at(-2)?.toolCall?.id);
+    expect(feedback?.toolResult?.isError).toBe(true);
+    expect(feedback?.toolResult?.content).toMatch(/no query/);
+    const result = callMessages(adapter, 2).at(-1);
+    expect(result?.toolResult?.isError).toBe(false);
+    expect(result?.toolResult?.content).toContain('"id":"q1"');
+  });
+
+  it('a call to a tool that does not exist, or an answer off its schema, is one rejection with the problem named', async () => {
+    // Arrange
+    const adapter = new ScriptedAdapter([
+      { tool: 'x', input: {} },
+      { tool: 'answer', input: { answer: 'Brooklyn.' } },
+      queryReply(COUNT_SQL),
+      answerReply({ evidence: ['q1'] }),
+    ]);
+
+    // Act
+    const outcome = await runTurn(turn(adapter));
+
+    // Assert
+    expect(outcome.rejectedReplies).toBe(2);
+    expect(outcome.rejections[0]?.problems[0]).toMatch(/tool "x" does not exist/);
+    expect(outcome.rejections[0]?.reply).toBe('x({})');
+    expect(outcome.rejections[1]?.problems.join(' ')).toContain('trust');
   });
 
   const SYSTEM = 'You answer the driver from his own data.';
@@ -557,6 +1080,41 @@ describe('runTurn', () => {
   afterAll(() => {
     db.close();
   });
+
+  /** An adapter that replays the script, except that one call (1-based)
+   * hits the provider's cap `cuts` times before its scripted reply. */
+  function cutThenScriptedAt(
+    cutCall: number,
+    replies: readonly ScriptedReply[],
+    cuts = 1,
+  ): {
+    adapter: LlmAdapter;
+    calls: (readonly AdapterMessage[])[];
+    requests: (ToolRequest | undefined)[];
+  } {
+    const calls: (readonly AdapterMessage[])[] = [];
+    const requests: (ToolRequest | undefined)[] = [];
+    const scripted = new ScriptedAdapter(replies);
+    const adapter: LlmAdapter = {
+      complete: () => Promise.reject(new Error('not the text path')),
+      completeWithTools: (system, messages, request) => {
+        calls.push([...messages]);
+        requests.push(request);
+        if (calls.length >= cutCall && calls.length < cutCall + cuts) {
+          return Promise.reject(
+            new LlmError('truncated', 'reply cut at the 16000-token cap (a thinking runaway)'),
+          );
+        }
+        return scripted.completeWithTools(system, messages, request);
+      },
+    };
+    return { adapter, calls, requests };
+  }
+
+  /** An adapter whose first `cuts` replies hit the provider's cap, then the script. */
+  function cutThenScripted(cuts: number, replies: readonly ScriptedReply[]) {
+    return cutThenScriptedAt(1, replies, cuts);
+  }
 
   function turn(adapter: LlmAdapter, overrides: Partial<TurnOptions> = {}): TurnOptions {
     return { adapter, db, system: SYSTEM, history: [], question: QUESTION, ...overrides };
@@ -577,8 +1135,10 @@ describe('runTurn', () => {
     return call.messages;
   }
 
+  /** The last turn as the model reads it: a tool result's content, or the text. */
   function lastText(messages: readonly AdapterMessage[]): string {
-    return messages.at(-1)?.text ?? '';
+    const last = messages.at(-1);
+    return last?.toolResult?.content ?? last?.text ?? '';
   }
 
   it('unit: a malformed reply is retried with the field errors, then fails loudly at the attempt limit', async () => {
@@ -592,8 +1152,8 @@ describe('runTurn', () => {
     // Assert
     expect(error.attempts).toBe(3);
     expect(error.message).toMatch(/3 attempts/);
-    expect(error.message).toMatch(/JSON/);
-    expect(error.problems.some((problem) => /JSON/.test(problem))).toBe(true);
+    expect(error.message).toMatch(/no tool call/);
+    expect(error.problems).toEqual([TEXT_REPLY_PROBLEM]);
     expect(adapter.calls).toHaveLength(3);
     expect(adapter.calls.every((call) => call.system === SYSTEM)).toBe(true);
     const third = callMessages(adapter, 2);
@@ -601,7 +1161,8 @@ describe('runTurn', () => {
     expect(third).toHaveLength(5);
     expect(third.at(-2)).toEqual({ role: 'assistant', text: 'not json 2' });
     expect(third.at(-1)?.role).toBe('user');
-    expect(lastText(third)).toMatch(/JSON/);
+    expect(third.at(-1)?.toolResult).toBeUndefined();
+    expect(lastText(third)).toMatch(/no tool call/);
   });
 
   it('fails after one call when maxAttempts is 1', async () => {
@@ -625,10 +1186,10 @@ describe('runTurn', () => {
     const answer = answerOf({
       evidence: ['q1', 'q2'],
       ranked: [{ group: 'Brooklyn', n: 17 }],
-      sampleSize: '61 runs',
+      sampleSize: 'the cited runs',
       caveats: ['one week'],
     });
-    const replies = [queryReply(ZONE_SQL), queryReply(COUNT_SQL), JSON.stringify(answer)];
+    const replies = [queryReply(ZONE_SQL), queryReply(COUNT_SQL), answerCall(answer)];
     const adapter = new ScriptedAdapter(replies);
 
     // Act
@@ -653,19 +1214,26 @@ describe('runTurn', () => {
       'user',
     ]);
     expect(third[0]?.text).toBe(QUESTION);
-    expect(third[1]?.text).toBe(replies[0]);
-    expect(third[3]?.text).toBe(replies[1]);
+    expect(third[1]?.toolCall).toMatchObject({ name: 'query', input: { sql: ZONE_SQL } });
+    expect(third[3]?.toolCall).toMatchObject({ name: 'query', input: { sql: COUNT_SQL } });
     const [q1, q2] = outcome.queries;
     if (q1 === undefined || q2 === undefined) throw new Error('two queries expected');
-    expect(third[2]?.text).toBe(renderToolResult(q1));
-    expect(third[4]?.text).toBe(renderToolResult(q2));
-    const q1Result: unknown = JSON.parse(third[2]?.text ?? '');
+    expect(third[2]?.toolResult).toEqual({
+      callId: third[1]?.toolCall?.id,
+      content: renderToolResult(q1),
+      isError: false,
+    });
+    expect(third[4]?.toolResult?.content).toBe(renderToolResult(q2));
+    const q1Result: unknown = JSON.parse(third[2]?.toolResult?.content ?? '');
     expect(q1Result).toMatchObject({ id: 'q1' });
     expect((q1Result as { rows: unknown[] }).rows).toContainEqual({
       dropoff_zone: 'Brooklyn',
       n: 17,
     });
-    expect(JSON.parse(third[4]?.text ?? '')).toMatchObject({ id: 'q2', rows: [{ n: 61 }] });
+    expect(JSON.parse(third[4]?.toolResult?.content ?? '')).toMatchObject({
+      id: 'q2',
+      rows: [{ n: 61 }],
+    });
   });
 
   it('numbers query ids from firstQueryNumber, so ids stay unique across the session', async () => {
@@ -698,9 +1266,98 @@ describe('runTurn', () => {
     expect(outcome.answer.ranked).toEqual([]);
     expect(adapter.calls).toHaveLength(3);
     const third = callMessages(adapter, 2);
-    expect(third.at(-2)).toEqual({ role: 'assistant', text: thinAnswer });
+    expect(third.at(-2)?.toolCall?.name).toBe('answer');
     expect(lastText(third)).toContain('Flushing');
     expect(lastText(third)).toMatch(/thin/);
+  });
+
+  it('refuses an answer given before any query ran, sends the model to query first, then accepts the answer that follows the query', async () => {
+    // Arrange: Q7's shape (answered too-thin on the first call), then the query, then an ungrounded answer
+    const early = answerReply({ trust: 'too-thin', evidence: [] });
+    const adapter = new ScriptedAdapter([
+      early,
+      queryReply(COUNT_SQL),
+      answerReply({ evidence: [] }),
+    ]);
+
+    // Act
+    const outcome = await runTurn(turn(adapter));
+
+    // Assert: one attempt spent, the feedback names the rule, the later answer stands (ungrounded, not refused)
+    expect(outcome.rejectedReplies).toBe(1);
+    expect(outcome.queries.map((query) => query.id)).toEqual(['q1']);
+    expect(outcome.answer.evidence).toEqual([]);
+    expect(adapter.calls).toHaveLength(3);
+    const second = callMessages(adapter, 1);
+    expect(second.at(-2)?.toolCall?.name).toBe('answer');
+    expect(lastText(second)).toMatch(/no query/);
+    expect(lastText(second)).toMatch(/query first/);
+  });
+
+  it('three answers before any query ran exhaust the turn with the no-query problem, every rejection kept', async () => {
+    // Arrange
+    const early = answerReply({ trust: 'thin', evidence: [] });
+    const adapter = new ScriptedAdapter([early, early, early]);
+
+    // Act
+    const error = await turnErrorOf(runTurn(turn(adapter)));
+
+    // Assert
+    expect(error.attempts).toBe(3);
+    expect(error.problems).toHaveLength(1);
+    expect(error.problems[0]).toMatch(/no query/);
+    expect(error.queries).toEqual([]);
+    expect(error.rejections).toHaveLength(3);
+    expect(error.rejections.every((rejection) => rejection.problems[0]?.includes('no query'))).toBe(
+      true,
+    );
+  });
+
+  it('the outcome keeps why each rejected reply was sent back, in order (the Q3 shape: a hand count, then the count queried)', async () => {
+    // Arrange: a zone query, an answer stating the thin-zone count it counted itself
+    // (the count the golden data gives, read here so the test states the truth), a
+    // count query, then the same answer citing both
+    const thinCount = db.runQuery(THIN_ZONE_COUNT_SQL);
+    if (!thinCount.ok) throw new Error(thinCount.message);
+    const thinZones = String(thinCount.rows[0]?.['n']);
+    expect(Number(thinZones)).toBeGreaterThan(0);
+    const text = `Brooklyn leads. The other ${thinZones} zones are thin.`;
+    const adapter = new ScriptedAdapter([
+      'not json',
+      queryReply(ZONE_SQL),
+      answerReply({ answer: text, evidence: ['q1'] }),
+      queryReply(THIN_ZONE_COUNT_SQL),
+      answerReply({ answer: text, evidence: ['q1', 'q2'] }),
+    ]);
+
+    // Act
+    const outcome = await runTurn(turn(adapter));
+
+    // Assert
+    expect(outcome.rejectedReplies).toBe(2);
+    expect(outcome.rejections).toHaveLength(2);
+    expect(outcome.rejections[0]?.problems[0]).toMatch(/no tool call/);
+    expect(outcome.rejections[0]?.reply).toBe('not json');
+    expect(outcome.rejections[1]?.reply).toContain(thinZones);
+    expect(outcome.rejections[1]?.problems).toHaveLength(1);
+    expect(outcome.rejections[1]?.problems[0]).toContain(`states "${thinZones}"`);
+    expect(outcome.queries.map((query) => query.id)).toEqual(['q1', 'q2']);
+    expect(lastText(callMessages(adapter, 3))).toContain(`states "${thinZones}"`);
+  });
+
+  it('a rejected reply is recorded with its control characters stripped, its newlines kept, and cut at the record limit', async () => {
+    // Arrange: a two-line reply with a bell character, then a reply past the limit, then the turn fails
+    const twoLines = 'line1\u0007\nline2';
+    const long = 'x'.repeat(MAX_REJECTED_REPLY_CHARS + 50);
+    const adapter = new ScriptedAdapter([twoLines, long, 'nope']);
+
+    // Act
+    const error = await turnErrorOf(runTurn(turn(adapter)));
+
+    // Assert
+    expect(error.rejections[0]?.reply).toBe('line1\nline2');
+    expect(error.rejections[1]?.reply).toHaveLength(MAX_REJECTED_REPLY_CHARS + 3);
+    expect(error.rejections[1]?.reply.endsWith('...')).toBe(true);
   });
 
   it('feeds a failed query back as its result without counting it as a rejected reply', async () => {
