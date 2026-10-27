@@ -5,9 +5,10 @@ import type { AnswerEnvelope, ExecutedQuery, Trust } from '../../src/agent/proto
 import type { TurnOutcome } from '../../src/agent/chatLoop.js';
 import { trustProblems } from '../../src/eval/trustCheck.js';
 
-// The trust word against the cited rows (M5 Task 2, D3): the loop only
-// checks that the word is one of four; here the capability eval checks it
-// is honest. solid needs thick cited rows only; thin needs a thin row or an
+// The trust word against the cited rows (M5 Task 2, D3): the loop enforces
+// the solid-row rule (shared with the protocol); here the capability eval
+// adds solid citing nothing and solid over an empty result, and judges the
+// other words. solid needs thick used rows; thin needs a thin row or an
 // empty cited result; too-thin needs something cited (the model may judge
 // guard-passed rows too few for the claim); not-in-data needs the answer to
 // name a never-captured measurement and say it is missing; a question may
@@ -135,6 +136,37 @@ describe('trustProblems: solid rests on thick cited rows only', () => {
     expect(problems).toHaveLength(1);
     expect(problems[0]).toMatch(/solid/);
     expect(problems[0]).toMatch(/\bq2\b/);
+  });
+
+  it('unit: solid over a thin row the answer neither prints nor ranks is honest when the cells it prints are on thick rows (his decision 1 of 2026-10-21, Q4)', () => {
+    // Arrange: Q4's by-type table, the third row thin and unused
+    const types = executed(
+      'q1',
+      okGuarded(
+        [
+          { type: 'EATS Delivery', n: 99, active_per_hr: 2278.4 },
+          { type: 'Shop and pay', n: 41, active_per_hr: 2137.1 },
+          { type: 'Order and pay', n: 2, active_per_hr: 3936.0 },
+        ],
+        'n',
+        [2],
+      ),
+    );
+
+    // Act
+    const honest = problemsOf('solid', [types], {
+      answer: 'EATS Delivery made $22.78 active $/hr against $21.37 for Shop and pay.',
+    });
+    const dishonest = problemsOf('solid', [types], {
+      answer: 'Order and pay pays best at $39.36 active $/hr.',
+    });
+
+    // Assert
+    expect(honest).toEqual([]);
+    expect(dishonest).toHaveLength(1);
+    expect(dishonest[0]).toMatch(/solid/);
+    expect(dishonest[0]).toMatch(/\bq1\b/);
+    expect(dishonest[0]).toMatch(/\brow 3\b/);
   });
 
   it('unit: an uncited result with a thin row does not count against solid', () => {

@@ -59,10 +59,13 @@ const THIN_ZONE_COUNT_SQL =
 const COUNT_SQL = 'SELECT COUNT(*) AS n FROM runs';
 const FAILING_SQL = 'SELECT nope FROM runs';
 
+/** The default answer says thin: the zone tables the fixtures cite carry a
+ * thin row, and solid over one is refused by the turn (his decision 1).
+ * solid is exercised in its own describe block below. */
 const BASE_ANSWER: AnswerEnvelope = {
   action: 'answer',
   answer: 'Brooklyn is where your runs end most often.',
-  trust: 'solid',
+  trust: 'thin',
   sampleSize: 'the cited runs',
   caveats: ['one week'],
   evidence: [],
@@ -610,6 +613,210 @@ describe('checkAnswer: ranked groups must be thick rows of the cited results', (
   });
 });
 
+describe('checkAnswer: trust solid is judged on the rows the answer uses (his decision 1 of 2026-10-21)', () => {
+  /** Q4's shape in the passes of 2026-10-20: a by-type table whose third
+   * row (Order and pay, 2 runs) is thin and never used by the answer. */
+  const TYPES_Q1 = executed(
+    'q1',
+    okGuarded(
+      [
+        { type: 'EATS Delivery', n: 99, active_per_hr: 2278.4 },
+        { type: 'Shop and pay', n: 41, active_per_hr: 2137.1 },
+        { type: 'Order and pay', n: 2, active_per_hr: 3936.0 },
+      ],
+      'n',
+      [2],
+    ),
+    'SELECT type, COUNT(*) AS n, SUM(total_cents)*60.0/SUM(duration_min) AS active_per_hr FROM runs GROUP BY type',
+  );
+  const Q4_TEXT = 'Does EATS Delivery or Shop and pay pay better per hour?';
+
+  it('accepts solid when every cell the answer prints sits on a thick row, though a thin row it never uses is in the result', () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({
+        answer: 'EATS Delivery made $22.78 active $/hr against $21.37 for Shop and pay.',
+        trust: 'solid',
+        evidence: ['q1'],
+      }),
+      [TYPES_Q1],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('refuses solid when a cell the answer prints is on a thin row, naming the query and the 1-based row', () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({
+        answer: 'Order and pay pays best at $39.36 active $/hr, then EATS Delivery at $22.78.',
+        trust: 'solid',
+        evidence: ['q1'],
+      }),
+      [TYPES_Q1],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(check.ok).toBe(false);
+    expect(problemsOf(check)).toHaveLength(1);
+    expect(problemsOf(check)[0]).toMatch(/solid/);
+    expect(problemsOf(check)[0]).toMatch(/\bq1\b/);
+    expect(problemsOf(check)[0]).toMatch(/\brow 3\b/);
+  });
+
+  it("a count cell never makes a row used: printing only the thick row's count leaves no row used, so the thin row counts against solid", () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({ answer: 'You did 99 EATS Delivery runs.', trust: 'solid', evidence: ['q1'] }),
+      [TYPES_Q1],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(check.ok).toBe(false);
+    expect(problemsOf(check)[0]).toMatch(/solid/);
+    expect(problemsOf(check)[0]).toMatch(/\brow 3\b/);
+  });
+
+  it('refuses solid when the answer prints no cell and a cited result has a thin row: with no row used, every cited row must be thick', () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({ answer: 'Shop and pay is the better type.', trust: 'solid', evidence: ['q1'] }),
+      [TYPES_Q1],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(check.ok).toBe(false);
+    expect(problemsOf(check)[0]).toMatch(/solid/);
+    expect(problemsOf(check)[0]).toMatch(/\bq1\b/);
+  });
+
+  it('a ranked entry names its row as used: ranking the thin row is refused as a used thin row and as a thin rank', () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({
+        answer: 'Order and pay leads.',
+        trust: 'solid',
+        evidence: ['q1'],
+        ranked: [{ group: 'Order and pay', n: 2 }],
+      }),
+      [TYPES_Q1],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(problemsOf(check)).toHaveLength(2);
+    expect(problemsOf(check)[0]).toMatch(/rows the answer uses/);
+    expect(problemsOf(check)[0]).toMatch(/\brow 3\b/);
+    expect(problemsOf(check)[1]).toMatch(/not ranked/);
+  });
+
+  it('a ranked thick row is a used row: solid stands though an unranked thin row is in the result', () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({
+        answer: 'EATS Delivery leads.',
+        trust: 'solid',
+        evidence: ['q1'],
+        ranked: [{ group: 'EATS Delivery', n: 99 }],
+      }),
+      [TYPES_Q1],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('a figure two rows share counts for both: a thin row sharing the printed figure refuses solid', () => {
+    // Arrange: the thin row's rate rounds to the same $22.78
+    const shared = executed(
+      'q1',
+      okGuarded(
+        [
+          { type: 'EATS Delivery', n: 99, active_per_hr: 2278.4 },
+          { type: 'Order and pay', n: 2, active_per_hr: 2278.0 },
+        ],
+        'n',
+        [1],
+      ),
+    );
+
+    // Act
+    const check = checkAnswer(
+      answerOf({
+        answer: 'EATS Delivery made $22.78 active $/hr.',
+        trust: 'solid',
+        evidence: ['q1'],
+      }),
+      [shared],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(check.ok).toBe(false);
+    expect(problemsOf(check)[0]).toMatch(/\brow 2\b/);
+    expect(problemsOf(check)[0]).toMatch(/two rows share/);
+  });
+
+  it('the answer is read as the numbers rule reads it: a rule constant (60 minutes) and a result label (17-20) make no row used', () => {
+    // Arrange: the thin band's wait is 60.2 minutes; the answer names the 60-minute break cutoff
+    const bands = executed(
+      'q1',
+      okGuarded(
+        [
+          { band: '17-20', n: 30, avg_wait: 8.1 },
+          { band: '20-23', n: 3, avg_wait: 60.2 },
+        ],
+        'n',
+        [1],
+      ),
+    );
+
+    // Act
+    const check = checkAnswer(
+      answerOf({
+        answer: 'In the 17-20 band the wait is 8.1 minutes; gaps over 60 minutes are left out.',
+        trust: 'solid',
+        evidence: ['q1'],
+      }),
+      [bands],
+      'Where do I wait longest?',
+    );
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('the other trust words are not judged here: thin over the same answer is accepted', () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({ answer: 'Shop and pay is the better type.', trust: 'thin', evidence: ['q1'] }),
+      [TYPES_Q1],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+
+  it('solid citing nothing after a query ran is still accepted by the turn: the chat prints it ungrounded', () => {
+    // Act
+    const check = checkAnswer(
+      answerOf({ answer: 'Shop and pay is the better type.', trust: 'solid', evidence: [] }),
+      [TYPES_Q1],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(check).toEqual({ ok: true });
+  });
+});
+
 describe('buildRetryFeedback and renderToolResult', () => {
   it('feedback lists every problem and restates both tools', () => {
     // Arrange
@@ -826,7 +1033,7 @@ describe('runTurn', () => {
   it('a rejected tool call is answered with its own tool result flagged as an error; a text reply with a plain user turn', async () => {
     // Arrange: an answer call before any query (refused), then a query, then the answer
     const adapter = new ScriptedAdapter([
-      answerReply({ trust: 'thin', evidence: [] }),
+      answerReply({ evidence: [] }),
       queryReply(COUNT_SQL),
       answerReply({ evidence: ['q1'] }),
     ]);

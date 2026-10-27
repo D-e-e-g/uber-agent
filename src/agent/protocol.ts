@@ -1,8 +1,14 @@
 import { z } from 'zod';
 import type { ToolCall, ToolSpec } from '../llm/adapter.js';
 import { listZodIssues } from '../schemas.js';
-import { ungroundedNumbers } from './numbersInText.js';
-import type { SqlValue } from './queryDb.js';
+import {
+  claimedNumbers,
+  matchesCell,
+  numericValueOf,
+  ungroundedNumbers,
+  type PrintedNumber,
+} from './numbersInText.js';
+import type { QueryRow, SqlValue } from './queryDb.js';
 import type { GuardedResult } from './sampleSize.js';
 import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from './tables.js';
 import { BREAK_GAP_MIN } from './waitRule.js';
@@ -51,12 +57,24 @@ import { BREAK_GAP_MIN } from './waitRule.js';
 //   that row's count (driver ruling 2026-10-10). A row the guard marked
 //   thin may not be ranked.
 // - trust word: the answer's one-word honesty tag (M5 D3), one of four:
-//   solid (rests on thick cited rows only), thin (some cited rows are thin,
-//   reported not ranked), too-thin (no claim; the data cannot carry it yet),
-//   not-in-data (the measurement was never captured; the answer names it).
-//   The loop enforces only that the word is one of the four; whether it is
-//   honest against the cited rows is the capability report's check, so that
-//   check can fail (M5 D2).
+//   solid (the rows the answer uses are thick), thin (some cited rows are
+//   thin, reported not ranked), too-thin (no claim; the data cannot carry
+//   it yet), not-in-data (the measurement was never captured; the answer
+//   names it). The loop enforces the solid rule below; whether the other
+//   words are honest against the cited rows is the capability report's
+//   check, so that check can fail (M5 D2).
+// - used row: a row of a cited result that the answer rests on: a non-count
+//   cell of it matches a figure the answer text prints (read the way the
+//   numbers rule reads it: the results' own labels and the rule constants
+//   set aside), or a ranked entry names it (group and count). Count cells
+//   (n, n_days) never make a row used, and the sample size field is not
+//   read: it is where counts live, so reading it would only add
+//   collisions. A figure two rows share makes both used, so a thin row
+//   that shares it refuses solid (fail closed). solid is judged on the
+//   used rows (his decision 1 of 2026-10-21, after Q4 was failed for a
+//   thin third row its answer never touched): a used thin row refuses
+//   solid; when no row is used, every cited row must be thick, as before.
+//   The turn and the eval share the one function.
 // - feedback: what goes back after a rejected reply, listing every problem
 //   and restating the contract - the extraction retry loop's shape. For a
 //   rejected tool call it is that call's result, flagged as an error, so
@@ -164,7 +182,7 @@ export const ANSWER_TOOL: ToolSpec = {
  * feedback restates it). */
 export const TOOL_CONTRACT = [
   `Reply with exactly one tool call: ${QUERY_TOOL_NAME} to run one SELECT, or ${ANSWER_TOOL_NAME} to answer. A reply with no tool call is not accepted, whatever it says.`,
-  'trust is one word about how far the data carries the answer: solid when every cited result has rows and none of them is thin; thin when any cited result has a thin row (report it, never rank it); too-thin when the data cannot carry the claim yet (a cited result is empty, or the rows are too few for the claim), so you make none; not-in-data when the measurement the question needs was never captured, in which case name that measurement in the answer and cite nothing if no query bears on it. Every other answer comes after at least one query: an answer citing nothing when no query ran this turn is refused, and you are sent to query first.',
+  'trust is one word about how far the data carries the answer: solid when every row your answer uses (a row whose figure you print, or whose group you rank; a count n or n_days is not such a figure) is thick, so a thin row you neither print nor rank does not stop solid, but when you print no figure and rank nothing every cited row must be thick; thin when any cited result has a thin row (report it, never rank it); too-thin when the data cannot carry the claim yet (a cited result is empty, or the rows are too few for the claim), so you make none; not-in-data when the measurement the question needs was never captured, in which case name that measurement in the answer and cite nothing if no query bears on it. Every other answer comes after at least one query: an answer citing nothing when no query ran this turn is refused, and you are sent to query first.',
   'Every number in the answer and the sample size must be a cell of a cited result or a number the question printed; a group the tool marked thin may be reported but never ranked.',
 ].join(' ');
 
@@ -341,13 +359,17 @@ type Backing = 'thick' | 'thin' | 'missing';
 
 /** How one cited result backs a ranked entry: by a row the guard accepted,
  * by a row it marked thin, or not at all. */
-function backingIn(entry: RankedEntry, result: OkResult): Backing {
+/** Whether a ranked entry names this row: the group column's value and the
+ * count both match. False when the result has no count or group column. */
+function isRowOfEntry(row: QueryRow, result: OkResult, entry: RankedEntry): boolean {
   const countColumn = result.countColumn;
   const groupColumn = groupColumnOf(result);
-  if (countColumn === null || groupColumn === null) return 'missing';
-  const index = result.rows.findIndex(
-    (row) => row[groupColumn] === entry.group && row[countColumn] === entry.n,
-  );
+  if (countColumn === null || groupColumn === null) return false;
+  return row[groupColumn] === entry.group && row[countColumn] === entry.n;
+}
+
+function backingIn(entry: RankedEntry, result: OkResult): Backing {
+  const index = result.rows.findIndex((row) => isRowOfEntry(row, result, entry));
   if (index === -1) return 'missing';
   return result.thinRows.includes(index) ? 'thin' : 'thick';
 }
@@ -367,10 +389,7 @@ function groupColumnsOf(cited: readonly OkResult[]): string {
 }
 
 function rankedProblems(answer: AnswerEnvelope, executed: readonly ExecutedQuery[]): string[] {
-  const cited = executed
-    .filter((query) => answer.evidence.includes(query.id))
-    .map((query) => query.result)
-    .filter((result): result is OkResult => result.ok);
+  const cited = citedOkOf(answer, executed).map((query) => query.result);
   return answer.ranked.flatMap((entry) => {
     const backing = backingOf(entry, cited);
     const label = `ranked group ${groupLabelOf(entry.group)} with n ${String(entry.n)}`;
@@ -382,10 +401,101 @@ function rankedProblems(answer: AnswerEnvelope, executed: readonly ExecutedQuery
   });
 }
 
+// --- the rows the answer uses ---
+
+/** A cited query whose result was ok: the only kind that backs anything. */
+export type CitedOkQuery = ExecutedQuery & { readonly result: OkResult };
+
+/** One row of a cited result, by its 0-based position. */
+export interface UsedRow {
+  readonly query: CitedOkQuery;
+  readonly index: number;
+}
+
+/** The cited queries whose result was ok, in query order. */
+export function citedOkOf(
+  answer: AnswerEnvelope,
+  executed: readonly ExecutedQuery[],
+): readonly CitedOkQuery[] {
+  return executed.filter(
+    (query): query is CitedOkQuery => answer.evidence.includes(query.id) && query.result.ok,
+  );
+}
+
+function isRowPrinted(row: QueryRow, printed: readonly PrintedNumber[]): boolean {
+  return Object.entries(row).some(([column, cell]) => {
+    if (COUNT_COLUMNS.has(column)) return false;
+    const value = numericValueOf(cell);
+    return value !== null && printed.some((number) => matchesCell(number, value));
+  });
+}
+
+function isRowRanked(row: QueryRow, result: OkResult, ranked: readonly RankedEntry[]): boolean {
+  return ranked.some((entry) => isRowOfEntry(row, result, entry));
+}
+
+/** The rows of the cited results the answer uses: a non-count cell matches
+ * a figure the answer prints, or a ranked entry names the row. */
+export function usedRowsOf(
+  answer: AnswerEnvelope,
+  executed: readonly ExecutedQuery[],
+): readonly UsedRow[] {
+  const cells = citedCellsOf(answer, executed);
+  const printed = claimedNumbers(answer.answer, [...cells.values, ...cells.counts], GIVEN_SPANS);
+  return citedOkOf(answer, executed).flatMap((query) =>
+    query.result.rows.flatMap((row, index) =>
+      isRowPrinted(row, printed) || isRowRanked(row, query.result, answer.ranked)
+        ? [{ query, index }]
+        : [],
+    ),
+  );
+}
+
+/** "q1 row 3; q2 rows 1, 4": rows by query, 1-based. */
+function rowsLabelOf(rows: readonly UsedRow[]): string {
+  const ids = [...new Set(rows.map(({ query }) => query.id))];
+  return ids
+    .map((id) => {
+      const positions = rows
+        .filter(({ query }) => query.id === id)
+        .map(({ index }) => String(index + 1));
+      return `${id} ${positions.length === 1 ? 'row' : 'rows'} ${positions.join(', ')}`;
+    })
+    .join('; ');
+}
+
+/** The solid rule, shared by the turn and the eval's trust check: a thin
+ * row the answer uses refuses solid; when the answer uses no row, every
+ * cited row must be thick. [] for any other trust word, and when nothing
+ * is cited (the chat prints that answer ungrounded; the eval has its own
+ * check for it). */
+export function solidRowProblems(
+  answer: AnswerEnvelope,
+  executed: readonly ExecutedQuery[],
+): string[] {
+  if (answer.trust !== 'solid') return [];
+  const used = usedRowsOf(answer, executed);
+  if (used.length > 0) {
+    const thinUsed = used.filter(({ query, index }) => query.result.thinRows.includes(index));
+    if (thinUsed.length === 0) return [];
+    return [
+      `trust solid over thin rows the answer uses: ${rowsLabelOf(thinUsed)} (a figure two rows share counts for both). A thin row may be reported with the word thin, never as solid; unrank it, or leave its figures out`,
+    ];
+  }
+  const thin = citedOkOf(answer, executed).flatMap((query) =>
+    query.result.thinRows.map((index) => ({ query, index })),
+  );
+  if (thin.length === 0) return [];
+  return [
+    `trust solid over thin rows: ${rowsLabelOf(thin)}. The answer prints no figure beyond counts (n, n_days) and ranks nothing, so every cited row must be thick for solid; say thin, or print the thick rows' figures`,
+  ];
+}
+
 /** The harness's checks on an answer: a query ran before an answer citing
  * nothing (not-in-data apart); every cited query ran this turn and
  * succeeded; every number in the answer is a cited cell or in the
- * question; every ranked group is a thick row of a cited result. */
+ * question; solid rests on the rows the answer uses; every ranked group is
+ * a thick row of a cited result. */
 export function checkAnswer(
   answer: AnswerEnvelope,
   executed: readonly ExecutedQuery[],
@@ -395,6 +505,7 @@ export function checkAnswer(
     ...noQueryProblems(answer, executed),
     ...evidenceProblems(answer, executed),
     ...numberProblems(answer, executed, questionText),
+    ...solidRowProblems(answer, executed),
     ...rankedProblems(answer, executed),
   ];
   return problems.length === 0 ? { ok: true } : { ok: false, problems };

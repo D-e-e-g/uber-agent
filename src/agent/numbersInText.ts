@@ -140,13 +140,18 @@ export function matchesCell(printed: PrintedNumber, cell: number): boolean {
  * clock label ("17-20", "6:30 PM"). */
 const NUMERIC_STRING_PATTERN = /^-?\d+(?:\.\d+)?$/;
 
+/** The number a cell is: a finite number, or a string that is entirely one
+ * number; null for anything else (a label, NULL, infinity). */
+export function numericValueOf(cell: SqlValue): number | null {
+  if (typeof cell === 'number') return Number.isFinite(cell) ? cell : null;
+  if (typeof cell === 'string' && NUMERIC_STRING_PATTERN.test(cell.trim())) return Number(cell);
+  return null;
+}
+
 function numericCellsOf(cells: readonly SqlValue[]): readonly number[] {
   return cells.flatMap((cell) => {
-    if (typeof cell === 'number') return Number.isFinite(cell) ? [cell] : [];
-    if (typeof cell === 'string' && NUMERIC_STRING_PATTERN.test(cell.trim())) {
-      return [Number(cell)];
-    }
-    return [];
+    const value = numericValueOf(cell);
+    return value === null ? [] : [value];
   });
 }
 
@@ -170,6 +175,21 @@ function withoutGivenSpans(text: string, givenSpans: readonly RegExp[]): string 
   return givenSpans.reduce((kept, span) => kept.replaceAll(span, ' '), text);
 }
 
+/** The numbers the answer claims about the data: every number it prints
+ * once the cited results' own labels ("17-20", "6:30 PM") and the rule
+ * constants the prompt hands the model (`givenSpans`) are set aside. The
+ * one reading of the answer text that every check shares, so a number
+ * that grounds nothing and a number that marks a row as used are found
+ * the same way. */
+export function claimedNumbers(
+  answerText: string,
+  cells: readonly SqlValue[],
+  givenSpans: readonly RegExp[] = [],
+): readonly PrintedNumber[] {
+  const labels = labelCellsOf(cells);
+  return numbersInText(withoutGivenSpans(withoutLabels(answerText, labels), givenSpans));
+}
+
 /** The printed numbers of the answer that neither the question prints nor
  * any numeric cell of the cited results matches, in printed order. A
  * percentage is never grounded by a count cell (n, n_days): "6%" over six
@@ -187,9 +207,8 @@ export function ungroundedNumbers(
   const questionValues = new Set(numbersInText(questionText).map((number) => number.value));
   const valueCells = numericCellsOf(cells);
   const allCells = [...valueCells, ...numericCellsOf(countCells)];
-  const labels = labelCellsOf([...cells, ...countCells]);
-  const read = withoutGivenSpans(withoutLabels(answerText, labels), givenSpans);
-  return numbersInText(read).filter((printed) => {
+  const claimed = claimedNumbers(answerText, [...cells, ...countCells], givenSpans);
+  return claimed.filter((printed) => {
     const grounding = isPercent(printed) ? valueCells : allCells;
     return (
       !questionValues.has(printed.value) && !grounding.some((cell) => matchesCell(printed, cell))
