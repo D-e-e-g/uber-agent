@@ -76,6 +76,11 @@ function toGrokContent(message: AdapterMessage): GrokContent {
   return [...imageBlocks, { type: 'text', text: message.text }];
 }
 
+/** The system message, the cut note appended when the request carries one. */
+function systemOf(system: string, cutNote: string | undefined): string {
+  return cutNote === undefined ? system : `${system}\n\n${cutNote}`;
+}
+
 function toGrokMessage(message: AdapterMessage): GrokMessage {
   if (message.toolResult !== undefined) {
     return {
@@ -240,15 +245,15 @@ export class GrokAdapter implements LlmAdapter {
         body: JSON.stringify({
           model: this.model,
           max_tokens: this.maxOutputTokens,
-          messages: [{ role: 'system', content: system }, ...messages.map(toGrokMessage)],
+          messages: [
+            { role: 'system', content: systemOf(system, request?.cutNote) },
+            ...messages.map(toGrokMessage),
+          ],
           ...(request === undefined
             ? {}
             : {
                 tools: request.tools.map(toGrokTool),
-                tool_choice:
-                  request.forcedTool === undefined
-                    ? 'auto'
-                    : { type: 'function', function: { name: request.forcedTool } },
+                tool_choice: 'auto',
                 parallel_tool_calls: false,
               }),
         }),

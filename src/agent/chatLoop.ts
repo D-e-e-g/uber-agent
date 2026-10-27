@@ -11,10 +11,8 @@ import {
 } from '../llm/adapter.js';
 import {
   ANSWER_TOOL,
-  ANSWER_TOOL_NAME,
   MAX_QUERIES_PER_TURN,
   MAX_REPLY_ATTEMPTS,
-  QUERY_TOOL_NAME,
   TEXT_REPLY_PROBLEM,
   boundedModelText,
   buildRetryFeedback,
@@ -57,11 +55,15 @@ import { guardSampleSize } from './sampleSize.js';
 //   truncated): a thinking runaway, sporadic (about 4% of calls in the
 //   paid passes of 2026-10-16) and bound to no budget. The cap policy (his
 //   order of 2026-10-20, after Q10 of the fifth snapshot pass was cut three
-//   times on the same request): the same request once more, then one
-//   changed request (thinking off, the query tool forced, so the model
-//   cannot plan in its scratchpad until the cap), then the turn ends in a
-//   CutTurnError that carries the cut count. Counted apart from rejected
-//   replies: a cut costs no attempt, since the model never answered.
+//   times on the same request; the changed request made valid on his OK of
+//   2026-10-26, step 5): the same request once more, then one changed
+//   request that carries the cut note (a system note telling the model its
+//   last reply ran past the cap, so it runs one query or answers now) and
+//   no task budget, thinking and the tool choice untouched since Sonnet 5
+//   rejects thinking off and a forced tool with a 400; then the turn ends
+//   in a CutTurnError that carries the cut count. Counted apart from
+//   rejected replies: a cut costs no attempt, since the model never
+//   answered.
 // - query id: `q<number>`, numbered from firstQueryNumber so ids stay unique
 //   across a session (an answer may cite only its own turn's queries). A
 //   provider error loses its turn's queries, so the next turn may reuse
@@ -140,9 +142,12 @@ export interface TurnOutcome {
  * same request, once with the changed request (his order of 2026-10-20; a
  * third cut is the error). */
 export const CAP_RETRIES = 2;
-/** The request made after the identical resample was cut too: thinking
- * off and the query tool forced, so the reply is one short SQL call. */
+/** The request made after the identical resample was cut too: the same
+ * request with the cut note and no task budget. */
 export const CHANGED_REQUEST_AFTER_CUTS = 1;
+/** The note the changed request carries, as a system block. */
+export const CUT_NOTE =
+  'Your last reply ran past the output cap before it ended. Do not plan at length. If no query has run this turn, run one query now; otherwise answer now from the rows you already have.';
 
 /** The tools the turn registers on every request, the query tool's
  * description carrying this turn's budget. */
@@ -242,10 +247,6 @@ interface TurnState {
   readonly queries: readonly ExecutedQuery[];
   readonly rejections: readonly RejectedReply[];
   readonly truncated: number;
-  /** Set once the changed request was made: thinking stays off for the
-   * rest of the turn, so the request after it never asks the API to think
-   * over an assistant turn that carries no thinking block. */
-  readonly thinkingOff: boolean;
   readonly modelCalls: readonly RecordedModelCall[];
 }
 
@@ -258,17 +259,10 @@ function maxQueriesOf(options: TurnOptions): number {
 }
 
 /** The request for the try after `cuts` cut replies: the turn's request
- * for the first resample (thinking off only if the turn already turned it
- * off), the changed request after that: thinking off and one tool forced,
- * the query tool, or the answer tool once the query budget is spent. */
-function requestAfterCuts(cuts: number, state: TurnState, options: TurnOptions): ToolRequest {
+ * for the first resample, the changed request (the cut note) after that. */
+function requestAfterCuts(cuts: number, options: TurnOptions): ToolRequest {
   const tools = turnToolsOf(maxQueriesOf(options));
-  if (cuts <= CHANGED_REQUEST_AFTER_CUTS) {
-    return state.thinkingOff ? { tools, thinking: false } : { tools };
-  }
-  const forcedTool =
-    state.queries.length >= maxQueriesOf(options) ? ANSWER_TOOL_NAME : QUERY_TOOL_NAME;
-  return { tools, forcedTool, thinking: false };
+  return cuts <= CHANGED_REQUEST_AFTER_CUTS ? { tools } : { tools, cutNote: CUT_NOTE };
 }
 
 function recordedCuts(records: readonly ModelCallRecord[]): RecordedModelCall[] {
@@ -324,7 +318,7 @@ async function completeWithCapRetry(
       const completion = await options.adapter.completeWithTools(
         options.system,
         state.messages,
-        requestAfterCuts(cuts, state, options),
+        requestAfterCuts(cuts, options),
       );
       return { kind: 'reply', completion, cuts, cutRecords };
     } catch (error: unknown) {
@@ -424,7 +418,6 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
     queries: [],
     rejections: [],
     truncated: 0,
-    thinkingOff: false,
     modelCalls: [],
   };
   while (state.rejections.length < maxAttempts) {
@@ -457,7 +450,6 @@ export async function runTurn(options: TurnOptions): Promise<TurnOutcome> {
     state = {
       ...state,
       truncated: state.truncated + cuts,
-      thinkingOff: state.thinkingOff || cuts > CHANGED_REQUEST_AFTER_CUTS,
       modelCalls: [...state.modelCalls, ...recordedCuts(cutRecords)],
     };
     const verdict = judgeCompletion(completion, state, options);

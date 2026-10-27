@@ -7,7 +7,6 @@ const PLACEHOLDER_KEY = 'test-key';
 import { LlmError, type AdapterMessage } from '../../src/llm/adapter.js';
 import {
   AnthropicAdapter,
-  InvalidCapFallbackError,
   type AnthropicClientLike,
   type AnthropicStreamParams,
   type AnthropicUsage,
@@ -296,8 +295,8 @@ describe('AnthropicAdapter - tools on the request (his order of 2026-10-20)', ()
     expect(completion.call).toEqual({ id: 'toolu_1', name: 'query', input: { sql: 'SELECT 1' } });
   });
 
-  it('a model that is not Sonnet 5 still sends the changed request: forced tool and thinking off, no effort or budget', async () => {
-    // Arrange: Sonnet 4.6 accepts thinking disabled; Sonnet 5 does not (next test)
+  it('the changed request after cut replies: the note is a second system block, thinking stays adaptive, the tool choice stays auto, effort stays high, and the task budget and its beta are dropped (his OK of 2026-10-26, step 5)', async () => {
+    // Arrange
     const { client, stream } = stubClient(() =>
       Promise.resolve(
         messageResponse(
@@ -308,21 +307,24 @@ describe('AnthropicAdapter - tools on the request (his order of 2026-10-20)', ()
     );
 
     // Act
-    await adapterWith(client, undefined, 'claude-sonnet-4-6').completeWithTools('system', TURN, {
+    await adapterWith(client).completeWithTools('system', TURN, {
       tools: [QUERY_TOOL],
-      forcedTool: 'query',
-      thinking: false,
+      cutNote: 'your last reply ran past the output cap: run one query or answer now',
     });
 
     // Assert
     const params = paramsOf(stream);
-    expect(params.tool_choice).toEqual({
-      type: 'tool',
-      name: 'query',
-      disable_parallel_tool_use: true,
-    });
-    expect(params.thinking).toEqual({ type: 'disabled' });
-    expect(params.output_config).toBeUndefined();
+    expect(params.system).toEqual([
+      { type: 'text', text: 'system' },
+      {
+        type: 'text',
+        text: 'your last reply ran past the output cap: run one query or answer now',
+      },
+    ]);
+    expect(params.thinking).toEqual({ type: 'adaptive', display: 'summarized' });
+    expect(params.tool_choice).toEqual({ type: 'auto', disable_parallel_tool_use: true });
+    expect(params.output_config).toEqual({ effort: 'high' });
+    expect(params.betas).toBeUndefined();
     expect(params.max_tokens).toBe(16000);
   });
 
@@ -461,24 +463,29 @@ describe('AnthropicAdapter - tools on the request (his order of 2026-10-20)', ()
     });
   });
 
-  it('refuses the known-invalid fallback on claude-sonnet-5-5 by name and does not call the API', async () => {
+  it('no request for claude-sonnet-5-5 ever carries thinking disabled or a forced tool, with or without the cut note: the API returns 400 for both', async () => {
     // Arrange
-    const { client, stream } = stubClient(() => Promise.resolve(messageResponse([])));
+    const { client, stream } = stubClient(() =>
+      Promise.resolve(
+        messageResponse(
+          [{ type: 'tool_use', id: 'toolu_2', name: 'query', input: { sql: 'SELECT 2' } }],
+          'tool_use',
+        ),
+      ),
+    );
+    const adapter = adapterWith(client);
 
     // Act
-    const error: unknown = await adapterWith(client)
-      .completeWithTools('system', TURN, {
-        tools: [QUERY_TOOL],
-        forcedTool: 'query',
-        thinking: false,
-      })
-      .catch((caught: unknown) => caught);
+    await adapter.completeWithTools('system', TURN, { tools: [QUERY_TOOL] });
+    await adapter.completeWithTools('system', TURN, { tools: [QUERY_TOOL], cutNote: 'note' });
 
     // Assert
-    expect(error).toBeInstanceOf(InvalidCapFallbackError);
-    expect(error).toMatchObject({ kind: 'api', name: 'InvalidCapFallbackError' });
-    expect(String((error as Error).message)).toContain('InvalidCapFallback');
-    expect(stream).not.toHaveBeenCalled();
+    for (const call of stream.mock.calls) {
+      const params = call[0];
+      expect(params.thinking?.type).toBe('adaptive');
+      expect(params.tool_choice?.type).toBe('auto');
+    }
+    expect(stream).toHaveBeenCalledTimes(2);
   });
 
   it('a reply with a tool call keeps the provider turn (thinking blocks and all) and replays it verbatim before the tool result', async () => {
@@ -553,7 +560,7 @@ describe('AnthropicAdapter - tools on the request (his order of 2026-10-20)', ()
     });
   });
 
-  it('with thinking off, the replayed provider turn drops its thinking blocks and the request carries no task-budget beta', async () => {
+  it('with the cut note, the replayed provider turn keeps its thinking blocks (thinking is never turned off) and the request carries no task-budget beta', async () => {
     // Arrange
     const content = [
       { type: 'thinking', thinking: 'plan', signature: 'sig' },
@@ -563,8 +570,8 @@ describe('AnthropicAdapter - tools on the request (his order of 2026-10-20)', ()
       Promise.resolve(messageResponse([{ type: 'text', text: 'ok' }])),
     );
 
-    // Act: Sonnet 4.6 still sends this request; Sonnet 5 refuses it by name
-    await adapterWith(client, undefined, 'claude-sonnet-4-6').completeWithTools(
+    // Act
+    await adapterWith(client).completeWithTools(
       'system',
       [
         ...TURN,
@@ -575,12 +582,12 @@ describe('AnthropicAdapter - tools on the request (his order of 2026-10-20)', ()
           toolResult: { callId: 'toolu_5', content: '{}', isError: false },
         },
       ],
-      { tools: [QUERY_TOOL], forcedTool: 'query', thinking: false },
+      { tools: [QUERY_TOOL], cutNote: 'note' },
     );
 
     // Assert
     const params = paramsOf(stream);
-    expect(params.messages[1]).toEqual({ role: 'assistant', content: [content[1]] });
+    expect(params.messages[1]).toEqual({ role: 'assistant', content });
     expect(params.betas).toBeUndefined();
   });
 

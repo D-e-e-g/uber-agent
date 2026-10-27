@@ -262,7 +262,7 @@ describe('GrokAdapter - tools on the request (his order of 2026-10-20)', () => {
     return sentRequest(fetchFn).body as unknown as Record<string, unknown>;
   }
 
-  it('registers each tool as a strict function, one call per reply, tool choice auto; the forced tool names the function', async () => {
+  it('registers each tool as a strict function, one call per reply, tool choice auto; the cut note is appended to the system message', async () => {
     // Arrange
     const { fetchFn } = stubFetch(() =>
       Promise.resolve(okResponse(toolCallCompletion('query', '{"sql":"SELECT 1"}'))),
@@ -273,8 +273,7 @@ describe('GrokAdapter - tools on the request (his order of 2026-10-20)', () => {
     const completion = await adapter.completeWithTools('system', TURN, { tools: [QUERY_TOOL] });
     await adapter.completeWithTools('system', TURN, {
       tools: [QUERY_TOOL],
-      forcedTool: 'query',
-      thinking: false,
+      cutNote: 'run one query or answer now',
     });
 
     // Assert
@@ -294,7 +293,11 @@ describe('GrokAdapter - tools on the request (his order of 2026-10-20)', () => {
     expect(first['parallel_tool_calls']).toBe(false);
     const secondInit = fetchFn.mock.calls[1]?.[1] as { body: string };
     const second = JSON.parse(secondInit.body) as Record<string, unknown>;
-    expect(second['tool_choice']).toEqual({ type: 'function', function: { name: 'query' } });
+    expect(second['tool_choice']).toBe('auto');
+    expect((second['messages'] as { role: string; content: string }[])[0]).toEqual({
+      role: 'system',
+      content: 'system\n\nrun one query or answer now',
+    });
     expect(completion).toMatchObject({
       kind: 'tool_call',
       call: { id: 'call_1', name: 'query', input: { sql: 'SELECT 1' } },

@@ -32,6 +32,7 @@ import {
 } from '../../src/agent/protocol.js';
 import {
   CAP_RETRIES,
+  CUT_NOTE,
   CutTurnError,
   MAX_REJECTED_REPLY_CHARS,
   runTurn,
@@ -948,7 +949,7 @@ describe('runTurn', () => {
     expect(calls).toHaveLength(3);
   });
 
-  it('the cap policy: the same request once more, then one changed request with thinking off and the query tool forced in the same request (firstmate: a forced tool with thinking on is an API error)', async () => {
+  it('the cap policy: the same request once more, then one changed request that carries the cut note, with thinking and the tool choice untouched (his OK of 2026-10-26, step 5)', async () => {
     // Arrange: two cuts, then the script runs on the changed request
     const { adapter, requests } = cutThenScripted(2, [
       queryReply(ZONE_SQL),
@@ -958,23 +959,21 @@ describe('runTurn', () => {
     // Act
     const outcome = await runTurn(turn(adapter));
 
-    // Assert: requests 1 and 2 are the plain request; request 3 is the changed one, then back to plain
+    // Assert: requests 1 and 2 are the plain request; request 3 carries the note once; request 4 is plain again
     expect(outcome.truncatedReplies).toBe(2);
-    expect(requests[0]?.forcedTool).toBeUndefined();
-    expect(requests[0]?.thinking).toBeUndefined();
+    expect(requests[0]?.cutNote).toBeUndefined();
     expect(requests[1]).toEqual(requests[0]);
-    expect(requests[2]?.forcedTool).toBe('query');
-    expect(requests[2]?.thinking).toBe(false);
-    // Thinking stays off for the rest of the turn: the API would otherwise be asked to
-    // think over an assistant turn that carries no thinking block
-    expect(requests[3]?.forcedTool).toBeUndefined();
-    expect(requests[3]?.thinking).toBe(false);
+    expect(requests[2]?.cutNote).toBe(CUT_NOTE);
+    expect(CUT_NOTE).toMatch(/output cap/);
+    expect(CUT_NOTE).toMatch(/run one query now/);
+    expect(CUT_NOTE).toMatch(/answer now/);
+    expect(requests[3]?.cutNote).toBeUndefined();
     expect(requests.map((request) => request?.tools.map((tool) => tool.name))).toEqual(
       Array.from({ length: 4 }, () => ['query', 'answer']),
     );
   });
 
-  it("the changed request forces the answer tool once the query budget is spent, and the query tool's description carries the turn's budget", async () => {
+  it("the changed request is the same note once the query budget is spent, and the query tool's description carries the turn's budget", async () => {
     // Arrange: a budget of one query, spent, then two cuts on the next call
     const { adapter, requests } = cutThenScriptedAt(
       2,
@@ -987,8 +986,7 @@ describe('runTurn', () => {
 
     // Assert
     expect(outcome.queries).toHaveLength(1);
-    expect(requests[3]?.forcedTool).toBe('answer');
-    expect(requests[3]?.thinking).toBe(false);
+    expect(requests[3]?.cutNote).toBe(CUT_NOTE);
     expect(requests[0]?.tools[0]?.description).toContain('up to 1 queries');
   });
 

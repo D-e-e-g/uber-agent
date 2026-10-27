@@ -7,7 +7,6 @@ import {
 } from '../agent/scriptedAdapter.js';
 import { loadGoldenSource } from '../agent/goldenSource.js';
 import { LlmError, type LlmAdapter, type ModelCallRecord } from '../../src/llm/adapter.js';
-import { InvalidCapFallbackError } from '../../src/llm/anthropic.js';
 import { buildDataset } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
 import type { GuardedResult } from '../../src/agent/sampleSize.js';
@@ -1335,16 +1334,15 @@ describe('runCapabilityEval over the golden store', () => {
     expect(run.questions).toHaveLength(2);
   });
 
-  it('a cut reply keeps its thinking in the transcript, and a named fallback refusal keeps the cuts that came before it', async () => {
-    // Arrange: two cuts, then the changed request, which this model refuses by name
+  it('every cut reply keeps its thinking in the transcript: three cuts, the third on the changed request, end the question with all three recorded', async () => {
+    // Arrange: three cuts in a row; the third request carries the cut note
     let calls = 0;
+    const notes: (string | undefined)[] = [];
     const adapter: LlmAdapter = {
       complete: () => Promise.reject(new Error('not the text path')),
       completeWithTools: (_system, _messages, request) => {
         calls += 1;
-        if (request.thinking === false && request.forcedTool !== undefined) {
-          return Promise.reject(new InvalidCapFallbackError('claude-sonnet-5-5'));
-        }
+        notes.push(request.cutNote);
         return Promise.reject(
           new LlmError('truncated', 'reply cut at the 16000-token cap (a thinking runaway)', {
             stopReason: 'max_tokens',
@@ -1364,14 +1362,16 @@ describe('runCapabilityEval over the golden store', () => {
 
     // Assert
     expect(run.questions[0]?.error?.kind).toBe('provider');
-    expect(run.questions[0]?.error?.message).toContain('InvalidCapFallback');
-    expect(run.questions[0]?.truncatedReplies).toBe(2);
+    expect(run.questions[0]?.error?.message).toContain('cut at the');
+    expect(run.questions[0]?.truncatedReplies).toBe(3);
+    expect(notes.map((note) => note !== undefined)).toEqual([false, false, true]);
     expect(report).toContain('##### Call 1: cut');
     expect(report).toContain('stop_reason: max_tokens');
     expect(report).toContain('thinking_tokens=15900');
     expect(report).toContain('planning pass 1 before any row');
     expect(report).toContain('##### Call 2: cut');
-    expect(report).toContain('planning pass 2 before any row');
-    expect(report).toContain('replies cut at the cap: 2');
+    expect(report).toContain('##### Call 3: cut');
+    expect(report).toContain('planning pass 3 before any row');
+    expect(report).toContain('replies cut at the cap: 3');
   });
 });

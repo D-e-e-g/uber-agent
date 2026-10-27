@@ -33,7 +33,8 @@ import {
 //   counts down in the model's context so it paces itself. The API
 //   documents it as independent of the cap (it spans an agentic loop,
 //   the cap is per request) with a minimum of 20000; it is advisory and
-//   did not stop a loop. Sent only with thinking on.
+//   did not stop a loop. Sent on every request but the cut-note one
+//   (below).
 // - effort: how deeply the model reasons per step; high on his order.
 // - tools (his order of 2026-10-20): the harness's typed tools go on the
 //   request as strict custom tools, so the model emits a `tool_use` block
@@ -49,11 +50,13 @@ import {
 //   request sets display to "summarized" (on that model the default is
 //   omitted, and the tokens are still billed). The request asks for the
 //   summary on that family only.
-// - invalid cap fallback: thinking disabled plus a forced tool is a 400
-//   on Sonnet 5 (disabled is not a valid thinking type there, and a forced
-//   tool_choice is rejected on every request). The adapter refuses that
-//   request by name, InvalidCapFallback, instead of sending it. The turn
-//   loop still asks for it; this does not change the cap policy.
+// - cut note: the changed request after cut replies carries the turn
+//   loop's note as a second system block and no task budget (nor its
+//   beta); thinking stays adaptive and the tool choice auto, since Sonnet
+//   5 returns 400 for thinking disabled and for a forced tool_choice (the
+//   Oct 20 order, replaced on his OK of 2026-10-26). The budget goes
+//   because its countdown in the model's context says there is room to
+//   keep planning, the opposite of the note.
 
 /** The beta stream's request, as the SDK types it. */
 export type AnthropicStreamParams = Parameters<Anthropic['beta']['messages']['stream']>[0];
@@ -95,27 +98,23 @@ const EFFORT = 'high';
 const TASK_BUDGETS_BETA = 'task-budgets-2026-03-13';
 
 /** Sonnet 5 (the app's model is claude-sonnet-5-5): empty thinking unless
- * display is summarized, and a 400 for thinking disabled with a forced tool. */
+ * display is summarized. */
 function sonnet5(model: string): boolean {
   return /^claude-sonnet-5($|[^0-9])/.test(model);
 }
 
-/** Raised instead of sending the cap policy's changed request to a model
- * that rejects it. The name is the contract: callers match `InvalidCapFallback`
- * in the message, and `name` is this class. */
-export class InvalidCapFallbackError extends LlmError {
-  constructor(model: string) {
-    super(
-      'api',
-      `InvalidCapFallback: ${model} rejects thinking disabled together with a forced tool; the API returns 400 for that request`,
-    );
-    this.name = 'InvalidCapFallbackError';
-  }
+function thinkingConfig(model: string): AnthropicStreamParams['thinking'] {
+  return sonnet5(model) ? { type: 'adaptive', display: 'summarized' } : { type: 'adaptive' };
 }
 
-function thinkingConfig(thinking: boolean, model: string): AnthropicStreamParams['thinking'] {
-  if (!thinking) return { type: 'disabled' };
-  return sonnet5(model) ? { type: 'adaptive', display: 'summarized' } : { type: 'adaptive' };
+/** The system prompt, with the cut note as a second block when the request
+ * carries one. */
+function systemOf(system: string, cutNote: string | undefined): AnthropicStreamParams['system'] {
+  if (cutNote === undefined) return system;
+  return [
+    { type: 'text', text: system },
+    { type: 'text', text: cutNote },
+  ];
 }
 
 type BetaContentBlockParam = Anthropic.Beta.Messages.BetaContentBlockParam;
@@ -134,20 +133,13 @@ function toContentBlocks(message: AdapterMessage): BetaContentBlockParam[] {
   return [...imageBlocks, { type: 'text' as const, text: message.text }];
 }
 
-/** The blocks a request with thinking off may not carry: a thinking block
- * belongs to a request that thinks. */
-const THINKING_BLOCK_TYPES: ReadonlySet<string> = new Set(['thinking', 'redacted_thinking']);
-
 /** An assistant turn that carried a tool call, rebuilt for the request:
- * the provider's own blocks when the adapter has them (thinking blocks
- * left out once the request thinks no more), else the text and the call. */
-function toAssistantToolBlocks(
-  message: AdapterMessage,
-  thinking: boolean,
-): BetaContentBlockParam[] {
+ * the provider's own blocks verbatim when the adapter has them (thinking
+ * blocks included: the API requires them before a tool result), else the
+ * text and the call. */
+function toAssistantToolBlocks(message: AdapterMessage): BetaContentBlockParam[] {
   if (Array.isArray(message.providerTurn)) {
-    const blocks = message.providerTurn as BetaContentBlockParam[];
-    return thinking ? blocks : blocks.filter((block) => !THINKING_BLOCK_TYPES.has(block.type));
+    return message.providerTurn as BetaContentBlockParam[];
   }
   const call = message.toolCall;
   if (call === undefined) return toContentBlocks(message);
@@ -156,7 +148,7 @@ function toAssistantToolBlocks(
   return [...text, { type: 'tool_use', id: call.id, name: call.name, input: call.input }];
 }
 
-function toMessageParam(message: AdapterMessage, thinking: boolean): BetaMessageParam {
+function toMessageParam(message: AdapterMessage): BetaMessageParam {
   if (message.toolResult !== undefined) {
     return {
       role: 'user',
@@ -174,7 +166,7 @@ function toMessageParam(message: AdapterMessage, thinking: boolean): BetaMessage
     message.role === 'assistant' &&
     (message.toolCall !== undefined || message.providerTurn !== undefined)
   ) {
-    return { role: 'assistant', content: toAssistantToolBlocks(message, thinking) };
+    return { role: 'assistant', content: toAssistantToolBlocks(message) };
   }
   return { role: message.role, content: toContentBlocks(message) };
 }
@@ -315,45 +307,34 @@ export class AnthropicAdapter implements LlmAdapter {
     return { kind: 'text', text, message, record };
   }
 
-  /** One streamed request, with the tools and thinking the caller asked
-   * for; the usage reported; a reply cut at the cap thrown as truncated
-   * with the partial thinking kept on the error. */
+  /** One streamed request, with the tools and, after cut replies, the cut
+   * note the caller asked for; the usage reported; a reply cut at the cap
+   * thrown as truncated with the partial thinking kept on the error. */
   private async request(
     system: string,
     messages: readonly AdapterMessage[],
     request: ToolRequest | undefined,
   ): Promise<{ response: Anthropic.Beta.Messages.BetaMessage; record: ModelCallRecord }> {
-    const thinking = request?.thinking ?? true;
-    if (!thinking && request?.forcedTool !== undefined && sonnet5(this.model)) {
-      throw new InvalidCapFallbackError(this.model);
-    }
+    const withBudget = request?.cutNote === undefined;
     let response: Anthropic.Beta.Messages.BetaMessage;
     try {
       response = await this.client.beta.messages
         .stream({
           model: this.model,
           max_tokens: this.maxOutputTokens,
-          system,
-          thinking: thinkingConfig(thinking, this.model),
-          ...(thinking
-            ? {
-                output_config: {
-                  effort: EFFORT,
-                  task_budget: { type: 'tokens', total: this.taskBudgetTokens },
-                },
-              }
-            : {}),
+          system: systemOf(system, request?.cutNote),
+          thinking: thinkingConfig(this.model),
+          output_config: withBudget
+            ? { effort: EFFORT, task_budget: { type: 'tokens', total: this.taskBudgetTokens } }
+            : { effort: EFFORT },
           ...(request === undefined
             ? {}
             : {
                 tools: request.tools.map(toBetaTool),
-                tool_choice:
-                  request.forcedTool === undefined
-                    ? { type: 'auto', disable_parallel_tool_use: true }
-                    : { type: 'tool', name: request.forcedTool, disable_parallel_tool_use: true },
+                tool_choice: { type: 'auto', disable_parallel_tool_use: true },
               }),
-          ...(thinking ? { betas: [TASK_BUDGETS_BETA] } : {}),
-          messages: messages.map((message) => toMessageParam(message, thinking)),
+          ...(withBudget ? { betas: [TASK_BUDGETS_BETA] } : {}),
+          messages: messages.map(toMessageParam),
         })
         .finalMessage();
     } catch (error: unknown) {

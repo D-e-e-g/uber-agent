@@ -58,14 +58,15 @@ export interface AdapterMessage {
   providerTurn?: unknown;
 }
 
-/** What a request with tools asks for beyond the messages. `forcedTool`
- * makes the model call that tool and nothing else; `thinking` false turns
- * the model's reasoning off for this one request (the changed request
- * after a cut reply, chatLoop). */
+/** What a request with tools asks for beyond the messages. `cutNote` is
+ * the changed request after cut replies (chatLoop's cap policy): the note
+ * goes to the model as a second system block, and the provider drops its
+ * task budget for that one request. Thinking and the tool choice are never
+ * changed: Sonnet 5 rejects thinking disabled and a forced tool with a 400
+ * (his OK of 2026-10-26, step 5). */
 export interface ToolRequest {
   readonly tools: readonly ToolSpec[];
-  readonly forcedTool?: string;
-  readonly thinking?: boolean;
+  readonly cutNote?: string;
 }
 
 /** What one model call returned besides the tool call or the text: the
