@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { QueryRow } from '../../src/agent/queryDb.js';
-import type { GuardedResult } from '../../src/agent/sampleSize.js';
+import { totalsOf, type GuardedResult } from '../../src/agent/sampleSize.js';
 import type { AnswerEnvelope, ExecutedQuery, Trust } from '../../src/agent/protocol.js';
 import type { TurnOutcome } from '../../src/agent/chatLoop.js';
 import { trustProblems } from '../../src/eval/trustCheck.js';
@@ -39,7 +39,16 @@ function okGuarded(
   thinRows: readonly number[] = [],
   columns: readonly string[] = Object.keys(rows[0] ?? {}),
 ): GuardedResult {
-  return { ok: true, columns, rows, truncated: false, note: null, countColumn, thinRows };
+  return {
+    ok: true,
+    columns,
+    rows,
+    truncated: false,
+    note: null,
+    countColumn,
+    thinRows,
+    totals: totalsOf(rows, countColumn, thinRows),
+  };
 }
 
 function executed(id: string, result: GuardedResult, sql = ZONE_SQL): ExecutedQuery {

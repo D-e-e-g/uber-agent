@@ -10,7 +10,7 @@ import {
 import { LlmError, type AdapterMessage, type LlmAdapter } from '../../src/llm/adapter.js';
 import { buildDataset, type Dataset, type DatasetSource } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
-import type { GuardedResult } from '../../src/agent/sampleSize.js';
+import { totalsOf, type GuardedResult } from '../../src/agent/sampleSize.js';
 import type { AnswerEnvelope, ExecutedQuery } from '../../src/agent/protocol.js';
 import {
   carryForward,
@@ -131,6 +131,7 @@ function okGuarded(
     note: truncated ? 'Showing the first 50 rows of more.' : null,
     countColumn,
     thinRows,
+    totals: totalsOf(rows, countColumn, thinRows),
   };
 }
 

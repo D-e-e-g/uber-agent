@@ -12,6 +12,7 @@ import {
   isAggregateQuery,
   MIN_DAYS_PER_SLICE,
   MIN_RUNS_PER_SLICE,
+  totalsOf,
   type GuardedResult,
 } from '../../src/agent/sampleSize.js';
 
@@ -202,6 +203,103 @@ describe('thin groups', () => {
   });
 });
 
+describe('totals: the whole behind the groups, as cells (diagnosis step 4)', () => {
+  const sql =
+    'SELECT dropoff_zone, COUNT(*) AS n, AVG(total_cents) AS avg_cents FROM runs GROUP BY dropoff_zone';
+
+  it('unit: an aggregate result carries the sum of its counts, its group count and its thin-group count', () => {
+    // Arrange: 17 + 5 + 4 + 1 runs over four groups, two of them thin
+    const rows: QueryRow[] = [
+      { dropoff_zone: 'Brooklyn', n: 17 },
+      { dropoff_zone: 'Astoria', n: 5 },
+      { dropoff_zone: 'Harlem', n: 4 },
+      { dropoff_zone: 'Midtown', n: 1 },
+    ];
+
+    // Act
+    const guarded = passed(guardSampleSize(sql, okResult(rows)));
+
+    // Assert
+    expect(guarded.totals).toStrictEqual({ n_total: 27, groups: 4, thin_groups: 2 });
+  });
+
+  it('unit: a count that is not a number adds nothing to n_total but is a group, and a thin one', () => {
+    const guarded = passed(
+      guardSampleSize(
+        sql,
+        okResult([
+          { dropoff_zone: 'Brooklyn', n: 17 },
+          { dropoff_zone: 'Queens', n: null },
+        ]),
+      ),
+    );
+
+    expect(guarded.totals).toStrictEqual({ n_total: 17, groups: 2, thin_groups: 1 });
+  });
+
+  it('unit: n_days totals the same way', () => {
+    const guarded = passed(
+      guardSampleSize(
+        'SELECT day_of_week, COUNT(*) AS n_days FROM days GROUP BY day_of_week',
+        okResult([
+          { day_of_week: 'Mon', n_days: 3 },
+          { day_of_week: 'Tue', n_days: 1 },
+        ]),
+      ),
+    );
+
+    expect(guarded.totals).toStrictEqual({ n_total: 4, groups: 2, thin_groups: 1 });
+  });
+
+  it('unit: an aggregate that matched no row totals to zero everywhere', () => {
+    const guarded = passed(guardSampleSize(sql, okResult([], false, null, ['dropoff_zone', 'n'])));
+
+    expect(guarded.totals).toStrictEqual({ n_total: 0, groups: 0, thin_groups: 0 });
+  });
+
+  it('unit: a truncated result carries no totals: its rows are not the whole', () => {
+    const guarded = passed(
+      guardSampleSize(sql, okResult([{ dropoff_zone: 'Brooklyn', n: 17 }], true, QUERY_NOTE)),
+    );
+
+    expect(guarded.totals).toBeNull();
+    expect(guarded.note).toContain(QUERY_NOTE);
+  });
+
+  it('unit: a row-level listing counted by COUNT(*) OVER () carries no totals: the same n on every row', () => {
+    const guarded = passed(
+      guardSampleSize(
+        'SELECT run_id, total_cents, COUNT(*) OVER () AS n FROM runs WHERE miles >= 15',
+        okResult([
+          { run_id: 1, total_cents: 2500, n: 3 },
+          { run_id: 2, total_cents: 3100, n: 3 },
+          { run_id: 3, total_cents: 2800, n: 3 },
+        ]),
+      ),
+    );
+
+    expect(guarded.countColumn).toBe('n');
+    expect(guarded.totals).toBeNull();
+  });
+
+  it('unit: a non-aggregate result has no totals', () => {
+    const guarded = passed(
+      guardSampleSize('SELECT run_id FROM runs', okResult([{ run_id: 1 }, { run_id: 2 }])),
+    );
+
+    expect(guarded.totals).toBeNull();
+  });
+
+  it('unit: totalsOf is the one computation, exported for fixtures: null without a count column', () => {
+    expect(totalsOf([{ run_id: 1 }], null, [])).toBeNull();
+    expect(totalsOf([{ n: 2 }, { n: 3 }], 'n', [0, 1])).toStrictEqual({
+      n_total: 5,
+      groups: 2,
+      thin_groups: 2,
+    });
+  });
+});
+
 describe('pass-through', () => {
   it('unit: a non-aggregate query passes through untouched', () => {
     // Arrange
@@ -219,6 +317,7 @@ describe('pass-through', () => {
     // Assert
     expect(guarded.countColumn).toBeNull();
     expect(guarded.thinRows).toStrictEqual([]);
+    expect(guarded.totals).toBeNull();
     expect(guarded.rows).toStrictEqual(rows);
     expect(guarded.truncated).toBe(false);
     expect(guarded.note).toBeNull();

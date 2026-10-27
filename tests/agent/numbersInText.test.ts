@@ -368,6 +368,16 @@ describe('ungroundedNumbers: the printed numbers of an answer that no cell and n
     expect(ungroundedNumbers('About 6% were cancels.', 'How many?', [6], [])).toEqual([]);
   });
 
+  it('unit: money is never grounded by a count cell: a count of 1 is not one cent shown as $0', () => {
+    // Assert: a group count of 1 does not ground "$0"; a cents cell 1 does
+    expect(
+      ungroundedNumbers('Brooklyn leads with $0 in tips.', 'Where?', [1450], [100, 1]).map(
+        (number) => number.raw,
+      ),
+    ).toEqual(['$0']);
+    expect(ungroundedNumbers('Brooklyn leads with $0 in tips.', 'Where?', [1], [])).toEqual([]);
+  });
+
   it('unit: one invented number is named, the grounded ones are not', () => {
     // Act
     const ungrounded = ungroundedNumbers(

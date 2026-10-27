@@ -16,6 +16,11 @@ import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from './tables.js';
 //   0-based indices for the harness's own check on the answer (PR 3).
 // - aggregate query: SQL using GROUP BY or an aggregate function call. A
 //   text check: it can be dodged, and the driver's grading is the last line.
+// - totals: the whole behind the groups (the sum of the counts, how many
+//   groups, how many thin), carried as cells so the model may state them
+//   without adding rows up in prose (diagnosis step 4). Only where the
+//   rows ARE the whole: a truncated result and a row-level listing whose
+//   count is COUNT(*) OVER () (the same n on every row) carry none.
 
 /** Driver-picked starting values (D5), tuned only on evidence. */
 export const MIN_RUNS_PER_SLICE = 5;
@@ -40,12 +45,24 @@ const AGGREGATE_CALL_PATTERN =
   /\b(?:count|sum|avg|min|max|total|group_concat|string_agg|json_group_array|json_group_object|median|percentile|percentile_cont|percentile_disc)\s*\(/i;
 const GROUP_BY_PATTERN = /\bgroup\s+by\b/i;
 
+/** The whole behind a grouped result, as cells the answer may cite. */
+export interface ResultTotals {
+  /** The sum of the numeric counts over every row. */
+  readonly n_total: number;
+  /** How many rows (groups) the result has. */
+  readonly groups: number;
+  /** How many of them are thin. */
+  readonly thin_groups: number;
+}
+
 export type GuardedResult =
   | (Extract<QueryResult, { ok: true }> & {
       /** Which count column was read; null for a non-aggregate query. */
       readonly countColumn: CountColumn | null;
       /** 0-based indices into rows of the thin groups, ascending. */
       readonly thinRows: readonly number[];
+      /** The totals of an aggregate result; null for a non-aggregate query. */
+      readonly totals: ResultTotals | null;
     })
   | Extract<QueryResult, { ok: false }>
   | { readonly ok: false; readonly kind: 'missing-n'; readonly message: string };
@@ -86,13 +103,36 @@ function joinNotes(notes: readonly (string | null)[]): string | null {
 
 const MISSING_COUNT_MESSAGE = `an aggregate query must return its sample size: COUNT(*) AS ${RUN_COUNT_COLUMN} per group (runs), COUNT(*) AS ${DAY_COUNT_COLUMN} at day grain, or COUNT(*) OVER () AS ${RUN_COUNT_COLUMN} on a row-level query that uses an aggregate or window`;
 
+/** A row-level listing's count, the same on every row: summing it would
+ * multiply it. */
+const WINDOW_COUNT_PATTERN = /\bcount\s*\(\s*\*\s*\)\s*over\s*\(/i;
+
+/** Pure: the totals of an aggregate result read from its count column; a
+ * count that is not a number adds nothing. null without a count column,
+ * and null when the rows are not the whole (`isWhole` false: truncated,
+ * or counted by a window). */
+export function totalsOf(
+  rows: readonly QueryRow[],
+  countColumn: CountColumn | null,
+  thinRows: readonly number[],
+  isWhole = true,
+): ResultTotals | null {
+  if (countColumn === null || !isWhole) return null;
+  const n_total = rows.reduce((sum, row) => {
+    const count = row[countColumn];
+    return typeof count === 'number' ? sum + count : sum;
+  }, 0);
+  return { n_total, groups: rows.length, thin_groups: thinRows.length };
+}
+
 /** Pure: wraps a query result with the sample-size rule. A failed result and
  * a non-aggregate query pass through; an aggregate without its count column
- * is refused; thin groups are marked and the no-ranking note added. */
+ * is refused; thin groups are marked, the no-ranking note added and the
+ * totals carried. */
 export function guardSampleSize(sql: string, result: QueryResult): GuardedResult {
   if (!result.ok) return result;
   if (!isAggregateQuery(sql)) {
-    return { ...result, countColumn: null, thinRows: [] };
+    return { ...result, countColumn: null, thinRows: [], totals: null };
   }
   const countColumn = countColumnOf(result.columns);
   if (countColumn === null) {
@@ -103,5 +143,12 @@ export function guardSampleSize(sql: string, result: QueryResult): GuardedResult
     result.note,
     thinRows.length > 0 ? noRankingNoteFor(countColumn, thinRows, result.rows.length) : null,
   ]);
-  return { ...result, note, countColumn, thinRows };
+  const isWhole = !result.truncated && !WINDOW_COUNT_PATTERN.test(sql);
+  return {
+    ...result,
+    note,
+    countColumn,
+    thinRows,
+    totals: totalsOf(result.rows, countColumn, thinRows, isWhole),
+  };
 }

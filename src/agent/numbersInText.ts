@@ -121,9 +121,13 @@ function isPercent(printed: PrintedNumber): boolean {
   return printed.raw.endsWith('%');
 }
 
+function isMoney(printed: PrintedNumber): boolean {
+  return printed.raw.includes('$');
+}
+
 /** Only money or a decimal figure may be a cents cell shown in dollars. */
 function mayReadAsDollars(printed: PrintedNumber): boolean {
-  return !isPercent(printed) && (printed.raw.includes('$') || printed.decimals > 0);
+  return !isPercent(printed) && (isMoney(printed) || printed.decimals > 0);
 }
 
 /** Whether one cell grounds the printed number: as shown; for money and
@@ -209,7 +213,9 @@ export function ungroundedNumbers(
   const allCells = [...valueCells, ...numericCellsOf(countCells)];
   const claimed = claimedNumbers(answerText, [...cells, ...countCells], givenSpans);
   return claimed.filter((printed) => {
-    const grounding = isPercent(printed) ? valueCells : allCells;
+    // A count never grounds a share, nor money: a count of 1 read as one
+    // cent would ground "$0" on nearly every answer.
+    const grounding = isPercent(printed) || isMoney(printed) ? valueCells : allCells;
     return (
       !questionValues.has(printed.value) && !grounding.some((cell) => matchesCell(printed, cell))
     );

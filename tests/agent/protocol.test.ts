@@ -16,7 +16,7 @@ import {
 } from '../../src/llm/adapter.js';
 import { buildDataset } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
-import type { GuardedResult } from '../../src/agent/sampleSize.js';
+import { totalsOf, type GuardedResult } from '../../src/agent/sampleSize.js';
 import {
   ANSWER_TOOL,
   buildRetryFeedback,
@@ -99,7 +99,16 @@ function okGuarded(
   thinRows: readonly number[] = [],
   columns: readonly string[] = Object.keys(rows[0] ?? {}),
 ): GuardedResult {
-  return { ok: true, columns, rows, truncated: false, note: null, countColumn, thinRows };
+  return {
+    ok: true,
+    columns,
+    rows,
+    truncated: false,
+    note: null,
+    countColumn,
+    thinRows,
+    totals: totalsOf(rows, countColumn, thinRows),
+  };
 }
 
 function executed(id: string, result: GuardedResult, sql = ZONE_SQL): ExecutedQuery {
@@ -818,6 +827,138 @@ describe('checkAnswer: trust solid is judged on the rows the answer uses (his de
   });
 });
 
+describe('checkAnswer: the totals behind a grouped result are cells (diagnosis step 4)', () => {
+  // The snapshot-3 replay refused "179" (the runs behind a by-zone table),
+  // "33" (its groups) and "0" (the duration > 0 filter): wholes the model
+  // can read off the result it cites but no row carries. The guard's
+  // totals and the declared rule constants ground them.
+  const byZone = executed(
+    'q1',
+    okGuarded(
+      [
+        { dropoff_zone: 'Brooklyn', n: 100, avg_cents: 1450 },
+        { dropoff_zone: 'Jamaica', n: 75, avg_cents: 1300 },
+        { dropoff_zone: 'Astoria', n: 4, avg_cents: 1900 },
+      ],
+      'n',
+      [2],
+    ),
+  );
+
+  it('accepts the sum of the counts (n_total) as a count the answer may state', () => {
+    const check = checkAnswerFor(
+      answerOf({
+        answer: 'Brooklyn, over 179 completed runs across the zones.',
+        evidence: ['q1'],
+      }),
+      [byZone],
+    );
+
+    expect(check.ok).toBe(true);
+  });
+
+  it('accepts the group count and the thin-group count the same way', () => {
+    const check = checkAnswerFor(
+      answerOf({
+        answer: 'Brooklyn leads; 3 zones in all, 1 of them too thin to rank.',
+        evidence: ['q1'],
+      }),
+      [byZone],
+    );
+
+    expect(check.ok).toBe(true);
+  });
+
+  /** One thick group: totals n_total 100, groups 1, thin_groups 0. */
+  const noThin = executed(
+    'q1',
+    okGuarded([{ dropoff_zone: 'Brooklyn', n: 100, avg_cents: 1450 }], 'n'),
+  );
+
+  it('a zero thin-group count grounds nothing: $0 in tips is not a cell', () => {
+    const check = checkAnswerFor(
+      answerOf({ answer: 'Brooklyn leads with $0 in tips.', evidence: ['q1'] }),
+      [noThin],
+    );
+
+    expect(check.ok).toBe(false);
+    expect(hasProblem(problemsOf(check), '"$0"')).toBe(true);
+  });
+
+  it('a total is a count, so it never grounds a percentage', () => {
+    const check = checkAnswerFor(
+      answerOf({ answer: 'Brooklyn takes 179% of the runs.', evidence: ['q1'] }),
+      [byZone],
+    );
+
+    expect(check.ok).toBe(false);
+    expect(hasProblem(problemsOf(check), '179%')).toBe(true);
+  });
+
+  it('a total is not grounded by an uncited result, nor by a non-aggregate one', () => {
+    const listing = executed(
+      'q2',
+      okGuarded([{ run_id: 1 }, { run_id: 2 }], null),
+      'SELECT run_id FROM runs',
+    );
+
+    const uncited = checkAnswerFor(answerOf({ answer: 'Over 179 runs.', evidence: ['q2'] }), [
+      byZone,
+      listing,
+    ]);
+
+    expect(uncited.ok).toBe(false);
+    expect(hasProblem(problemsOf(uncited), '"179"')).toBe(true);
+  });
+
+  it.each([
+    ['the run minimum', 'Thin means under 5 runs in the slice.'],
+    ['the day minimum', 'A weekday with under 3 days is reported, never ranked.'],
+    ['the completed filter', 'Only completed runs with duration_min > 0 count.'],
+    ['the completed filter, spelled duration', 'Only runs with duration > 0 count.'],
+    ['the break cutoff', 'Gaps over 60 minutes are breaks and are left out.'],
+  ])('accepts %s, a rule constant the prompt hands the model, without a cell', (_, text) => {
+    const check = checkAnswerFor(answerOf({ answer: `Brooklyn. ${text}`, evidence: ['q1'] }), [
+      byZone,
+    ]);
+
+    expect(check.ok).toBe(true);
+  });
+
+  it('the rule constant is bound to its unit: a bare 5, and 5 days (the run minimum with the day unit), still need a cell', () => {
+    const check = checkAnswerFor(
+      answerOf({ answer: 'Brooklyn, by 5 over 5 days.', evidence: ['q1'] }),
+      [byZone],
+    );
+
+    expect(check.ok).toBe(false);
+    expect(hasProblem(problemsOf(check), '"5"')).toBe(true);
+  });
+
+  it('the thin minimums are given in the answer only: "3 days" in the sample size is a sample size and needs a cell', () => {
+    const check = checkAnswerFor(
+      answerOf({ answer: 'Brooklyn.', sampleSize: '3 days', evidence: ['q1'] }),
+      [noThin],
+    );
+
+    expect(check.ok).toBe(false);
+    expect(hasProblem(problemsOf(check), 'sample size', '"3"')).toBe(true);
+  });
+
+  it('the break cutoff and the completed filter are given in the sample size too', () => {
+    const check = checkAnswerFor(
+      answerOf({
+        answer: 'Brooklyn.',
+        sampleSize: 'completed runs with duration_min > 0; gaps over 60 minutes left out',
+        evidence: ['q1'],
+      }),
+      [byZone],
+    );
+
+    expect(check.ok).toBe(true);
+  });
+});
+
 describe('buildRetryFeedback and renderToolResult', () => {
   it('feedback lists every problem and restates both tools', () => {
     // Arrange
@@ -848,7 +989,16 @@ describe('buildRetryFeedback and renderToolResult', () => {
       note: null,
       countColumn: 'n',
       thinRowPositions: [2],
+      totals: { n_total: 19, groups: 2, thin_groups: 1 },
     });
+  });
+
+  it('renders a non-aggregate result with null totals', () => {
+    const listing = executed('q3', okGuarded([{ run_id: 1 }], null), 'SELECT run_id FROM runs');
+
+    const rendered: unknown = JSON.parse(renderToolResult(listing));
+
+    expect(rendered).toMatchObject({ id: 'q3', countColumn: null, totals: null });
   });
 
   it('renders a failed result as JSON with its id, kind and message', () => {

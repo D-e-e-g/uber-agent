@@ -9,7 +9,7 @@ import {
   type PrintedNumber,
 } from './numbersInText.js';
 import type { QueryRow, SqlValue } from './queryDb.js';
-import type { GuardedResult } from './sampleSize.js';
+import { MIN_DAYS_PER_SLICE, MIN_RUNS_PER_SLICE, type GuardedResult } from './sampleSize.js';
 import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from './tables.js';
 import { BREAK_GAP_MIN } from './waitRule.js';
 
@@ -46,12 +46,18 @@ import { BREAK_GAP_MIN } from './waitRule.js';
 //   count the model made by counting rows, a rate it rounded, a share it
 //   computed: refused, with the numbers named, so the model queries the
 //   figure and cites it, or leaves it out (his ruling of 2026-10-19: the
-//   prompt rule alone held on about half the passes). The one number the
-//   rules themselves hand the model, the wait rule's break cutoff, is
-//   given with its unit ("60 minutes"): naming the cutoff is not a claim
-//   about the data (the fourth snapshot pass refused Q8 three times over
-//   it), while a bare 60 ($60 an hour, 60 runs) still is. The thin
-//   thresholds are not given: the prompt keeps them out of the answer.
+//   prompt rule alone held on about half the passes). The numbers the
+//   rules themselves hand the model are given, each bound to its unit
+//   (GIVEN_SPANS, diagnosis step 4): the wait rule's break cutoff ("60
+//   minutes") and the completed filter ("duration_min > 0") in the answer
+//   and the sample size, the two thin minimums ("5 runs", "3 days") in the
+//   answer only, since in the sample size they read as a sample size.
+//   Naming a rule is not a claim about the data, while a bare 60 ($60 an
+//   hour, 60 runs) still is. The prompt still steers the thresholds into
+//   caveats; the gate only stops refusing them. The totals the guard reads
+//   off an aggregate result (n_total, groups, and thin_groups when any) are
+//   cells too, so the whole behind a grouped table need not be added up
+//   in prose.
 // - ranked entry: `{ group, n }`. The group is the value of the FIRST column
 //   that is not the count column in some row of a cited result, and n is
 //   that row's count (driver ruling 2026-10-10). A row the guard marked
@@ -296,43 +302,92 @@ const COUNT_COLUMNS: ReadonlySet<string> = new Set([RUN_COUNT_COLUMN, DAY_COUNT_
 
 export interface CitedCells {
   readonly values: readonly SqlValue[];
-  /** The count columns (n, n_days) apart, so a percentage is never grounded
+  /** The count columns (n, n_days) and the totals of an aggregate result
+   * (n_total, groups, thin_groups) apart, so a percentage is never grounded
    * by a count. */
   readonly counts: readonly SqlValue[];
 }
 
-/** The cells of the cited results that ran and succeeded. */
+/** The cells of the cited results that ran and succeeded: every row's
+ * cells, and the totals the guard read off an aggregate result. */
 export function citedCellsOf(
   answer: AnswerEnvelope,
   executed: readonly ExecutedQuery[],
 ): CitedCells {
-  const entries = executed
+  const results = executed
     .filter((query) => answer.evidence.includes(query.id))
-    .flatMap((query) => (query.result.ok ? query.result.rows : []))
-    .flatMap((row) => Object.entries(row));
+    .flatMap((query) => (query.result.ok ? [query.result] : []));
+  const entries = results.flatMap((result) => result.rows).flatMap((row) => Object.entries(row));
+  // A zero thin count is never something an answer needs to state, and
+  // would ground a bare 0 ($0 in tips) on nearly every answer.
+  const totals = results.flatMap((result) =>
+    result.totals === null
+      ? []
+      : [
+          result.totals.n_total,
+          result.totals.groups,
+          ...(result.totals.thin_groups > 0 ? [result.totals.thin_groups] : []),
+        ],
+  );
   return {
     values: entries.filter(([column]) => !COUNT_COLUMNS.has(column)).map(([, value]) => value),
-    counts: entries.filter(([column]) => COUNT_COLUMNS.has(column)).map(([, value]) => value),
+    counts: [
+      ...entries.filter(([column]) => COUNT_COLUMNS.has(column)).map(([, value]) => value),
+      ...totals,
+    ],
   };
 }
 
-/** The rule constants the system prompt hands the model, bound to their
- * unit, so an answer may name them without a cell: the wait rule's break
- * cutoff in minutes. */
-const GIVEN_SPANS: readonly RegExp[] = [
-  new RegExp(String.raw`\b${String(BREAK_GAP_MIN)}[\s-]?(?:min|mins|minutes?)\b`, 'gi'),
+/** A rule constant with its unit, as a pattern over the answer text; a
+ * decimal tail (5.5 runs) is not the constant. */
+function givenSpan(constant: number, units: string): RegExp {
+  return new RegExp(String.raw`\b${String(constant)}(?![.,]?\d)[\s-]?(?:${units})\b`, 'gi');
+}
+
+type AnswerField = 'answer' | 'sample size';
+
+interface GivenSpan {
+  readonly pattern: RegExp;
+  /** The fields the constant is given in. */
+  readonly fields: readonly AnswerField[];
+}
+
+const BOTH_FIELDS: readonly AnswerField[] = ['answer', 'sample size'];
+const ANSWER_ONLY: readonly AnswerField[] = ['answer'];
+
+/** The rule constants the system prompt hands the model, each bound to its
+ * unit, so naming one needs no cell: the wait rule's break cutoff in
+ * minutes and the completed filter's zero-minute floor, in either field;
+ * the two thin minimums in the answer only, because "5 runs" or "3 days"
+ * in the sample size reads as a sample size. The one declared list
+ * (diagnosis step 4). */
+const GIVEN_SPANS: readonly GivenSpan[] = [
+  { pattern: givenSpan(BREAK_GAP_MIN, 'min|mins|minutes?'), fields: BOTH_FIELDS },
+  { pattern: /\bduration(?:_min)?\s*>\s*0(?![.,]?\d)\b/gi, fields: BOTH_FIELDS },
+  { pattern: givenSpan(MIN_RUNS_PER_SLICE, 'runs?'), fields: ANSWER_ONLY },
+  { pattern: givenSpan(MIN_DAYS_PER_SLICE, 'days?'), fields: ANSWER_ONLY },
 ];
+
+function givenSpansOf(field: AnswerField): readonly RegExp[] {
+  return GIVEN_SPANS.filter((span) => span.fields.includes(field)).map((span) => span.pattern);
+}
 
 /** The numbers of one field (the answer text, or the sample size the
  * driver reads on the trust line) that no cited cell carries and the
  * question does not print, as one problem naming them; [] when none. */
 function ungroundedProblemOf(
-  field: 'answer' | 'sample size',
+  field: AnswerField,
   text: string,
   questionText: string,
   cells: CitedCells,
 ): string[] {
-  const ungrounded = ungroundedNumbers(text, questionText, cells.values, cells.counts, GIVEN_SPANS);
+  const ungrounded = ungroundedNumbers(
+    text,
+    questionText,
+    cells.values,
+    cells.counts,
+    givenSpansOf(field),
+  );
   const named = [...new Set(ungrounded.map((number) => `"${quoteModelText(number.raw)}"`))];
   if (named.length === 0) return [];
   const pronoun = named.length === 1 ? 'it' : 'them';
@@ -441,7 +496,11 @@ export function usedRowsOf(
   executed: readonly ExecutedQuery[],
 ): readonly UsedRow[] {
   const cells = citedCellsOf(answer, executed);
-  const printed = claimedNumbers(answer.answer, [...cells.values, ...cells.counts], GIVEN_SPANS);
+  const printed = claimedNumbers(
+    answer.answer,
+    [...cells.values, ...cells.counts],
+    givenSpansOf('answer'),
+  );
   return citedOkOf(answer, executed).flatMap((query) =>
     query.result.rows.flatMap((row, index) =>
       isRowPrinted(row, printed) || isRowRanked(row, query.result, answer.ranked)
@@ -535,5 +594,6 @@ export function renderToolResult(query: ExecutedQuery): string {
     countColumn: result.countColumn,
     groupColumn: groupColumnOf(result),
     thinRowPositions: result.thinRows.map((index) => index + 1),
+    totals: result.totals,
   });
 }
