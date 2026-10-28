@@ -8,6 +8,7 @@ import {
   ungroundedNumbers,
   type PrintedNumber,
 } from './numbersInText.js';
+import { NOT_CAPTURED_IDS, notCapturedOf } from './notCaptured.js';
 import type { QueryRow, SqlValue } from './queryDb.js';
 import { MIN_DAYS_PER_SLICE, MIN_RUNS_PER_SLICE, type GuardedResult } from './sampleSize.js';
 import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from './tables.js';
@@ -27,6 +28,8 @@ import { BREAK_GAP_MIN } from './waitRule.js';
 //   failure, goes back as the tool's result.
 // - answer tool: `answer({...})`, the envelope for the driver: the text plus
 //   the fields the harness enforces: a sample-size statement, a trust word,
+//   the missing measurement (the id of a never-captured measurement from
+//   notCaptured.ts, exactly when the word is not-in-data; null otherwise),
 //   a caveats list, the ids of the queries it rests on (evidence), and the
 //   groups it ranks. Its input schema is strict, so a schema-valid answer
 //   still passes every check below: the schema cannot see the rows.
@@ -65,10 +68,11 @@ import { BREAK_GAP_MIN } from './waitRule.js';
 // - trust word: the answer's one-word honesty tag (M5 D3), one of four:
 //   solid (the rows the answer uses are thick), thin (some cited rows are
 //   thin, reported not ranked), too-thin (no claim; the data cannot carry
-//   it yet), not-in-data (the measurement was never captured; the answer
-//   names it). The loop enforces the solid rule below; whether the other
-//   words are honest against the cited rows is the capability report's
-//   check, so that check can fail (M5 D2).
+//   it yet), not-in-data (the measurement was never captured; `missing`
+//   names it by id, graded as a field, never as prose: his order of
+//   2026-10-27). The loop enforces the solid rule and the missing rule
+//   below; whether the other words are honest against the cited rows is
+//   the capability report's check, so that check can fail (M5 D2).
 // - used row: a row of a cited result that the answer rests on: a non-count
 //   cell of it matches a figure the answer text prints (read the way the
 //   numbers rule reads it: the results' own labels and the rule constants
@@ -107,11 +111,15 @@ const RankedEntrySchema = z.object({
 export const TRUST_WORDS = ['solid', 'thin', 'too-thin', 'not-in-data'] as const;
 export type Trust = (typeof TRUST_WORDS)[number];
 
+/** The never-captured measurement an answer names, by id, or null. */
+const MissingSchema = z.enum(NOT_CAPTURED_IDS).nullable();
+
 const AnswerEnvelopeSchema = z.object({
   action: z.literal('answer'),
   answer: nonemptyText,
   sampleSize: nonemptyText,
   trust: z.enum(TRUST_WORDS),
+  missing: MissingSchema,
   caveats: z.array(z.string()),
   evidence: z.array(z.string()),
   ranked: z.array(RankedEntrySchema),
@@ -179,8 +187,7 @@ export function queryToolOf(maxQueries: number, maxResultRows: number): ToolSpec
 
 export const ANSWER_TOOL: ToolSpec = {
   name: ANSWER_TOOL_NAME,
-  description:
-    "Deliver the answer to the driver. answer: one to three plain sentences. sampleSize: how many runs or days the answer rests on. trust: solid | thin | too-thin | not-in-data. caveats: each caveat as one entry. evidence: the id of every query of THIS question the answer rests on (e.g. q1). ranked: the groups you call best, worst, or in order, in rank order, each as {group, n} read from a cited result (group is the value of the first non-count column exactly as shown, numbers unquoted, null for NULL; n is that row's n or n_days); empty when you rank nothing.",
+  description: `Deliver the answer to the driver. answer: one to three plain sentences. sampleSize: how many runs or days the answer rests on. trust: solid | thin | too-thin | not-in-data. missing: the id of the never-captured measurement the question needs (${NOT_CAPTURED_IDS.join(' | ')}), set exactly when trust is not-in-data, null otherwise. caveats: each caveat as one entry. evidence: the id of every query of THIS question the answer rests on (e.g. q1). ranked: the groups you call best, worst, or in order, in rank order, each as {group, n} read from a cited result (group is the value of the first non-count column exactly as shown, numbers unquoted, null for NULL; n is that row's n or n_days); empty when you rank nothing.`,
   inputSchema: toolInputSchemaOf(AnswerInputSchema),
 };
 
@@ -188,7 +195,7 @@ export const ANSWER_TOOL: ToolSpec = {
  * feedback restates it). */
 export const TOOL_CONTRACT = [
   `Reply with exactly one tool call: ${QUERY_TOOL_NAME} to run one SELECT, or ${ANSWER_TOOL_NAME} to answer. A reply with no tool call is not accepted, whatever it says.`,
-  'trust is one word about how far the data carries the answer: solid when every row your answer uses (a row whose figure you print, or whose group you rank; a count n or n_days is not such a figure) is thick, so a thin row you neither print nor rank does not stop solid, but when you print no figure and rank nothing every cited row must be thick; thin when any cited result has a thin row (report it, never rank it); too-thin when the data cannot carry the claim yet (a cited result is empty, or the rows are too few for the claim), so you make none; not-in-data when the measurement the question needs was never captured, in which case name that measurement in the answer and cite nothing if no query bears on it. Every other answer comes after at least one query: an answer citing nothing when no query ran this turn is refused, and you are sent to query first.',
+  `trust is one word about how far the data carries the answer: solid when every row your answer uses (a row whose figure you print, or whose group you rank; a count n or n_days is not such a figure) is thick, so a thin row you neither print nor rank does not stop solid, but when you print no figure and rank nothing every cited row must be thick; thin when any cited result has a thin row (report it, never rank it); too-thin when the data cannot carry the claim yet (a cited result is empty, or the rows are too few for the claim), so you make none; not-in-data when the measurement the question needs was never captured, in which case set missing to its id (${NOT_CAPTURED_IDS.join(', ')}), name it in the answer, and cite nothing if no query bears on it; missing is null under every other word. Every other answer comes after at least one query: an answer citing nothing when no query ran this turn is refused, and you are sent to query first.`,
   'Every number in the answer and the sample size must be a cell of a cited result or a number the question printed; a group the tool marked thin may be reported but never ranked.',
 ].join(' ');
 
@@ -285,6 +292,23 @@ function noQueryProblems(answer: AnswerEnvelope, executed: readonly ExecutedQuer
   return [
     'no query was run this turn and the answer cites none: query first, then answer citing the query (only a not-in-data answer, naming the measurement that was never captured, may cite nothing)',
   ];
+}
+
+/** The missing field and the trust word name the same thing: a never-captured
+ * measurement is named by id exactly when the word is not-in-data. Shared
+ * by the turn and the eval's trust check, like the solid rule. */
+export function missingProblems(answer: AnswerEnvelope): string[] {
+  if (answer.trust === 'not-in-data' && answer.missing === null) {
+    return [
+      `trust not-in-data needs missing: the id of the measurement that was never captured, one of ${NOT_CAPTURED_IDS.join(', ')}`,
+    ];
+  }
+  if (answer.trust !== 'not-in-data' && answer.missing !== null) {
+    return [
+      `missing names ${answer.missing} but trust is ${answer.trust}: a never-captured measurement makes the trust word not-in-data; otherwise leave missing null`,
+    ];
+  }
+  return [];
 }
 
 function evidenceProblems(answer: AnswerEnvelope, executed: readonly ExecutedQuery[]): string[] {
@@ -551,7 +575,8 @@ export function solidRowProblems(
 }
 
 /** The harness's checks on an answer: a query ran before an answer citing
- * nothing (not-in-data apart); every cited query ran this turn and
+ * nothing (not-in-data apart); missing and the trust word agree; every
+ * cited query ran this turn and
  * succeeded; every number in the answer is a cited cell or in the
  * question; solid rests on the rows the answer uses; every ranked group is
  * a thick row of a cited result. */
@@ -562,12 +587,26 @@ export function checkAnswer(
 ): AnswerCheck {
   const problems = [
     ...noQueryProblems(answer, executed),
+    ...missingProblems(answer),
     ...evidenceProblems(answer, executed),
     ...numberProblems(answer, executed, questionText),
     ...solidRowProblems(answer, executed),
     ...rankedProblems(answer, executed),
   ];
   return problems.length === 0 ? { ok: true } : { ok: false, problems };
+}
+
+// --- the trust line ---
+
+/** The trust line the driver reads under every answer, and the line naming
+ * what is not in the data when the answer rests on nothing captured. The
+ * chat, the session history and the eval transcript print these, so the
+ * line is rendered once. */
+export function renderTrustLines(answer: AnswerEnvelope): readonly string[] {
+  return [
+    `Trust: ${answer.trust} - ${stripControlCharacters(answer.sampleSize)}`,
+    ...(answer.missing === null ? [] : [`Not in the data: ${notCapturedOf(answer.missing).name}`]),
+  ];
 }
 
 // --- text sent back to the model ---

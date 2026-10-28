@@ -13,6 +13,7 @@ import {
 import {
   MAX_QUERIES_PER_TURN,
   isUngrounded,
+  renderTrustLines,
   stripControlCharacters,
   type ExecutedQuery,
   type Trust,
@@ -663,7 +664,7 @@ function outcomeDetailsOf(run: QuestionRun, outcome: TurnOutcome): string[] {
   return [
     callsLineOf(run, outcome),
     queriesLineOf(outcome.queries.length),
-    `Trust: ${outcome.answer.trust} - ${stripControlCharacters(outcome.answer.sampleSize)}`,
+    ...renderTrustLines(outcome.answer),
     '',
     '#### Queries',
     '',

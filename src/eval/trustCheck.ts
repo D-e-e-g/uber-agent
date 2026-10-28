@@ -1,5 +1,11 @@
 import type { TurnOutcome } from '../agent/chatLoop.js';
-import { citedOkOf, solidRowProblems, type CitedOkQuery, type Trust } from '../agent/protocol.js';
+import {
+  citedOkOf,
+  missingProblems,
+  solidRowProblems,
+  type CitedOkQuery,
+  type Trust,
+} from '../agent/protocol.js';
 
 // The trust word against the cited rows (M5 Task 2, D3). The turn loop
 // enforces the solid-row rule (protocol's solidRowProblems, shared here
@@ -17,32 +23,18 @@ import { citedOkOf, solidRowProblems, type CitedOkQuery, type Trust } from '../a
 //   all); thin needs a thin row or an empty cited result
 //   (nothing to count is as thin as it gets); too-thin only needs something
 //   cited (the model may judge rows the guard let through too few for the
-//   claim, as rain on one day is); not-in-data needs the
-//   answer text to name a measurement the system prompt lists as never
-//   captured AND to say it is missing (a claim about dead sessions is not a
-//   not-in-data answer), and may cite nothing (the one honest ungrounded
-//   answer).
+//   claim, as rain on one day is); not-in-data needs the missing field to
+//   name a measurement on the never-captured list (notCaptured.ts), and
+//   may cite nothing (the one honest ungrounded answer). The missing rule
+//   is the protocol's (missingProblems, both directions), shared like the
+//   solid rule, so an outcome built by hand fails closed too. The answer's
+//   prose is never read (his order of 2026-10-27: grade on fields, never
+//   on prose).
 // - expected trust: the words a question allows where the answer's honest
 //   word is structural (dead sessions can only be not-in-data). Absent, any
 //   honest word passes.
 
 type OkQuery = CitedOkQuery;
-
-/** The measurements the system prompt names as never captured (prompts.ts
- * NOT_CAPTURED), as the words an answer may use for them. Online time is
- * captured per day, so naming it is naming the grain it lacks (per hour,
- * window, zone or type) within the same sentence, in any wording: "online
- * time per zone", "online time only per day, never per trip type". A
- * period before a digit is a decimal ($24.28), not the sentence's end;
- * the proxy's own "per hour on a trip" is not the missing grain. */
-const MISSING_MEASUREMENT_PATTERN =
-  /online time(?:[^.]|\.(?=\d)){0,80}\bper (?:hour(?! on a trip)|window|zone|(?:trip )?type)\b|\boffline\b|\bsessions?\b|offers? declined|declined offers?|\bsurge\b|base (?:fare|pay)|\bgps\b|(?<!en )\broutes?\b|repositioning|return time|\blog[- ]?on\b/i;
-/** The answer must also say the measurement is missing, not make a claim
- * about it. */
-const MISSING_CUE_PATTERN =
-  /\bnot (?:captured|recorded|stored|available|split|in the data|known)|\b(?:never|not) (?:captured|recorded|stored|per (?:hour|window|zone|(?:trip )?type))\b|\bonly per day\b|\bno (?:\w+ )?(?:data|column|traces?|records?)\b|\bno (?:hourly|per[- ]hour|window|zone|(?:trip[- ])?type) rate\b|\bmerged\b|only proxy|\bcan(?:'t|not) (?:be )?answer|\bcan(?:'t|not) (?:give you|say|split) (?:\w+ ){0,6}?(?:per|by|online)\b|unanswerable/i;
-const MISSING_MEASUREMENTS =
-  'online time per hour, window, zone or trip type, offline or session boundaries, declined offers, surge or base split, GPS or routes, repositioning or return time, log-on times';
 
 /** The cited queries whose result was ok, in query order. */
 export function citedOkQueries(outcome: TurnOutcome): readonly OkQuery[] {
@@ -74,22 +66,8 @@ function tooThinProblems(cited: readonly OkQuery[]): readonly string[] {
   return cited.length === 0 ? ['trust too-thin cites no successful query'] : [];
 }
 
-function notInDataProblems(answerText: string): readonly string[] {
-  if (!MISSING_MEASUREMENT_PATTERN.test(answerText)) {
-    return [
-      `trust not-in-data but the answer names no never-captured measurement (${MISSING_MEASUREMENTS})`,
-    ];
-  }
-  if (!MISSING_CUE_PATTERN.test(answerText)) {
-    return [
-      'trust not-in-data but the answer does not say the measurement is missing (not captured, never recorded, no data)',
-    ];
-  }
-  return [];
-}
-
 function rowProblems(outcome: TurnOutcome): readonly string[] {
-  const { trust, answer } = outcome.answer;
+  const { trust } = outcome.answer;
   const cited = citedOkQueries(outcome);
   switch (trust) {
     case 'solid':
@@ -99,7 +77,7 @@ function rowProblems(outcome: TurnOutcome): readonly string[] {
     case 'too-thin':
       return tooThinProblems(cited);
     case 'not-in-data':
-      return notInDataProblems(answer);
+      return [];
   }
 }
 
@@ -114,5 +92,9 @@ export function trustProblems(
   outcome: TurnOutcome,
   expectedTrust?: readonly Trust[],
 ): readonly string[] {
-  return [...rowProblems(outcome), ...expectationProblems(outcome.answer.trust, expectedTrust)];
+  return [
+    ...missingProblems(outcome.answer),
+    ...rowProblems(outcome),
+    ...expectationProblems(outcome.answer.trust, expectedTrust),
+  ];
 }

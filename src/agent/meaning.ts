@@ -1,4 +1,5 @@
 import { DAY_START_MIN, MINUTES_PER_DAY, MINUTES_PER_HOUR } from '../dayBoundary.js';
+import { NOT_CAPTURED } from './notCaptured.js';
 import { MIN_DAYS_PER_SLICE, MIN_RUNS_PER_SLICE } from './sampleSize.js';
 import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from './tables.js';
 import { BREAK_GAP_MIN, WAIT_MIN_SQL, WAIT_ROWS_SQL } from './waitRule.js';
@@ -306,25 +307,16 @@ const ZONES: ColumnEntry = {
   limits: `always say the quality when zones are compared; NULL is a dropoff the app did not print, a group of its own; ${THIN_TRIPS}`,
 };
 
+/** Generated from the one not-captured list, so the glossary and the
+ * prompt's rule name the same measurements by the same ids. */
 const NOT_IN_DATA: NotInDataEntry = {
   kind: 'not-in-data',
   name: 'not captured',
-  words: [
-    'surge',
-    'boost',
-    'base vs surge',
-    'declined offers',
-    'offers I skipped',
-    'log on',
-    'log off',
-    'sessions',
-    'online time per hour or zone',
-  ],
-  meaning:
-    'never captured: the surge or base split of a payout; offers declined; log-on and log-off times and the sessions within a day; online time per window or zone (only per day)',
+  words: NOT_CAPTURED.flatMap((measurement) => measurement.words),
+  meaning: `never captured: ${NOT_CAPTURED.map((measurement) => `${measurement.name} (missing: ${measurement.id})`).join('; ')}`,
   source: 'a rule',
   limits:
-    'the trust word is not-in-data, the answer names the measurement first; a proxy may follow, named as a proxy; promotions are not surge',
+    'the trust word is not-in-data with missing set to the id, the answer names the measurement first; a proxy may follow, named as a proxy; promotions are not surge',
 };
 
 /** Every entry, in glossary order: the views first, their measures beside

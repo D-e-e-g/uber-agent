@@ -1,4 +1,5 @@
 import { glossaryTextOf, MEANING_ENTRIES } from './meaning.js';
+import { NOT_CAPTURED, notCapturedTextOf } from './notCaptured.js';
 import { MAX_QUERIES_PER_TURN, TOOL_CONTRACT } from './protocol.js';
 import { MAX_RESULT_ROWS } from './queryDb.js';
 import { MIN_DAYS_PER_SLICE, MIN_RUNS_PER_SLICE } from './sampleSize.js';
@@ -11,8 +12,9 @@ import { BREAK_GAP_MIN, WAIT_MIN_SQL, WAIT_ROWS_SQL } from './waitRule.js';
 // from his own rows, in his words: the generated schema and the generated
 // glossary (meaning.ts: his words, one SQL each), his offer choice,
 // the oracle's answer shape, the grain rule, the sample-size discipline,
-// what goes in caveats, what was never captured, the zone and rain
-// caveats, and the tool contract. No unit tests pin this text; the
+// what goes in caveats, what was never captured (generated from the one
+// list in notCaptured.ts), the zone and rain caveats, and the tool
+// contract. No unit tests pin this text; the
 // paid capability runs are its bar (plan D11) beyond the schema-parity
 // check, and the schema section is generated from the same declaration as
 // the database (tables.ts), so it cannot drift. The two tools themselves
@@ -75,10 +77,7 @@ const CAVEATS_RULE = [
   'When asked for one change to try next week: the answer states one testable change; the evidence for it and the evidence against it are stated in the answer in one sentence each, and the change is never a prediction, so its trust word is too-thin (or thin, only when a cited result has a thin row), never solid.',
 ].join('\n');
 
-const NOT_CAPTURED = [
-  'Not captured, so never claim it: online time per hour or per zone (only per day); the surge or base split of a payout; GPS traces and routes; offers declined; session boundaries within a day, so when he logged on and off, how many sessions a day had and which of them earned nothing (the app merges a whole day into one list; dead_min per day is real, but where it fell is not: gap_to_next_min is the only proxy for dead time between runs); the drive back toward a busy area after a dropoff (repositioning, return time: not captured; the wait for the next offer after a dropoff IS captured, as gap_to_next_min under the wait rule, so a question about where he waits longest is answerable).',
-  'When the question asks for one of these measurements, the trust word is not-in-data and the answer says first that it was never captured, naming it; a proxy (a zero-run day, a cancel, gap_to_next_min) may follow, named as a proxy, but never stands in for the measurement as if it answered the question. The trust word rates the question asked, so with a proxy the sample size says what the proxy rests on ("online time per type was never captured; the stand-in rests on N Shop and pay trips", N being your cited count cell), never a bare count that reads as if the question were answered.',
-].join('\n');
+const NOT_CAPTURED_RULE = notCapturedTextOf(NOT_CAPTURED);
 
 const ZONE_CAVEATS = [
   'Zones. dropoff_zone is where a run ENDED, read from the dropoff address; it is not where the driver waited or picked up. pickup_zone exists only where the app printed a pickup address (most cancels) and is sparse.',
@@ -102,7 +101,7 @@ export function buildSystemPrompt(): string {
     WAIT_RULE,
     SAMPLE_SIZE_RULE,
     CAVEATS_RULE,
-    NOT_CAPTURED,
+    NOT_CAPTURED_RULE,
     ZONE_CAVEATS,
     RAIN_CAVEATS,
     `Reply format. ${TOOL_CONTRACT}`,

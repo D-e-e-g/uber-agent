@@ -67,6 +67,7 @@ const BASE_ANSWER: AnswerEnvelope = {
   action: 'answer',
   answer: 'Brooklyn is where your runs end most often.',
   trust: 'thin',
+  missing: null,
   sampleSize: 'the cited runs',
   caveats: ['one week'],
   evidence: [],
@@ -341,7 +342,10 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
 
   it('accepts a not-in-data answer that cites nothing before any query ran: the one honest ungrounded answer', () => {
     // Act
-    const check = checkAnswerFor(answerOf({ trust: 'not-in-data', evidence: [] }), []);
+    const check = checkAnswerFor(
+      answerOf({ trust: 'not-in-data', missing: 'sessions', evidence: [] }),
+      [],
+    );
 
     // Assert
     expect(check).toEqual({ ok: true });
@@ -440,11 +444,61 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
     expect(check).toEqual({ ok: true });
   });
 
+  it('refuses a not-in-data answer whose missing field is null: the measurement is named by id, not in prose (his order of 2026-10-27)', () => {
+    // Act
+    const check = checkAnswerFor(
+      answerOf({
+        trust: 'not-in-data',
+        missing: null,
+        evidence: [],
+        answer: 'Sessions within a day are not captured.',
+      }),
+      [],
+    );
+
+    // Assert
+    expect(check.ok).toBe(false);
+    const problems = problemsOf(check);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/\bmissing\b/);
+    expect(problems[0]).toContain('sessions');
+  });
+
+  it('refuses a missing measurement under any trust word but not-in-data', () => {
+    // Act
+    const check = checkAnswerFor(answerOf({ trust: 'thin', missing: 'routes', evidence: ['q1'] }), [
+      ZONE_Q1,
+    ]);
+
+    // Assert
+    expect(check.ok).toBe(false);
+    const problems = problemsOf(check);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/\bmissing\b/);
+    expect(problems[0]).toMatch(/not-in-data/);
+  });
+
+  it('the answer tool refuses an id off the not-captured list, naming the field', () => {
+    // Act
+    const { action: _action, ...input } = answerOf({ trust: 'not-in-data', evidence: [] });
+    const read = readToolCall({
+      id: 'call_1',
+      name: 'answer',
+      input: { ...input, missing: 'weather' },
+    });
+
+    // Assert
+    expect(read.ok).toBe(false);
+    if (read.ok) throw new Error('unreachable');
+    expect(read.problems.join('\n')).toMatch(/missing/);
+  });
+
   it('a number-free not-in-data answer is accepted with no cells at all', () => {
     // Act
     const check = checkAnswerFor(
       answerOf({
         trust: 'not-in-data',
+        missing: 'sessions',
         evidence: [],
         answer: 'The app never records when you log on.',
       }),

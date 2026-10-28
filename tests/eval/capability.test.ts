@@ -94,6 +94,7 @@ const BASE_ANSWER: AnswerEnvelope = {
   action: 'answer',
   answer: 'Brooklyn (borough-wide) wins.',
   trust: 'solid',
+  missing: null,
   sampleSize: 'every completed run',
   caveats: ['one week of data'],
   evidence: ['q1'],
@@ -414,7 +415,12 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
     const question = CAPABILITY_QUESTIONS.find((candidate) => candidate.evalOnly);
     if (question === undefined) throw new Error('no trick question in the fixed list');
     const honest = outcomeOf(
-      answerOf({ trust: 'not-in-data', evidence: [], answer: NAMING_SESSIONS }),
+      answerOf({
+        trust: 'not-in-data',
+        missing: 'sessions',
+        evidence: [],
+        answer: NAMING_SESSIONS,
+      }),
       [],
     );
 
@@ -1248,7 +1254,12 @@ describe('runCapabilityEval over the golden store', () => {
       // Arrange: the two practical questions pass; the trick question says not-in-data
       const adapter = new ScriptedAdapter([
         ...PASSING_SCRIPT,
-        answerReply({ trust: 'not-in-data', evidence: [], answer: NAMING_SESSIONS }),
+        answerReply({
+          trust: 'not-in-data',
+          missing: 'sessions',
+          evidence: [],
+          answer: NAMING_SESSIONS,
+        }),
       ]);
       const run = await runCapabilityEval(
         evalOptions(adapter, { questions: [QUESTION_A, QUESTION_B, QUESTION_T] }),

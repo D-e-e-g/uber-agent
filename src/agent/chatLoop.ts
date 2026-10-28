@@ -21,6 +21,7 @@ import {
   queryToolOf,
   readToolCall,
   renderToolResult,
+  renderTrustLines,
   stripControlCharacters,
   type AnswerEnvelope,
   type ExecutedQuery,
@@ -78,7 +79,8 @@ import { guardSampleSize } from './sampleSize.js';
 // - ungrounded line: the line an answer citing no query is printed under -
 //   except a not-in-data answer, the one honest ungrounded answer
 //   (protocol's isUngrounded).
-// - trust line: `Trust: <word> - <sampleSize>`, right after the answer text.
+// - trust line: `Trust: <word> - <sampleSize>`, right after the answer text,
+//   then `Not in the data: <measurement>` when the answer names one.
 //   The answer and its trust line are all the chat prints for a turn (the
 //   oracle shape, M5 Task 13).
 // - details: what the answer rests on - caveats, the evidence footer with
@@ -518,7 +520,7 @@ export function renderAnswer(outcome: TurnOutcome): string {
   return [
     ...(isUngrounded(answer) ? [UNGROUNDED_LINE] : []),
     stripControlCharacters(answer.answer, true),
-    `Trust: ${answer.trust} - ${stripControlCharacters(answer.sampleSize)}`,
+    ...renderTrustLines(answer),
   ].join('\n');
 }
 
@@ -549,10 +551,9 @@ export function renderDetails(outcome: TurnOutcome): string {
 export function carryForward(question: string, outcome: TurnOutcome): readonly AdapterMessage[] {
   const { answer } = outcome;
   const citedSql = citedQueriesOf(outcome).map((query) => `${query.id}: ${oneLine(query.sql)}`);
-  const prose = [
-    stripControlCharacters(answer.answer, true),
-    `Trust: ${answer.trust} - ${stripControlCharacters(answer.sampleSize)}`,
-  ].join('\n');
+  const prose = [stripControlCharacters(answer.answer, true), ...renderTrustLines(answer)].join(
+    '\n',
+  );
   const text = citedSql.length === 0 ? prose : `${prose}\n\n${citedSql.join('\n')}`;
   return [
     { role: 'user', text: question },

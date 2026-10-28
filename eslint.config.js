@@ -11,6 +11,8 @@ export default tseslint.config(
     rules: {
       // Allow the omit-by-destructuring idiom: const { dropped: _x, ...rest }
       '@typescript-eslint/no-unused-vars': ['error', { ignoreRestSiblings: true }],
+      // A `${...}` inside a plain string is a template literal that lost its backticks.
+      'no-template-curly-in-string': 'error',
     },
   },
   {

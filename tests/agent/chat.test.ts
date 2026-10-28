@@ -46,6 +46,7 @@ const BASE_ANSWER: AnswerEnvelope = {
   action: 'answer',
   answer: 'Brooklyn is where most runs end.',
   trust: 'solid',
+  missing: null,
   sampleSize: 'every completed run',
   caveats: ['most zones are thin'],
   evidence: [],
@@ -70,6 +71,7 @@ function answerReply(overrides: Partial<AnswerEnvelope>): ScriptedToolCall {
 function answerFromNothing(overrides: Partial<AnswerEnvelope> = {}): ScriptedToolCall {
   return answerReply({
     trust: 'not-in-data',
+    missing: 'sessions',
     sampleSize: 'no rows: never captured',
     evidence: [],
     ...overrides,
@@ -523,7 +525,12 @@ describe('renderAnswer', () => {
 
   it('unit: a not-in-data answer with no evidence is the one honest ungrounded answer and gets no UNGROUNDED line; a thin one still does', () => {
     // Arrange
-    const notInData = answerOf({ trust: 'not-in-data', sampleSize: 'no rows', evidence: [] });
+    const notInData = answerOf({
+      trust: 'not-in-data',
+      missing: 'sessions',
+      sampleSize: 'no rows',
+      evidence: [],
+    });
     const thin = answerOf({ trust: 'thin', evidence: [] });
 
     // Act
@@ -534,6 +541,7 @@ describe('renderAnswer', () => {
     expect(nonBlankLinesOf(renderedNotInData)).toEqual([
       'Brooklyn is where most runs end.',
       'Trust: not-in-data - no rows',
+      'Not in the data: session boundaries within a day',
     ]);
     expect(renderedNotInData).not.toContain('UNGROUNDED');
 

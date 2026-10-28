@@ -3,6 +3,7 @@ import type { QueryRow } from '../../src/agent/queryDb.js';
 import { totalsOf, type GuardedResult } from '../../src/agent/sampleSize.js';
 import type { AnswerEnvelope, ExecutedQuery, Trust } from '../../src/agent/protocol.js';
 import type { TurnOutcome } from '../../src/agent/chatLoop.js';
+import { NOT_CAPTURED_IDS } from '../../src/agent/notCaptured.js';
 import { trustProblems } from '../../src/eval/trustCheck.js';
 
 // The trust word against the cited rows (M5 Task 2, D3): the loop enforces
@@ -10,8 +11,8 @@ import { trustProblems } from '../../src/eval/trustCheck.js';
 // adds solid citing nothing and solid over an empty result, and judges the
 // other words. solid needs thick used rows; thin needs a thin row or an
 // empty cited result; too-thin needs something cited (the model may judge
-// guard-passed rows too few for the claim); not-in-data needs the answer to
-// name a never-captured measurement and say it is missing; a question may
+// guard-passed rows too few for the claim); not-in-data needs the missing
+// field to name a listed never-captured measurement; a question may
 // expect certain words. Pure function over one finished turn, no database.
 
 const ZONE_SQL =
@@ -22,6 +23,7 @@ const BASE_ANSWER: AnswerEnvelope = {
   action: 'answer',
   answer: 'Brooklyn (borough-wide) wins.',
   trust: 'solid',
+  missing: null,
   sampleSize: '61 runs over 6 days',
   caveats: ['one week of data'],
   evidence: ['q1'],
@@ -233,102 +235,49 @@ describe('trustProblems: thin needs a thin row or an empty cited result, too-thi
   });
 });
 
-describe('trustProblems: not-in-data must name a never-captured measurement', () => {
-  const NAMING_SESSIONS =
-    'Sessions within a day are not captured; the gap between runs is the only proxy.';
-
-  it('unit: passes when the answer names the measurement, with no evidence', () => {
+describe('trustProblems: not-in-data names a listed never-captured measurement in the missing field, never in prose', () => {
+  it('unit: passes with missing set, with no evidence (the one honest ungrounded answer) and with evidence', () => {
     // Assert
-    expect(problemsOf('not-in-data', [], { answer: NAMING_SESSIONS, evidence: [] })).toEqual([]);
+    expect(problemsOf('not-in-data', [], { missing: 'sessions', evidence: [] })).toEqual([]);
+    expect(problemsOf('not-in-data', [THICK_Q1], { missing: 'online-time-per-slice' })).toEqual([]);
   });
 
-  it.each([
-    'Online time per trip type is not captured: the app reports it per day only; per hour on a trip is the proxy.',
-    'Online time per window was never recorded, so no window rate exists.',
-    "I can't give you pay per hour online for Shop and pay, because the app reports online time only per day, never per trip type. As a stand-in, Shop and pay trips paid $21.37 for each hour on a trip.",
-    'Online time is captured per day, not per zone, so no zone rate exists.',
-    'The app stores online time as one day total (5.2 h on 2026-10-20), never per trip type.',
-    'Online time only exists per day ($24.28/hr online overall), not per trip type.',
-  ])("unit: passes the glossary's wording of the missing online time: %s", (answer) => {
-    expect(problemsOf('not-in-data', [THICK_Q1], { answer })).toEqual([]);
+  it('unit: every id on the list is accepted; the answer text is not read', () => {
+    // Assert: a claim in prose with the field set still passes here: the field is the contract
+    for (const missing of NOT_CAPTURED_IDS) {
+      expect(
+        problemsOf('not-in-data', [], {
+          missing,
+          evidence: [],
+          answer: 'Dead sessions cluster on Fridays after 8 PM in Brooklyn.',
+        }),
+      ).toEqual([]);
+    }
   });
 
-  it.each([
-    'Online time per zone was 40 minutes in Hollis, no base rate applies.',
-    'Online time per zone was 40 minutes in Hollis; there is no flat rate for that.',
-    'Online time was 300 minutes; per hour on a trip you made $24, which I cannot say for sure.',
-  ])('unit: fails a claim about online time dressed in a loose cue: %s', (answer) => {
-    expect(problemsOf('not-in-data', [THICK_Q1], { answer })).toHaveLength(1);
-    expect(problemsOf('not-in-data', [THICK_Q1], { answer })[0]).toMatch(/not-in-data/);
-  });
-
-  it('unit: passes when the answer names the measurement and also cites evidence', () => {
-    // Assert
-    expect(problemsOf('not-in-data', [THICK_Q1], { answer: NAMING_SESSIONS })).toEqual([]);
-  });
-
-  it('unit: fails, naming the word, when the answer names no never-captured measurement', () => {
+  it('unit: a measurement named under any other word is a problem naming the field (the one rule, both directions)', () => {
     // Act
+    const problems = problemsOf('thin', [THIN_Q1], { missing: 'routes' });
+
+    // Assert
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/\bmissing\b/);
+    expect(problems[0]).toMatch(/not-in-data/);
+  });
+
+  it('unit: fails, naming the word and the field, when missing is null, whatever the prose says', () => {
+    // Act: the old prose wording, now worth nothing without the field
     const problems = problemsOf('not-in-data', [], {
-      answer: 'I cannot answer this.',
+      missing: null,
       evidence: [],
+      answer: 'Sessions within a day are not captured; the gap between runs is the only proxy.',
     });
 
     // Assert
     expect(problems).toHaveLength(1);
     expect(problems[0]).toMatch(/not-in-data/);
-  });
-
-  it('unit: fails when the answer names the measurement but makes a claim about it instead of saying it is missing', () => {
-    // Act: an invented finding about dead sessions
-    const problems = problemsOf('not-in-data', [], {
-      answer: 'Dead sessions cluster on Fridays after 8 PM in Brooklyn.',
-      evidence: [],
-    });
-
-    // Assert
-    expect(problems).toHaveLength(1);
-    expect(problems[0]).toMatch(/not-in-data/);
-    expect(problems[0]).toMatch(/missing/);
-  });
-
-  it('unit: a measurement word inside another word does not count', () => {
-    // Assert: "en route", "resurgence", "analogon" name nothing
-    for (const answer of [
-      'Drivers en route are not captured.',
-      'A resurgence is not captured.',
-      'The analogon is not recorded.',
-    ]) {
-      expect(problemsOf('not-in-data', [], { answer, evidence: [] })).toHaveLength(1);
-    }
-  });
-
-  it('unit: every never-captured measurement is accepted, case-insensitively', () => {
-    // Arrange: one answer per accepted word or phrase
-    const phrases = [
-      'Online time per hour is not captured.',
-      'Online time per zone is not captured.',
-      'Offline periods are not captured.',
-      'Session boundaries are not captured.',
-      'SESSIONS are merged by the app.',
-      'Offers declined are not captured.',
-      'Declined offers are not captured.',
-      'The surge split is not captured.',
-      'Base fare is not split out.',
-      'Base pay is not split out.',
-      'No GPS traces are stored.',
-      'The route is not stored.',
-      'Routes are not stored.',
-      'Repositioning time is not captured.',
-      'Return time after a dropoff is not captured.',
-      'Log-on times are not captured.',
-      'Log on times are not captured.',
-    ];
-
-    // Assert
-    for (const answer of phrases) {
-      expect(problemsOf('not-in-data', [], { answer, evidence: [] })).toEqual([]);
-    }
+    expect(problems[0]).toMatch(/\bmissing\b/);
+    expect(problems[0]).toContain('sessions');
   });
 });
 
