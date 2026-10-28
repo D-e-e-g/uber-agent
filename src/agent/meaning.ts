@@ -187,7 +187,7 @@ const PER_HR_ONLINE: MeasureEntry = {
   name: 'per_hr_online',
   words: ['per hour online', 'real shift $/hr', 'hourly', 'what I make an hour'],
   meaning:
-    'pay for each hour online, pooled over the days of the slice, promotions included; a plain "per hour" means this, and the answer says how much of it came from promotions',
+    'pay for each hour online, pooled over the days of the slice, promotions included; a plain "per hour" means this, and the answer says how much of it came from promotions. Asked what he makes per hour with no slice named, give this and pay for each hour on a trip (per_hr_on_trip) both by name, say what the gap is (dead time online with no trip, plus promotions) and what it tells him: chain the next trip before this one ends',
   source: "Uber's day summary",
   expression: 'SUM(total_cents) * 60.0 / SUM(online_min)',
   over: 'day_rates',
