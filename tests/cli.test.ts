@@ -474,6 +474,23 @@ describe('extractAndShow', () => {
   });
 });
 
+describe('parseArgs: tally-verdicts', () => {
+  it('takes the transcript then the verdicts file, both resolved, and nothing else', () => {
+    // Act
+    const parsed = parseArgs(['tally-verdicts', 'reports/run.md', 'reports/run.verdicts.json']);
+
+    // Assert
+    expect(parsed).toEqual({
+      command: 'tally-verdicts',
+      transcriptPath: path.resolve('reports/run.md'),
+      verdictsPath: path.resolve('reports/run.verdicts.json'),
+    });
+    expect(() => parseArgs(['tally-verdicts', 'reports/run.md'])).toThrow(/usage/i);
+    expect(() => parseArgs(['tally-verdicts', 'a.md', 'b.json', 'c'])).toThrow(/usage/i);
+    expect(() => parseArgs(['tally-verdicts', 'a.md', '--data', 'b'])).toThrow(/usage/i);
+  });
+});
+
 describe('parseArgs: pin-references', () => {
   it('takes --data alone and defaults it to ./data', () => {
     // Act

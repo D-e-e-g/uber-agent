@@ -1239,11 +1239,11 @@ describe('runCapabilityEval over the golden store', () => {
       expect(d1).toContain(`turn: ${message}`);
       expect(d1).not.toContain('#### Why');
       expect(d1).not.toContain('#### Mechanical checks');
-      expect(d1).not.toContain('#### Driver verdict');
+      expect(d1.endsWith('#### Driver verdict\n\n_pending_')).toBe(true);
       const d2 = questionIn(details, 2);
       expect(d2).toContain('#### Why');
       expect(d2).not.toContain('#### Error');
-      expect(report.split('\n').filter((line) => line.trim() === '_pending_')).toHaveLength(1);
+      expect(report.split('\n').filter((line) => line.trim() === '_pending_')).toHaveLength(2);
     });
 
     it('the trick question is tallied on its own line, never among the practical questions', async () => {

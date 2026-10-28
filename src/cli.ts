@@ -10,6 +10,7 @@ import {
   type QuestionSetName,
 } from './eval/questionSets.js';
 import { pinReferences } from './eval/pinReferences.js';
+import { tallyVerdictsCommand } from './eval/verdictsCommand.js';
 import { loadScreenshots, resolveCaptureTarget } from './captures.js';
 import {
   GOLDEN_CACHE_DIR,
@@ -161,6 +162,7 @@ const USAGE = [
   '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data; type why after an answer, exit to quit)',
   '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>] [--set capability|meaning] [--question <n>]...   (same --data default as chat; --set picks the question set, capability by default; --question runs only those questions of it)',
   '       node dist/cli.js pin-references [--data <data-dir>] [--set capability|meaning]   (writes <data-dir>/references.json, or references-meaning.json for the meaning set: the reference pins derived from that data)',
+  '       node dist/cli.js tally-verdicts <transcript.md> <verdicts.json>   (writes his verdicts into the transcript and prints how often the checks agreed with him)',
   '     fallback path (screenshots):',
   '       node dist/cli.js ingest <captures-dir> [--data <data-dir>] [--cache <cache-dir>]',
   '       node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]',
@@ -180,6 +182,7 @@ const KNOWN_COMMANDS = [
   'chat',
   'eval-capability',
   'pin-references',
+  'tally-verdicts',
 ] as const;
 type KnownCommand = (typeof KNOWN_COMMANDS)[number];
 
@@ -200,6 +203,7 @@ export type ParsedArgs =
   | { command: 'extract'; targets: readonly string[]; cacheDir: string }
   | { command: 'fetch-weather'; dataDir: string; range: WeatherDateRange | null }
   | { command: 'pin-references'; dataDir: string; set: QuestionSetName }
+  | { command: 'tally-verdicts'; transcriptPath: string; verdictsPath: string }
   | { command: 'capture-week'; weekStart: string; outDir: string }
   | { command: 'ingest-web'; capturesDir: string; dataDir: string }
   | {
@@ -423,6 +427,25 @@ function parsePinReferencesArgs(rest: readonly string[]): ParsedArgs {
   };
 }
 
+/** tally-verdicts takes exactly two positionals: the transcript, then the
+ * verdicts file. */
+function parseTallyVerdictsArgs(rest: readonly string[]): ParsedArgs {
+  const [transcriptPath, verdictsPath, ...extra] = rest;
+  if (
+    transcriptPath === undefined ||
+    verdictsPath === undefined ||
+    extra.length > 0 ||
+    rest.some((value) => value.startsWith('--'))
+  ) {
+    throw new Error(USAGE);
+  }
+  return {
+    command: 'tally-verdicts',
+    transcriptPath: path.resolve(transcriptPath),
+    verdictsPath: path.resolve(verdictsPath),
+  };
+}
+
 /** set-day-minutes takes exactly three positionals and --data; every value
  * is refused by name here, before any file is touched. */
 function parseSetDayMinutesArgs(scanned: ScannedFlags): ParsedArgs {
@@ -488,6 +511,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   if (command === 'eval-capability') return parseEvalCapabilityArgs(rest);
   if (command === 'capture-week') return parseCaptureWeekArgs(rest);
   if (command === 'pin-references') return parsePinReferencesArgs(rest);
+  if (command === 'tally-verdicts') return parseTallyVerdictsArgs(rest);
   const scanned = scanFlags(rest);
   const { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly } = scanned;
   if (command === 'fetch-weather') return parseFetchWeatherArgs(scanned);
@@ -607,6 +631,11 @@ async function main(argv: readonly string[]): Promise<number> {
     }
     if (args.command === 'pin-references') {
       const result = await pinReferences({ dataDir: args.dataDir, set: args.set });
+      console.log(result.report);
+      return 0;
+    }
+    if (args.command === 'tally-verdicts') {
+      const result = await tallyVerdictsCommand(args);
       console.log(result.report);
       return 0;
     }

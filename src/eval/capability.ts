@@ -1,4 +1,17 @@
 import {
+  ANSWERS_HEADING,
+  CHECKS_HEADING,
+  CHECKS_TABLE_HEADER,
+  CHECKS_TABLE_RULE,
+  DETAILS_HEADING,
+  FENCE,
+  PENDING_HEADER_LINE,
+  PENDING_VERDICT,
+  VERDICT_HEADING,
+  checkRowOf,
+  questionHeadingOf as questionHeading,
+} from './transcriptShape.js';
+import {
   CutTurnError,
   evidenceLineOf,
   RecordedProviderError,
@@ -533,23 +546,19 @@ function queryLinesOf(query: ExecutedQuery): string[] {
 /** A fenced block cannot be closed by model text: a fence inside it is
  * spaced out. */
 function fencedText(text: string): string[] {
-  return ['```text', text.replaceAll('```', '` ` `'), '```'];
+  return [`${FENCE}text`, text.replaceAll(FENCE, '` ` `'), FENCE];
 }
 
 function checksTableOf(checks: readonly CheckResult[]): string[] {
   return [
-    '| check | pass | detail |',
-    '| --- | --- | --- |',
-    ...checks.map(
-      (check) => `| ${check.name} | ${check.pass ? 'pass' : 'fail'} | ${check.detail} |`,
-    ),
+    CHECKS_TABLE_HEADER,
+    CHECKS_TABLE_RULE,
+    ...checks.map((check) => checkRowOf(check.name, check.pass, check.detail)),
   ];
 }
 
-const PENDING_VERDICT = '_pending_';
-
 function questionHeadingOf(run: QuestionRun): string {
-  return `### Q${String(run.question.number)}: ${run.question.title}`;
+  return questionHeading(run.question.number, run.question.title);
 }
 
 function errorKindOf(run: QuestionRun): ErrorKind {
@@ -581,6 +590,10 @@ function errorDetailsOf(run: QuestionRun): string[] {
     '#### Error',
     '',
     `${errorKindOf(run)}: ${stripControlCharacters(run.error?.message ?? '')}`,
+    '',
+    VERDICT_HEADING,
+    '',
+    PENDING_VERDICT,
   ];
 }
 
@@ -686,11 +699,11 @@ function outcomeDetailsOf(run: QuestionRun, outcome: TurnOutcome): string[] {
     '',
     ...fencedText(renderDetails(outcome)),
     '',
-    '#### Mechanical checks',
+    CHECKS_HEADING,
     '',
     ...checksTableOf(run.checks),
     '',
-    '#### Driver verdict',
+    VERDICT_HEADING,
     '',
     PENDING_VERDICT,
   ];
@@ -732,7 +745,7 @@ export function renderCapabilityReport(run: CapabilityRun): string {
     '# Capability run',
     '',
     `Mechanical checks: ${run.pass ? 'PASS' : 'FAIL'}`,
-    `Driver verdict: ${PENDING_VERDICT} (grading per prds/capability-test.md, one line per answered question under Details)`,
+    PENDING_HEADER_LINE,
     ...tallyLinesOf(run),
     `Model: ${run.model}`,
     `Question set: ${run.questionSet}`,
@@ -745,11 +758,11 @@ export function renderCapabilityReport(run: CapabilityRun): string {
   return [
     ...header,
     '',
-    '## Answers',
+    ANSWERS_HEADING,
     '',
     ...run.questions.map(answerSectionOf),
     '',
-    '## Details',
+    DETAILS_HEADING,
     '',
     ...run.questions.map(detailsSectionOf),
   ].join('\n');
