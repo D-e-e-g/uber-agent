@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 import { TRUST_WORDS, type Trust } from '../agent/protocol.js';
 import type { QueryDb, QueryRow, SqlValue } from '../agent/queryDb.js';
-import { MIN_DAYS_PER_SLICE, MIN_RUNS_PER_SLICE } from '../agent/sampleSize.js';
+import { isThinCount, type ThinUnit } from '../agent/sampleSize.js';
 import { WAIT_MIN_SQL, WAIT_ROWS_SQL } from '../agent/waitRule.js';
 import { describeZodIssues } from '../schemas.js';
 
@@ -56,9 +56,14 @@ export interface PinnedValue {
   readonly decimals: number;
 }
 
+/** What a fact is: a count the sample's n may carry, or a value (a rate,
+ * a total, minutes) only the answer text carries. */
+export type FactKind = 'count' | 'value';
+
 export interface ReferenceFact {
   /** For the driver and the transcript, in dollars. */
   readonly label: string;
+  readonly kind: FactKind;
   /** The ways the fact may be said; any one carries it. */
   readonly anyOf: readonly PinnedValue[];
 }
@@ -177,10 +182,10 @@ function leaderOf(
   db: QueryDb,
   rankedSql: string,
   countColumn: string,
-  minimum: number,
+  unit: ThinUnit,
 ): Leader | null {
   const rows = rowsOf(db, rankedSql);
-  const thick = rows.filter((row) => (numberOf(row, countColumn) ?? 0) >= minimum);
+  const thick = rows.filter((row) => !isThinCount(numberOf(row, countColumn) ?? 0, unit));
   const row = thick[0] ?? rows[0];
   return row === undefined ? null : { row, thickGroups: thick.length };
 }
@@ -190,13 +195,14 @@ function leaderTrust(leader: Leader | null): readonly Trust[] {
 }
 
 function slicesTrust(slices: readonly (Slice | null)[]): readonly Trust[] {
-  const everyThick = slices.every((slice) => slice !== null && slice.n >= MIN_RUNS_PER_SLICE);
+  const everyThick = slices.every((slice) => slice !== null && !isThinCount(slice.n, 'runs'));
   return everyThick ? SOLID_OR_THIN : THIN_OR_TOO_THIN;
 }
 
 function activeFact(label: string, slice: Slice): ReferenceFact {
   return {
     label: `${label} active $/hr (${dollars(slice.pinned.value)}/hr)`,
+    kind: 'value',
     anyOf: [slice.pinned],
   };
 }
@@ -209,7 +215,7 @@ function dayOfWeek(db: QueryDb): QuestionReference {
     db,
     `SELECT day_of_week, COUNT(*) AS n_days, ${SHIFT_RATE} FROM days WHERE ${DRIVEN} GROUP BY day_of_week ORDER BY shift_cents_per_hr DESC, n_days DESC, day_of_week ASC`,
     'n_days',
-    MIN_DAYS_PER_SLICE,
+    'days',
   );
   const day = textOf(leader?.row, 'day_of_week');
   const trust = leaderTrust(leader);
@@ -234,6 +240,7 @@ function dayOfWeek(db: QueryDb): QuestionReference {
     facts: [
       {
         label: `${day}'s real shift $/hr (${dollars(rate.value)}/hr, or its ${dollars(total.value)} total)`,
+        kind: 'value',
         anyOf: [rate, total],
       },
     ],
@@ -247,7 +254,7 @@ function hourWindow(db: QueryDb): QuestionReference {
     db,
     `SELECT (start_hour / ${width}) * ${width} AS window_start, COUNT(*) AS n, ${ACTIVE_RATE} FROM runs WHERE ${COMPLETED} GROUP BY window_start ORDER BY active_cents_per_hr DESC, n DESC, window_start ASC`,
     'n',
-    MIN_RUNS_PER_SLICE,
+    'runs',
   );
   const start = numberOf(leader?.row, 'window_start');
   const trust = leaderTrust(leader);
@@ -274,7 +281,7 @@ function dropoffZone(db: QueryDb): QuestionReference {
     db,
     `SELECT dropoff_zone, zone_quality, COUNT(*) AS n, ${ACTIVE_RATE} FROM runs WHERE ${COMPLETED} AND zone_quality IN (${CHOOSABLE_ZONE_QUALITIES}) GROUP BY dropoff_zone, zone_quality ORDER BY active_cents_per_hr DESC, n DESC, dropoff_zone ASC`,
     'n',
-    MIN_RUNS_PER_SLICE,
+    'runs',
   );
   const zone = textOf(leader?.row, 'dropoff_zone');
   const trust = leaderTrust(leader);
@@ -314,18 +321,18 @@ function rain(db: QueryDb): QuestionReference {
   const n = numberOf(row, 'n') ?? 0;
   const days = numberOf(row, 'n_days') ?? 0;
   if (n === 0) return { number: 7, trust: NO_RAIN, facts: [] };
-  const trust =
-    n < MIN_RUNS_PER_SLICE
-      ? TOO_THIN
-      : days >= MIN_DAYS_PER_SLICE
-        ? SOLID_OR_THIN
-        : THIN_OR_TOO_THIN;
+  const trust = isThinCount(n, 'runs')
+    ? TOO_THIN
+    : isThinCount(days, 'days')
+      ? THIN_OR_TOO_THIN
+      : SOLID_OR_THIN;
   return {
     number: 7,
     trust,
     facts: [
       {
         label: `the rain sample: ${String(n)} completed runs`,
+        kind: 'count',
         anyOf: [{ sql, column: 'n', value: n, decimals: COUNT_DECIMALS }],
       },
     ],
@@ -341,7 +348,7 @@ function dropoffWait(db: QueryDb): QuestionReference {
     db,
     `SELECT dropoff_zone, zone_quality, COUNT(*) AS n, AVG(${WAIT_MIN_SQL}) AS wait_min FROM runs WHERE ${COMPLETED} AND ${WAIT_ROWS_SQL} AND zone_quality IN (${CHOOSABLE_ZONE_QUALITIES}) GROUP BY dropoff_zone, zone_quality ORDER BY wait_min DESC, n DESC, dropoff_zone ASC`,
     'n',
-    MIN_RUNS_PER_SLICE,
+    'runs',
   );
   const zone = textOf(leader?.row, 'dropoff_zone');
   const trust = leaderTrust(leader);
@@ -360,6 +367,7 @@ function dropoffWait(db: QueryDb): QuestionReference {
     facts: [
       {
         label: `${zone} (${quality}) average wait after a run (${String(wait.value)} minutes)`,
+        kind: 'value',
         anyOf: [wait],
       },
     ],
@@ -454,7 +462,11 @@ const referenceFileSchema = z.object({
       number: z.number().int().positive(),
       trust: z.array(z.enum(TRUST_WORDS)).min(1),
       facts: z.array(
-        z.object({ label: z.string().min(1), anyOf: z.array(pinnedValueSchema).min(1) }),
+        z.object({
+          label: z.string().min(1),
+          kind: z.enum(['count', 'value']),
+          anyOf: z.array(pinnedValueSchema).min(1),
+        }),
       ),
     }),
   ),

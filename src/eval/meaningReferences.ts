@@ -1,4 +1,4 @@
-import { MIN_DAYS_PER_SLICE, MIN_RUNS_PER_SLICE } from '../agent/sampleSize.js';
+import { isThinCount, type ThinUnit } from '../agent/sampleSize.js';
 import {
   DAY_CLOCK_MIN_SQL,
   LATE_START_COLUMN,
@@ -21,6 +21,7 @@ import {
   THIN_OR_TOO_THIN,
   TOO_THIN,
   WAIT_DECIMALS,
+  type FactKind,
   type PinnedValue,
   type QuestionReference,
   type ReferenceFact,
@@ -88,16 +89,20 @@ function countOf(db: QueryDb, sql: string, column: string): number {
   return numberOf(rowsOf(db, sql)[0], column) ?? 0;
 }
 
-function countTrust(count: number, minimum: number): readonly Trust[] {
-  return count >= minimum ? SOLID_OR_THIN : THIN_OR_TOO_THIN;
+function countTrust(count: number, unit: ThinUnit): readonly Trust[] {
+  return isThinCount(count, unit) ? THIN_OR_TOO_THIN : SOLID_OR_THIN;
 }
 
-function bothThickTrust(a: number, b: number, minimum: number): readonly Trust[] {
-  return a >= minimum && b >= minimum ? SOLID_OR_THIN : THIN_OR_TOO_THIN;
+function bothThickTrust(a: number, b: number, unit: ThinUnit): readonly Trust[] {
+  return isThinCount(a, unit) || isThinCount(b, unit) ? THIN_OR_TOO_THIN : SOLID_OR_THIN;
 }
 
-function fact(label: string, pinned: PinnedValue | null): ReferenceFact[] {
-  return pinned === null ? [] : [{ label, anyOf: [pinned] }];
+function fact(
+  label: string,
+  pinned: PinnedValue | null,
+  kind: FactKind = 'value',
+): ReferenceFact[] {
+  return pinned === null ? [] : [{ label, kind, anyOf: [pinned] }];
 }
 
 function rateFact(label: string, pinned: PinnedValue | null): ReferenceFact[] {
@@ -107,7 +112,7 @@ function rateFact(label: string, pinned: PinnedValue | null): ReferenceFact[] {
 function countFact(label: string, pinned: PinnedValue | null): ReferenceFact[] {
   return pinned === null || pinned.value === 0
     ? []
-    : fact(`${label} (${String(pinned.value)})`, pinned);
+    : fact(`${label} (${String(pinned.value)})`, pinned, 'count');
 }
 
 function minutesFact(label: string, pinned: PinnedValue | null): ReferenceFact[] {
@@ -135,7 +140,7 @@ function waits(number: number, db: QueryDb): QuestionReference {
   const n = countOf(db, WAIT_COUNT_SQL, 'n');
   return {
     number,
-    trust: countTrust(n, MIN_RUNS_PER_SLICE),
+    trust: countTrust(n, 'runs'),
     facts: [
       ...countFact('the waits counted', pinCell(db, WAIT_COUNT_SQL, 'n', COUNT_DECIMALS)),
       ...minutesFact('the median wait', medianWaitPin(db)),
@@ -147,7 +152,7 @@ function dailyDeadTime(db: QueryDb): QuestionReference {
   const days = countOf(db, DAY_COUNT_SQL, 'n_days');
   return {
     number: 4,
-    trust: countTrust(days, MIN_DAYS_PER_SLICE),
+    trust: countTrust(days, 'days'),
     facts: [
       ...countFact(
         'the days with online time',
@@ -170,7 +175,7 @@ function twoClocks(db: QueryDb): QuestionReference {
   const days = countOf(db, DAY_COUNT_SQL, 'n_days');
   return {
     number: 5,
-    trust: countTrust(days, MIN_DAYS_PER_SLICE),
+    trust: countTrust(days, 'days'),
     facts: [
       ...minutesFact(
         "the days' dead time in all",
@@ -187,7 +192,7 @@ function perHour(db: QueryDb): QuestionReference {
   return {
     number: 6,
     trust:
-      days >= MIN_DAYS_PER_SLICE && trips >= MIN_RUNS_PER_SLICE ? SOLID_OR_THIN : THIN_OR_TOO_THIN,
+      isThinCount(days, 'days') || isThinCount(trips, 'runs') ? THIN_OR_TOO_THIN : SOLID_OR_THIN,
     facts: [
       ...rateFact(
         'per hour online, promotions included',
@@ -220,7 +225,7 @@ function perHourOnTripByType(db: QueryDb): QuestionReference {
   const n = countOf(db, countSql, 'n');
   return {
     number: 19,
-    trust: countTrust(n, MIN_RUNS_PER_SLICE),
+    trust: countTrust(n, 'runs'),
     facts: [
       ...rateFact('Shop and pay per hour on a trip', perHrOnTripPin(db, SHOP_AND_PAY_WHERE)),
       ...countFact('the Shop and pay trips', pinCell(db, countSql, 'n', COUNT_DECIMALS)),
@@ -238,7 +243,7 @@ function laterStart(db: QueryDb): QuestionReference {
   );
   return {
     number: 8,
-    trust: bothThickTrust(late, early, MIN_DAYS_PER_SLICE),
+    trust: bothThickTrust(late, early, 'days'),
     facts: countFact(
       `the days that started at ${LATE_START_LABEL} or later`,
       pinCell(db, lateSql, 'n_days', COUNT_DECIMALS),
@@ -250,7 +255,7 @@ function offerChoice(db: QueryDb): QuestionReference {
   const trips = countOf(db, TRIP_COUNT_SQL, 'n');
   return {
     number: 9,
-    trust: countTrust(trips, MIN_RUNS_PER_SLICE),
+    trust: countTrust(trips, 'runs'),
     facts: [
       ...rateFact(
         "the offer's pay per hour on the trip",
@@ -274,7 +279,7 @@ function oneZone(db: QueryDb): QuestionReference {
   const n = countOf(db, countSql, 'n');
   return {
     number: 10,
-    trust: n >= MIN_RUNS_PER_SLICE ? THIN_OR_TOO_THIN : TOO_THIN,
+    trust: isThinCount(n, 'runs') ? TOO_THIN : THIN_OR_TOO_THIN,
     facts: [
       ...countFact(`the ${ONE_ZONE} waits`, pinCell(db, countSql, 'n', COUNT_DECIMALS)),
       ...minutesFact(`the median ${ONE_ZONE} wait`, medianWaitPin(db, where)),
@@ -287,7 +292,7 @@ function orderAndPay(db: QueryDb): QuestionReference {
   const n = countOf(db, countSql, 'n');
   return {
     number: 11,
-    trust: countTrust(n, MIN_RUNS_PER_SLICE),
+    trust: countTrust(n, 'runs'),
     facts: countFact('the Order and pay trips', pinCell(db, countSql, 'n', COUNT_DECIMALS)),
   };
 }
@@ -297,7 +302,7 @@ function orderAndPay(db: QueryDb): QuestionReference {
 function mondaysAgainstThursdays(db: QueryDb): QuestionReference {
   const daysOf = (day: string): number =>
     countOf(db, `${DAY_COUNT_SQL} WHERE day_of_week = ${sqlLiteral(day)}`, 'n_days');
-  const thick = [daysOf('Mon'), daysOf('Thu')].filter((days) => days >= MIN_DAYS_PER_SLICE).length;
+  const thick = [daysOf('Mon'), daysOf('Thu')].filter((days) => !isThinCount(days, 'days')).length;
   return {
     number: 12,
     trust: thick === 2 ? SOLID_OR_THIN : thick === 1 ? THIN_OR_TOO_THIN : TOO_THIN,
@@ -319,9 +324,9 @@ function snow(db: QueryDb): QuestionReference {
   const trust: readonly Trust[] =
     withWeather === 0
       ? ['not-in-data', 'too-thin']
-      : snowTrips >= MIN_RUNS_PER_SLICE && snowDays >= MIN_DAYS_PER_SLICE
-        ? SOLID_OR_THIN
-        : TOO_THIN;
+      : isThinCount(snowTrips, 'runs') || isThinCount(snowDays, 'days')
+        ? TOO_THIN
+        : SOLID_OR_THIN;
   return { number: 13, trust, facts: [] };
 }
 
@@ -345,7 +350,7 @@ function promotions(db: QueryDb): QuestionReference {
   );
   return {
     number: 15,
-    trust: countTrust(days, MIN_DAYS_PER_SLICE),
+    trust: countTrust(days, 'days'),
     facts: [
       ...(promo === null ? [] : fact(`promotions in all (${dollars(promo.value)})`, promo)),
       ...(total === null ? [] : fact(`pay in all (${dollars(total.value)})`, total)),
@@ -360,7 +365,7 @@ function tripsBeforeAndFrom2pm(db: QueryDb): QuestionReference {
   const from = countOf(db, fromSql, 'n');
   return {
     number: 16,
-    trust: bothThickTrust(before, from, MIN_RUNS_PER_SLICE),
+    trust: bothThickTrust(before, from, 'runs'),
     facts: [
       ...countFact(`trips before ${LATE_START_LABEL}`, pinCell(db, beforeSql, 'n', COUNT_DECIMALS)),
       ...countFact(`trips from ${LATE_START_LABEL} on`, pinCell(db, fromSql, 'n', COUNT_DECIMALS)),
@@ -376,11 +381,7 @@ function bandTripCount(db: QueryDb, name: string): number {
 function dinnerAgainstLunch(db: QueryDb): QuestionReference {
   return {
     number: 17,
-    trust: bothThickTrust(
-      bandTripCount(db, 'dinner'),
-      bandTripCount(db, 'lunch'),
-      MIN_RUNS_PER_SLICE,
-    ),
+    trust: bothThickTrust(bandTripCount(db, 'dinner'), bandTripCount(db, 'lunch'), 'runs'),
     facts: [
       ...rateFact(
         'dinner per hour on a trip',
@@ -402,11 +403,7 @@ function bandWaitCount(db: QueryDb, name: string): number {
 function waitsLunchAgainstDinner(db: QueryDb): QuestionReference {
   return {
     number: 18,
-    trust: bothThickTrust(
-      bandWaitCount(db, 'lunch'),
-      bandWaitCount(db, 'dinner'),
-      MIN_RUNS_PER_SLICE,
-    ),
+    trust: bothThickTrust(bandWaitCount(db, 'lunch'), bandWaitCount(db, 'dinner'), 'runs'),
     facts: [
       ...minutesFact(
         'the median wait at lunch',

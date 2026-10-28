@@ -1,5 +1,5 @@
 import type { AdapterMessage, Completion, LlmAdapter, ToolRequest } from '../../src/llm/adapter.js';
-import type { AnswerEnvelope } from '../../src/agent/protocol.js';
+import type { AnswerEnvelope, Trust } from '../../src/agent/protocol.js';
 
 /** One scripted tool call: what the model "calls" on that turn. */
 export interface ScriptedToolCall {
@@ -15,9 +15,13 @@ export function queryCall(sql: string): ScriptedToolCall {
   return { tool: 'query', input: { sql } };
 }
 
-/** The answer tool's input is the envelope without its action tag. */
-export function answerCall(envelope: AnswerEnvelope): ScriptedToolCall {
-  const { action: _action, ...input } = envelope;
+/** The answer tool's input is the envelope without its action tag, and
+ * without the trust word a checked fixture carries: the model never sends
+ * one, the harness computes it. */
+export function answerCall(
+  envelope: AnswerEnvelope & { readonly trust?: Trust },
+): ScriptedToolCall {
+  const { action: _action, trust: _trust, ...input } = envelope;
   return { tool: 'answer', input };
 }
 

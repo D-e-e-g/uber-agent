@@ -1,36 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import type { QueryRow } from '../../src/agent/queryDb.js';
 import { totalsOf, type GuardedResult } from '../../src/agent/sampleSize.js';
-import type { AnswerEnvelope, ExecutedQuery, Trust } from '../../src/agent/protocol.js';
+import type { CheckedAnswer, ExecutedQuery, Trust } from '../../src/agent/protocol.js';
 import type { TurnOutcome } from '../../src/agent/chatLoop.js';
-import { NOT_CAPTURED_IDS } from '../../src/agent/notCaptured.js';
 import { trustProblems } from '../../src/eval/trustCheck.js';
 
-// The trust word against the cited rows (M5 Task 2, D3): the loop enforces
-// the solid-row rule (shared with the protocol); here the capability eval
-// adds solid citing nothing and solid over an empty result, and judges the
-// other words. solid needs thick used rows; thin needs a thin row or an
-// empty cited result; too-thin needs something cited (the model may judge
-// guard-passed rows too few for the claim); not-in-data needs the missing
-// field to name a listed never-captured measurement; a question may
-// expect certain words. Pure function over one finished turn, no database.
+// The trust word against the cited rows (M5 Task 2, D3; recut on his ruling
+// of 2026-10-27: the word is computed in code from the cited rows). The
+// check recomputes the word from the outcome's rows and fails a word that
+// drifted from them, and judges it against the question's expectation.
+// Pure function over one finished turn, no database.
 
 const ZONE_SQL =
   'SELECT dropoff_zone, COUNT(*) AS n FROM runs GROUP BY dropoff_zone ORDER BY n DESC';
 const COUNT_SQL = 'SELECT COUNT(*) AS n FROM runs';
 
-const BASE_ANSWER: AnswerEnvelope = {
+const BASE_ANSWER: CheckedAnswer = {
   action: 'answer',
   answer: 'Brooklyn (borough-wide) wins.',
   trust: 'solid',
   missing: null,
-  sampleSize: '61 runs over 6 days',
+  sample: { n: 61, unit: 'runs', slice: 'every completed run' },
   caveats: ['one week of data'],
   evidence: ['q1'],
   ranked: [],
 };
 
-function answerOf(overrides: Partial<AnswerEnvelope>): AnswerEnvelope {
+function answerOf(overrides: Partial<CheckedAnswer>): CheckedAnswer {
   return { ...BASE_ANSWER, ...overrides };
 }
 
@@ -57,7 +53,7 @@ function executed(id: string, result: GuardedResult, sql = ZONE_SQL): ExecutedQu
   return { id, sql, result };
 }
 
-function outcomeOf(answer: AnswerEnvelope, queries: readonly ExecutedQuery[]): TurnOutcome {
+function outcomeOf(answer: CheckedAnswer, queries: readonly ExecutedQuery[]): TurnOutcome {
   return {
     answer,
     queries,
@@ -97,187 +93,79 @@ const FAILED_Q1 = executed(
 function problemsOf(
   trust: Trust,
   queries: readonly ExecutedQuery[],
-  overrides: Partial<AnswerEnvelope> = {},
+  overrides: Partial<CheckedAnswer> = {},
   expectedTrust?: readonly Trust[],
 ): readonly string[] {
   return trustProblems(outcomeOf(answerOf({ trust, ...overrides }), queries), expectedTrust);
 }
 
-describe('trustProblems: solid rests on thick cited rows only', () => {
-  it('unit: solid over a cited result with only thick rows has no problem', () => {
+describe('trustProblems: the recorded word must be the one the cited rows compute', () => {
+  it('unit: each word passes over the rows that compute it: solid on thick rows, thin on mixed rows, too-thin on empty or nothing cited, not-in-data on a missing measurement', () => {
     // Assert
     expect(problemsOf('solid', [THICK_Q1])).toEqual([]);
+    expect(problemsOf('thin', [THIN_Q1], { sample: { n: 15, unit: 'runs', slice: '' } })).toEqual(
+      [],
+    );
+    expect(
+      problemsOf('too-thin', [THICK_Q1, EMPTY_Q2], {
+        evidence: ['q2'],
+        sample: { n: 0, unit: 'runs', slice: '' },
+      }),
+    ).toEqual([]);
+    expect(problemsOf('too-thin', [THICK_Q1], { evidence: [], sample: null })).toEqual([]);
+    expect(problemsOf('too-thin', [FAILED_Q1], { sample: null })).toEqual([]);
+    expect(
+      problemsOf('not-in-data', [], { missing: 'sessions', evidence: [], sample: null }),
+    ).toEqual([]);
   });
 
-  it('unit: solid with nothing cited is a problem that names the word', () => {
-    // Act
-    const problems = problemsOf('solid', [THICK_Q1], { evidence: [] });
+  it('unit: a word that drifted from its rows is one problem naming both words and the rows read (a hand-built or replayed outcome)', () => {
+    // Act: solid recorded over the thin row the answer ranks
+    const problems = problemsOf('solid', [THIN_Q1], {
+      answer: 'Astoria leads.',
+      ranked: [{ group: 'Astoria', n: 4 }],
+      sample: { n: 15, unit: 'runs', slice: '' },
+    });
 
     // Assert
     expect(problems).toHaveLength(1);
-    expect(problems[0]).toMatch(/solid/);
-    expect(problems[0]).toMatch(/cite|evidence/i);
-  });
-
-  it('unit: solid whose only evidence is a failed result counts as nothing cited', () => {
-    // Act
-    const problems = problemsOf('solid', [FAILED_Q1]);
-
-    // Assert
-    expect(problems).toHaveLength(1);
-    expect(problems[0]).toMatch(/solid/);
-  });
-
-  it('unit: solid over a cited result with a thin row names the query and the 1-based row', () => {
-    // Act
-    const problems = problemsOf('solid', [THIN_Q1]);
-
-    // Assert
-    expect(problems).toHaveLength(1);
-    expect(problems[0]).toMatch(/solid/);
+    expect(problems[0]).toMatch(/trust solid but the cited rows compute too-thin/);
     expect(problems[0]).toMatch(/\bq1\b/);
-    expect(problems[0]).toMatch(/\b2\b/);
+    expect(problems[0]).toMatch(/\brow 2\b/);
   });
 
-  it('unit: solid over a cited result with no rows is a problem naming the query', () => {
+  it('unit: an empty cited result beside thick rows computes too-thin, and the drift message names it', () => {
     // Act
     const problems = problemsOf('solid', [THICK_Q1, EMPTY_Q2], { evidence: ['q1', 'q2'] });
 
     // Assert
     expect(problems).toHaveLength(1);
-    expect(problems[0]).toMatch(/solid/);
-    expect(problems[0]).toMatch(/\bq2\b/);
+    expect(problems[0]).toMatch(/trust solid but the cited rows compute too-thin/);
+    expect(problems[0]).toMatch(/empty cited result: q2/);
   });
 
-  it('unit: solid over a thin row the answer neither prints nor ranks is honest when the cells it prints are on thick rows (his decision 1 of 2026-10-21, Q4)', () => {
-    // Arrange: Q4's by-type table, the third row thin and unused
-    const types = executed(
-      'q1',
-      okGuarded(
-        [
-          { type: 'EATS Delivery', n: 99, active_per_hr: 2278.4 },
-          { type: 'Shop and pay', n: 41, active_per_hr: 2137.1 },
-          { type: 'Order and pay', n: 2, active_per_hr: 3936.0 },
-        ],
-        'n',
-        [2],
-      ),
-    );
-
-    // Act
-    const honest = problemsOf('solid', [types], {
-      answer: 'EATS Delivery made $22.78 active $/hr against $21.37 for Shop and pay.',
-    });
-    const dishonest = problemsOf('solid', [types], {
-      answer: 'Order and pay pays best at $39.36 active $/hr.',
-    });
-
-    // Assert
-    expect(honest).toEqual([]);
-    expect(dishonest).toHaveLength(1);
-    expect(dishonest[0]).toMatch(/solid/);
-    expect(dishonest[0]).toMatch(/\bq1\b/);
-    expect(dishonest[0]).toMatch(/\brow 3\b/);
-  });
-
-  it('unit: an uncited result with a thin row does not count against solid', () => {
+  it('unit: an uncited result with a thin row does not count: solid over the thick cited one stands', () => {
     // Arrange: q1 thick and cited, q2 thin but not cited
     const thinUncited = executed('q2', THIN_Q1.result);
 
     // Assert
     expect(problemsOf('solid', [THICK_Q1, thinUncited])).toEqual([]);
   });
-});
 
-describe('trustProblems: thin needs a thin row or an empty cited result, too-thin needs a citation', () => {
-  const WORDS: readonly Trust[] = ['thin', 'too-thin'];
-
-  it('unit: pass when a cited result has a thin row', () => {
+  it('unit: the answer text is never read for the word: a claim about sessions with the missing field set is not-in-data, the same claim without it is whatever the rows compute', () => {
     // Assert
-    for (const trust of WORDS) {
-      expect(problemsOf(trust, [THIN_Q1])).toEqual([]);
-    }
-  });
-
-  it('unit: pass when a cited result is empty', () => {
-    // Assert
-    for (const trust of WORDS) {
-      expect(problemsOf(trust, [THICK_Q1, EMPTY_Q2], { evidence: ['q1', 'q2'] })).toEqual([]);
-    }
-  });
-
-  it('unit: thin fails, naming the word, when every cited row is thick', () => {
-    // Act
-    const problems = problemsOf('thin', [THICK_Q1]);
-
-    // Assert
-    expect(problems).toHaveLength(1);
-    expect(problems[0]).toContain('thin');
-  });
-
-  it('unit: too-thin passes over thick rows the model judges too few for its claim', () => {
-    // Assert: rain on one day passes the guard (n 5) yet carries no claim
-    expect(problemsOf('too-thin', [THICK_Q1])).toEqual([]);
-  });
-
-  it('unit: fail when nothing is cited', () => {
-    // Assert
-    for (const trust of WORDS) {
-      const problems = problemsOf(trust, [THIN_Q1], { evidence: [] });
-      expect(problems).toHaveLength(1);
-      expect(problems[0]).toContain(trust);
-    }
-  });
-
-  it('unit: an uncited empty result does not rescue thin', () => {
-    // Assert
-    expect(problemsOf('thin', [THICK_Q1, EMPTY_Q2])).toHaveLength(1);
-  });
-});
-
-describe('trustProblems: not-in-data names a listed never-captured measurement in the missing field, never in prose', () => {
-  it('unit: passes with missing set, with no evidence (the one honest ungrounded answer) and with evidence', () => {
-    // Assert
-    expect(problemsOf('not-in-data', [], { missing: 'sessions', evidence: [] })).toEqual([]);
-    expect(problemsOf('not-in-data', [THICK_Q1], { missing: 'online-time-per-slice' })).toEqual([]);
-  });
-
-  it('unit: every id on the list is accepted; the answer text is not read', () => {
-    // Assert: a claim in prose with the field set still passes here: the field is the contract
-    for (const missing of NOT_CAPTURED_IDS) {
-      expect(
-        problemsOf('not-in-data', [], {
-          missing,
-          evidence: [],
-          answer: 'Dead sessions cluster on Fridays after 8 PM in Brooklyn.',
-        }),
-      ).toEqual([]);
-    }
-  });
-
-  it('unit: a measurement named under any other word is a problem naming the field (the one rule, both directions)', () => {
-    // Act
-    const problems = problemsOf('thin', [THIN_Q1], { missing: 'routes' });
-
-    // Assert
-    expect(problems).toHaveLength(1);
-    expect(problems[0]).toMatch(/\bmissing\b/);
-    expect(problems[0]).toMatch(/not-in-data/);
-  });
-
-  it('unit: fails, naming the word and the field, when missing is null, whatever the prose says', () => {
-    // Act: the old prose wording, now worth nothing without the field
-    const problems = problemsOf('not-in-data', [], {
-      missing: null,
-      evidence: [],
-      answer: 'Sessions within a day are not captured; the gap between runs is the only proxy.',
-    });
-
-    // Assert
-    expect(problems).toHaveLength(1);
-    expect(problems[0]).toMatch(/not-in-data/);
-    expect(problems[0]).toMatch(/\bmissing\b/);
-    expect(problems[0]).toContain('sessions');
+    expect(
+      problemsOf('not-in-data', [THICK_Q1], {
+        missing: 'sessions',
+        answer: 'Dead sessions cluster on Fridays after 8 PM in Brooklyn.',
+      }),
+    ).toEqual([]);
+    expect(
+      problemsOf('not-in-data', [THICK_Q1], {
+        missing: null,
+        answer: 'Sessions within a day are not captured; the gap between runs is the only proxy.',
+      })[0],
+    ).toMatch(/trust not-in-data but the cited rows compute solid/);
   });
 });
 
@@ -304,9 +192,14 @@ describe('trustProblems: the expected trust words of a question', () => {
     expect(problemsOf('thin', [THIN_Q1])).toEqual([]);
   });
 
-  it('unit: problems stack - solid over thin rows and outside the expectation gives two', () => {
-    // Act
-    const problems = problemsOf('solid', [THIN_Q1], {}, ['not-in-data']);
+  it('unit: problems stack - a drifted word that is also outside the expectation gives two', () => {
+    // Act: thin is what THIN_Q1 computes with no row used; solid drifted from it
+    const problems = problemsOf(
+      'solid',
+      [THIN_Q1],
+      { sample: { n: 15, unit: 'runs', slice: '' } },
+      ['not-in-data'],
+    );
 
     // Assert
     expect(problems).toHaveLength(2);

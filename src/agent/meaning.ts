@@ -1,6 +1,6 @@
 import { DAY_START_MIN, MINUTES_PER_DAY, MINUTES_PER_HOUR } from '../dayBoundary.js';
 import { NOT_CAPTURED } from './notCaptured.js';
-import { MIN_DAYS_PER_SLICE, MIN_RUNS_PER_SLICE } from './sampleSize.js';
+import { THIN_LIMITS } from './sampleSize.js';
 import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from './tables.js';
 import { BREAK_GAP_MIN, WAIT_MIN_SQL, WAIT_ROWS_SQL } from './waitRule.js';
 
@@ -44,8 +44,8 @@ export const LATE_START_MIN = LATE_START_HOUR * MINUTES_PER_HOUR;
 const LATE_START_LABEL = `${String(LATE_START_HOUR - 12)} PM`;
 /** The day_shape column, named after the hour so the name follows it. */
 export const LATE_START_COLUMN = `started_after_${String(LATE_START_HOUR - 12)}pm`;
-const THIN_TRIPS = `thin under ${String(MIN_RUNS_PER_SLICE)} trips`;
-const THIN_DAYS = `thin under ${String(MIN_DAYS_PER_SLICE)} days`;
+const THIN_TRIPS = `thin at ${String(THIN_LIMITS.runs)} or fewer trips`;
+const THIN_DAYS = `thin at ${String(THIN_LIMITS.days)} or fewer days`;
 
 export interface TimeOfDayBand {
   readonly name: string;

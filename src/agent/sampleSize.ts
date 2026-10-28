@@ -8,8 +8,11 @@ import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from './tables.js';
 // - count column: `n` (runs) or `n_days` (days) - the column an aggregate
 //   query must return so every group carries its own sample size. `n` wins
 //   when both are present.
-// - thin: a group whose count is below the minimum for its unit, or whose
-//   count is not a whole number at all. May be reported, never ranked.
+// - thin: a group whose count is at or under the limit for its unit (one
+//   shape everywhere, thin = n <= limit, the limits in one table: his
+//   ruling of 2026-10-27 after Kun), or whose count is not a whole number
+//   at all. A row carrying both n and n_days is thin when either is. May
+//   be reported, never ranked.
 // - no-ranking note: the sentence added to a result with any thin group. It
 //   names the thin rows by their 1-based position, so the model reads which
 //   groups are thin from the note alone; thinRows carries the same rows as
@@ -22,21 +25,26 @@ import { DAY_COUNT_COLUMN, RUN_COUNT_COLUMN } from './tables.js';
 //   rows ARE the whole: a truncated result and a row-level listing whose
 //   count is COUNT(*) OVER () (the same n on every row) carry none.
 
-/** Driver-picked starting values (D5), tuned only on evidence. */
-export const MIN_RUNS_PER_SLICE = 5;
-export const MIN_DAYS_PER_SLICE = 3;
+/** The thin limits, one table (his ruling of 2026-10-27): a slice of this
+ * many runs or days, or fewer, is thin. Driver-picked (D5), tuned only on
+ * evidence. */
+export const THIN_LIMITS = { runs: 5, days: 3 } as const;
+export type ThinUnit = keyof typeof THIN_LIMITS;
+
+/** The one thin test: a count at or under its unit's limit, or no whole
+ * number at all. */
+export function isThinCount(count: unknown, unit: ThinUnit): boolean {
+  return !Number.isInteger(count) || (count as number) <= THIN_LIMITS[unit];
+}
 
 export type CountColumn = typeof RUN_COUNT_COLUMN | typeof DAY_COUNT_COLUMN;
 
-interface SliceRule {
-  readonly minimum: number;
-  readonly unit: 'runs' | 'days';
-}
-
-const SLICE_RULE_BY_COLUMN: Readonly<Record<CountColumn, SliceRule>> = {
-  [RUN_COUNT_COLUMN]: { minimum: MIN_RUNS_PER_SLICE, unit: 'runs' },
-  [DAY_COUNT_COLUMN]: { minimum: MIN_DAYS_PER_SLICE, unit: 'days' },
+export const THIN_UNIT_BY_COLUMN: Readonly<Record<CountColumn, ThinUnit>> = {
+  [RUN_COUNT_COLUMN]: 'runs',
+  [DAY_COUNT_COLUMN]: 'days',
 };
+
+const COUNT_COLUMNS: readonly CountColumn[] = [RUN_COUNT_COLUMN, DAY_COUNT_COLUMN];
 
 /** The aggregate calls the model is expected to write, matched as `name(`
  * anywhere in the text - inside a string or comment too, which over-flags
@@ -80,20 +88,28 @@ function countColumnOf(columns: readonly string[]): CountColumn | null {
   return null;
 }
 
-function isThin(row: QueryRow, column: CountColumn): boolean {
-  const count = row[column];
-  return !Number.isInteger(count) || (count as number) < SLICE_RULE_BY_COLUMN[column].minimum;
+/** A row is thin when any count column the result carries is thin. */
+function isThinRow(row: QueryRow, columns: readonly string[]): boolean {
+  return COUNT_COLUMNS.some(
+    (column) => columns.includes(column) && isThinCount(row[column], THIN_UNIT_BY_COLUMN[column]),
+  );
+}
+
+function limitTextOf(unit: ThinUnit): string {
+  return `${String(THIN_LIMITS[unit])} or fewer ${unit}`;
 }
 
 /** Names the thin rows by 1-based position so the note stands on its own. */
 function noRankingNoteFor(
-  column: CountColumn,
+  columns: readonly string[],
   thinRows: readonly number[],
   rowCount: number,
 ): string {
-  const { minimum, unit } = SLICE_RULE_BY_COLUMN[column];
+  const limits = COUNT_COLUMNS.filter((column) => columns.includes(column))
+    .map((column) => limitTextOf(THIN_UNIT_BY_COLUMN[column]))
+    .join(' or ');
   const positions = thinRows.map((index) => String(index + 1)).join(', ');
-  return `Thin groups (under ${String(minimum)} ${unit}; rows ${positions} of ${String(rowCount)}): they may be reported, but not ranked and not called best or worst.`;
+  return `Thin groups (${limits}; rows ${positions} of ${String(rowCount)}): they may be reported, but not ranked and not called best or worst.`;
 }
 
 function joinNotes(notes: readonly (string | null)[]): string | null {
@@ -138,10 +154,12 @@ export function guardSampleSize(sql: string, result: QueryResult): GuardedResult
   if (countColumn === null) {
     return { ok: false, kind: 'missing-n', message: MISSING_COUNT_MESSAGE };
   }
-  const thinRows = result.rows.flatMap((row, index) => (isThin(row, countColumn) ? [index] : []));
+  const thinRows = result.rows.flatMap((row, index) =>
+    isThinRow(row, result.columns) ? [index] : [],
+  );
   const note = joinNotes([
     result.note,
-    thinRows.length > 0 ? noRankingNoteFor(countColumn, thinRows, result.rows.length) : null,
+    thinRows.length > 0 ? noRankingNoteFor(result.columns, thinRows, result.rows.length) : null,
   ]);
   const isWhole = !result.truncated && !WINDOW_COUNT_PATTERN.test(sql);
   return {

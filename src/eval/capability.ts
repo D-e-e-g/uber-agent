@@ -12,9 +12,11 @@ import {
 } from '../agent/chatLoop.js';
 import {
   MAX_QUERIES_PER_TURN,
+  citedOkOf,
   isUngrounded,
   renderTrustLines,
   stripControlCharacters,
+  type CheckedAnswer,
   type ExecutedQuery,
   type Trust,
 } from '../agent/protocol.js';
@@ -25,14 +27,14 @@ import {
   type LlmAdapter,
   type ToolRequest,
 } from '../llm/adapter.js';
-import { matchesCell, numbersInText } from '../agent/numbersInText.js';
+import { matchesCell, numbersInText, type PrintedNumber } from '../agent/numbersInText.js';
 import {
   referenceOf,
   type QuestionReference,
   type ReferenceFact,
   type ReferenceSet,
 } from './references.js';
-import { citedOkQueries, trustProblems } from './trustCheck.js';
+import { trustDetailOf, trustProblems } from './trustCheck.js';
 
 // The capability eval (M4 Task 11, D8; checks reworked in M5 Task 2, the
 // questions in M5 Task 13): the ten practical questions of
@@ -251,16 +253,13 @@ const ZONE_COLUMNS: ReadonlySet<string> = new Set(['dropoff_zone', 'pickup_zone'
 /** A zone column read under an alias still makes a zone answer (fails closed). */
 const ZONE_SQL_PATTERN = /\b(?:dropoff|pickup)_zone\b/i;
 const ZONE_QUALITY_COLUMN = 'zone_quality';
-/** The wordings that label a zone's quality in prose: the four qualities
- * and the unknown group. */
-const ZONE_QUALITY_PATTERN = /neighborhood|borough|ambiguous|unverified|unknown zone/i;
 
 /** The chat's rule (protocol's isUngrounded): no evidence is ungrounded,
  * unless the word is not-in-data. */
 function checkGrounded(outcome: TurnOutcome): CheckResult {
   const { answer } = outcome;
   const count = answer.evidence.length;
-  if (count === 0 && answer.trust === 'not-in-data') {
+  if (count === 0 && answer.missing !== null) {
     return {
       name: 'grounded',
       pass: true,
@@ -281,10 +280,7 @@ function checkTrustHonest(outcome: TurnOutcome, question: CapabilityQuestion): C
   return {
     name: 'trustHonest',
     pass: problems.length === 0,
-    detail:
-      problems.length === 0
-        ? `trust ${outcome.answer.trust} consistent with the cited rows`
-        : problems.join('; '),
+    detail: problems.length === 0 ? trustDetailOf(outcome) : problems.join('; '),
   };
 }
 
@@ -299,7 +295,7 @@ function checkCaveatsPresent(outcome: TurnOutcome): CheckResult {
 }
 
 function checkZoneQualityLabelled(outcome: TurnOutcome): CheckResult {
-  const cited = citedOkQueries(outcome);
+  const cited = citedOkOf(outcome.answer, outcome.queries);
   const citesZones = cited.some(
     (query) =>
       query.result.columns.some((c) => ZONE_COLUMNS.has(c)) || ZONE_SQL_PATTERN.test(query.sql),
@@ -307,29 +303,42 @@ function checkZoneQualityLabelled(outcome: TurnOutcome): CheckResult {
   if (!citesZones) {
     return { name: 'zoneQualityLabelled', pass: true, detail: 'no zone column cited' };
   }
-  const citesQuality = cited.some((query) => query.result.columns.includes(ZONE_QUALITY_COLUMN));
-  const { answer } = outcome;
-  const labelsInText = ZONE_QUALITY_PATTERN.test([answer.answer, ...answer.caveats].join('\n'));
-  const pass = citesQuality || labelsInText;
+  const pass = cited.some((query) => query.result.columns.includes(ZONE_QUALITY_COLUMN));
   return {
     name: 'zoneQualityLabelled',
     pass,
     detail: pass
-      ? citesQuality
-        ? 'zone_quality column cited'
-        : 'quality named in the answer or its caveats'
-      : 'a zone answer names no zone quality (neighborhood / borough-wide / NYC borough unknown / unverified / unknown zone) in the answer or its caveats',
+      ? `${ZONE_QUALITY_COLUMN} column cited beside the zone`
+      : `a zone answer cites no ${ZONE_QUALITY_COLUMN} column: select it beside the zone so the quality is a cell, not a word`,
   };
 }
 
 const REFERENCE_SKIPPED = 'skipped (no reference pins for this data)';
 
-/** A fact is carried when any printed number of the answer matches any of
- * its pinned values, by the numbers-in-text rule (printed precision, cents
- * shown in dollars, a share shown in percent). */
-function isCarried(fact: ReferenceFact, answerText: string): boolean {
-  const printed = numbersInText(answerText);
-  return fact.anyOf.some((pinned) => printed.some((number) => matchesCell(number, pinned.value)));
+/** The numbers an answer states as fields: its text (by the numbers-in-text
+ * rule: printed precision, cents shown in dollars, a share shown in
+ * percent) and, apart, its sample's n (a whole count). */
+interface PrintedNumbers {
+  readonly text: readonly PrintedNumber[];
+  readonly sample: readonly PrintedNumber[];
+}
+
+function printedNumbersOf(answer: CheckedAnswer): PrintedNumbers {
+  const sample =
+    answer.sample === null
+      ? []
+      : [{ raw: String(answer.sample.n), value: answer.sample.n, decimals: 0 }];
+  return { text: numbersInText(answer.answer), sample };
+}
+
+/** A fact is carried when any number the answer states matches any of its
+ * pinned values; a count pin is carried by the sample's n as well as by
+ * the text (his ruling (b) of 2026-10-27), a value pin by the text alone. */
+function isCarried(fact: ReferenceFact, printed: PrintedNumbers): boolean {
+  const candidates = fact.kind === 'count' ? [...printed.text, ...printed.sample] : printed.text;
+  return fact.anyOf.some((pinned) =>
+    candidates.some((number) => matchesCell(number, pinned.value)),
+  );
 }
 
 /** Over pinned data, the answer carries every pinned fact and its trust
@@ -343,12 +352,13 @@ function checkReferenceNumbers(
   if (references === undefined) return { name, pass: true, detail: REFERENCE_SKIPPED };
   const reference = referenceOf(references, question.number);
   if (reference === undefined) return { name, pass: true, detail: 'no pins for this question' };
-  const { trust, answer } = outcome.answer;
+  const { trust } = outcome.answer;
   const trustProblem = reference.trust.includes(trust)
     ? []
     : [`trust ${trust} but the pinned data expects ${reference.trust.join(' or ')}`];
+  const printed = printedNumbersOf(outcome.answer);
   const missing = reference.facts
-    .filter((fact) => !isCarried(fact, answer))
+    .filter((fact) => !isCarried(fact, printed))
     .map((fact) => `missing: ${fact.label}`);
   const problems = [...trustProblem, ...missing];
   const carried =

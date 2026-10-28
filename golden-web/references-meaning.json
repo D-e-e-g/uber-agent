@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pinnedAt": "2026-10-27T14:15:44.883Z",
+  "pinnedAt": "2026-10-28T01:30:42.254Z",
   "questions": [
     {
       "number": 1,
@@ -11,6 +11,7 @@
       "facts": [
         {
           "label": "the waits counted (38)",
+          "kind": "count",
           "anyOf": [
             {
               "sql": "SELECT COUNT(*) AS n FROM waits",
@@ -22,6 +23,7 @@
         },
         {
           "label": "the median wait (0.5 minutes)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT median(wait_min) AS median_wait_min FROM waits",
@@ -42,6 +44,7 @@
       "facts": [
         {
           "label": "the waits counted (38)",
+          "kind": "count",
           "anyOf": [
             {
               "sql": "SELECT COUNT(*) AS n FROM waits",
@@ -53,6 +56,7 @@
         },
         {
           "label": "the median wait (0.5 minutes)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT median(wait_min) AS median_wait_min FROM waits",
@@ -73,6 +77,7 @@
       "facts": [
         {
           "label": "the waits counted (38)",
+          "kind": "count",
           "anyOf": [
             {
               "sql": "SELECT COUNT(*) AS n FROM waits",
@@ -84,6 +89,7 @@
         },
         {
           "label": "the median wait (0.5 minutes)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT median(wait_min) AS median_wait_min FROM waits",
@@ -104,6 +110,7 @@
       "facts": [
         {
           "label": "the days with online time (6)",
+          "kind": "count",
           "anyOf": [
             {
               "sql": "SELECT COUNT(*) AS n_days FROM day_rates",
@@ -115,6 +122,7 @@
         },
         {
           "label": "the median of a day's dead time (28.5 minutes)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT median(dead_min) AS median_dead_min FROM day_rates",
@@ -135,6 +143,7 @@
       "facts": [
         {
           "label": "the days' dead time in all (183 minutes)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(dead_min) AS dead_min FROM day_rates",
@@ -146,6 +155,7 @@
         },
         {
           "label": "the waits in all (199 minutes)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(wait_min) AS wait_min FROM waits",
@@ -166,6 +176,7 @@
       "facts": [
         {
           "label": "per hour online, promotions included ($28.58/hr)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(total_cents) * 60.0 / SUM(online_min) AS per_hr_online FROM day_rates",
@@ -177,6 +188,7 @@
         },
         {
           "label": "per hour on a trip ($29.28/hr)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS per_hr_on_trip FROM trips",
@@ -196,6 +208,7 @@
       "facts": [
         {
           "label": "Shop and pay per hour on a trip, the named proxy ($24.28/hr)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS per_hr_on_trip FROM trips WHERE type = 'Shop and pay'",
@@ -216,6 +229,7 @@
       "facts": [
         {
           "label": "the days that started at 2 PM or later (4)",
+          "kind": "count",
           "anyOf": [
             {
               "sql": "SELECT COUNT(*) AS n_days FROM day_shape WHERE started_after_2pm = 1",
@@ -236,6 +250,7 @@
       "facts": [
         {
           "label": "the offer's pay per hour on the trip ($19.20/hr)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT 800 * 60.0 / 25 AS offer_cents_per_hr",
@@ -247,6 +262,7 @@
         },
         {
           "label": "his per hour on a trip over every trip ($29.28/hr)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS per_hr_on_trip FROM trips",
@@ -274,6 +290,7 @@
       "facts": [
         {
           "label": "the Order and pay trips (2)",
+          "kind": "count",
           "anyOf": [
             {
               "sql": "SELECT COUNT(*) AS n FROM trips WHERE type = 'Order and pay'",
@@ -315,6 +332,7 @@
       "facts": [
         {
           "label": "promotions in all ($35.23)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(promotions_cents) AS promotions_cents FROM day_rates",
@@ -326,6 +344,7 @@
         },
         {
           "label": "pay in all ($1150.88)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(total_cents) AS total_cents FROM day_rates",
@@ -346,6 +365,7 @@
       "facts": [
         {
           "label": "trips before 2 PM (4)",
+          "kind": "count",
           "anyOf": [
             {
               "sql": "SELECT COUNT(*) AS n FROM trips WHERE start_minute + is_spillover * 1440 < 840",
@@ -357,6 +377,7 @@
         },
         {
           "label": "trips from 2 PM on (44)",
+          "kind": "count",
           "anyOf": [
             {
               "sql": "SELECT COUNT(*) AS n FROM trips WHERE start_minute + is_spillover * 1440 >= 840",
@@ -368,6 +389,7 @@
         },
         {
           "label": "trips in all (48)",
+          "kind": "count",
           "anyOf": [
             {
               "sql": "SELECT COUNT(*) AS n FROM trips",
@@ -388,6 +410,7 @@
       "facts": [
         {
           "label": "dinner per hour on a trip ($33.56/hr)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS per_hr_on_trip FROM trips WHERE time_of_day = 'dinner'",
@@ -399,6 +422,7 @@
         },
         {
           "label": "lunch per hour on a trip ($24.52/hr)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS per_hr_on_trip FROM trips WHERE time_of_day = 'lunch'",
@@ -419,6 +443,7 @@
       "facts": [
         {
           "label": "the median wait at lunch (0 minutes)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT median(wait_min) AS median_wait_min FROM waits WHERE time_of_day = 'lunch'",
@@ -430,6 +455,7 @@
         },
         {
           "label": "the median wait at dinner (0.5 minutes)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT median(wait_min) AS median_wait_min FROM waits WHERE time_of_day = 'dinner'",
@@ -450,6 +476,7 @@
       "facts": [
         {
           "label": "Shop and pay per hour on a trip ($24.28/hr)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS per_hr_on_trip FROM trips WHERE type = 'Shop and pay'",
@@ -461,6 +488,7 @@
         },
         {
           "label": "the Shop and pay trips (16)",
+          "kind": "count",
           "anyOf": [
             {
               "sql": "SELECT COUNT(*) AS n FROM trips WHERE type = 'Shop and pay'",

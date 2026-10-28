@@ -237,7 +237,7 @@ describe('the trust rules over a stub database', () => {
     };
   }
 
-  it("M10: one zone's waits are never solid: 5 waits pin thin or too-thin (his ruling), 40 waits too, under 5 too-thin", () => {
+  it("M10: one zone's waits are never solid: 5 waits pin too-thin (his ruling: 5 is thin), 6 and 40 waits thin or too-thin, under 5 too-thin", () => {
     const withWaits = (n: number) =>
       referenceOf(
         deriveMeaningReferences(
@@ -246,7 +246,8 @@ describe('the trust rules over a stub database', () => {
         10,
       );
 
-    expect(withWaits(5)?.trust).toEqual(['thin', 'too-thin']);
+    expect(withWaits(5)?.trust).toEqual(['too-thin']);
+    expect(withWaits(6)?.trust).toEqual(['thin', 'too-thin']);
     expect(withWaits(40)?.trust).toEqual(['thin', 'too-thin']);
     expect(withWaits(4)?.trust).toEqual(['too-thin']);
     expect(withWaits(5)?.facts.map((fact) => fact.label)).toEqual([
@@ -255,7 +256,7 @@ describe('the trust rules over a stub database', () => {
     ]);
   });
 
-  it('M13: no weather at all pins not-in-data or too-thin; 5 snow trips on one day too-thin; 5 over 3 days solid or thin', () => {
+  it('M13: no weather at all pins not-in-data or too-thin; 5 snow trips on one day too-thin; 6 over 3 days still too-thin (3 days is thin); 6 over 4 days solid or thin', () => {
     const snow = (withWeather: number, n: number, nDays: number) =>
       referenceOf(
         deriveMeaningReferences(
@@ -269,10 +270,11 @@ describe('the trust rules over a stub database', () => {
 
     expect(snow(0, 0, 0)).toEqual(['not-in-data', 'too-thin']);
     expect(snow(100, 5, 1)).toEqual(['too-thin']);
-    expect(snow(100, 5, 3)).toEqual(['solid', 'thin']);
+    expect(snow(100, 6, 3)).toEqual(['too-thin']);
+    expect(snow(100, 6, 4)).toEqual(['solid', 'thin']);
   });
 
-  it('M12: one thick weekday leaves thin or too-thin; both thick, solid or thin', () => {
+  it('M12: one thick weekday (4 days; 3 is thin) leaves thin or too-thin; both thick, solid or thin; neither, too-thin', () => {
     const monThu = (mon: number, thu: number) =>
       referenceOf(
         deriveMeaningReferences(
@@ -284,8 +286,9 @@ describe('the trust rules over a stub database', () => {
         12,
       )?.trust;
 
-    expect(monThu(3, 1)).toEqual(['thin', 'too-thin']);
-    expect(monThu(3, 3)).toEqual(['solid', 'thin']);
+    expect(monThu(4, 1)).toEqual(['thin', 'too-thin']);
+    expect(monThu(4, 4)).toEqual(['solid', 'thin']);
+    expect(monThu(3, 3)).toEqual(['too-thin']);
     expect(monThu(1, 1)).toEqual(['too-thin']);
   });
 });
