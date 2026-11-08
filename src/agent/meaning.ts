@@ -170,16 +170,20 @@ const DAY_RATES_VIEW: ViewEntry = {
   name: 'day_rates',
   words: ["a day's numbers", 'a worked day', 'by day of week', 'online time', 'active time'],
   meaning:
-    "one earnings day with online time, from Uber's day summary, with its two per-hour-online rates (pooled over days, use the measures below)",
+    "one earnings day with online time, from Uber's day summary, with its two per-hour-online rates (pooled over days, use the measures below) and, beside its dead_min, that day's waits summed (waits_min), so the two clocks compare over every worked day",
   source: "Uber's day summary",
   select:
-    'SELECT date, day_of_week, online_min, active_min, dead_min, completed_runs, uber_trip_count, net_fare_cents, tip_cents, other_earnings_cents AS promotions_cents, total_cents, total_cents * 60.0 / online_min AS per_hr_online, (total_cents - other_earnings_cents) * 60.0 / online_min AS per_hr_online_no_promo FROM days WHERE online_min > 0',
+    'SELECT date, day_of_week, online_min, active_min, dead_min, completed_runs, uber_trip_count, net_fare_cents, tip_cents, other_earnings_cents AS promotions_cents, total_cents, total_cents * 60.0 / online_min AS per_hr_online, (total_cents - other_earnings_cents) * 60.0 / online_min AS per_hr_online_no_promo, COALESCE((SELECT SUM(wait_min) FROM waits WHERE waits.earnings_date = days.date), 0) AS waits_min FROM days WHERE online_min > 0',
   columns: [
     ['promotions_cents', 'promotions and other non-fare pay that day (days.other_earnings_cents)'],
     ['per_hr_online', "that day's pay for each hour online, promotions included"],
     ['per_hr_online_no_promo', "that day's pay for each hour online without promotions"],
+    [
+      'waits_min',
+      "that day's between-trip waits summed (the waits view), 0 on a day with no wait row (one trip, so nothing to wait for): the only way to compare the waits with dead_min",
+    ],
   ],
-  limits: `day or day-of-week grain only: online time exists per day, never per window, zone or type; ${THIN_DAYS} (COUNT(*) AS ${DAY_COUNT_COLUMN})`,
+  limits: `day or day-of-week grain only: online time exists per day, never per window, zone or type; ${THIN_DAYS} (COUNT(*) AS ${DAY_COUNT_COLUMN}). Waits against dead time is SUM(waits_min) against SUM(dead_min) over every row of this view: every worked day counts, a day with no wait row as zero, never dropped`,
 };
 
 const PER_HR_ONLINE: MeasureEntry = {
@@ -222,7 +226,7 @@ const WAITS_VIEW: ViewEntry = {
   source: 'the trip list',
   select: `SELECT trips.*, ${WAIT_MIN_SQL} AS wait_min FROM trips WHERE ${WAIT_ROWS_SQL}`,
   columns: [['wait_min', `${WAIT_MIN_SQL}: the wait in minutes, never negative`]],
-  limits: `left out, and stated when asked about waits: the day's last trips (gap_to_next_min IS NULL) and the breaks (gap_to_next_min > ${String(BREAK_GAP_MIN)}), both counted from trips; a few long waits drag the average, so give median(wait_min) and COUNT(*) AS ${RUN_COUNT_COLUMN} beside AVG(wait_min); not a day's dead_min`,
+  limits: `left out, and stated when asked about waits: the day's last trips (gap_to_next_min IS NULL) and the breaks (gap_to_next_min > ${String(BREAK_GAP_MIN)}), both counted from trips; a few long waits drag the average, so give median(wait_min) and COUNT(*) AS ${RUN_COUNT_COLUMN} beside AVG(wait_min); not a day's dead_min: to set the waits against dead time, read day_rates.waits_min beside dead_min over every worked day, never a join that drops the days with no wait row`,
 };
 
 const DEAD_MIN: ColumnEntry = {
@@ -233,7 +237,7 @@ const DEAD_MIN: ColumnEntry = {
   source: "Uber's day summary",
   column: 'day_rates.dead_min',
   limits:
-    'per day only; where in the day it fell is not captured; a different clock from the waits (trip times): close in total, not day by day, so never add one to the other',
+    'per day only; where in the day it fell is not captured; a different clock from the waits (trip times): close in total, not day by day, so never add one to the other. Asked whether the waits add up to the dead time, compare SUM(waits_min) with SUM(dead_min) over every row of day_rates (all worked days; a day with no wait row counts zero wait minutes and stays in), and may add that such a day had dead minutes and no wait row',
 };
 
 const DAY_SHAPE_VIEW: ViewEntry = {
@@ -319,15 +323,15 @@ const NOT_IN_DATA: NotInDataEntry = {
     'the trust word is not-in-data with missing set to the id, the answer names the measurement first; a proxy may follow, named as a proxy; promotions are not surge',
 };
 
-/** Every entry, in glossary order: the views first, their measures beside
+/** Every entry, in glossary order: the trip clock first (trips, its rate,
  * them, then the lists, then what is not in the data. */
 export const MEANING_ENTRIES: readonly MeaningEntry[] = [
   TRIPS_VIEW,
   PER_HR_ON_TRIP,
+  WAITS_VIEW,
   DAY_RATES_VIEW,
   PER_HR_ONLINE,
   PER_HR_ONLINE_NO_PROMO,
-  WAITS_VIEW,
   DEAD_MIN,
   DAY_SHAPE_VIEW,
   TIME_OF_DAY_LIST,
@@ -337,7 +341,8 @@ export const MEANING_ENTRIES: readonly MeaningEntry[] = [
   NOT_IN_DATA,
 ];
 
-/** The views, in creation order (waits reads trips; day_shape reads trips). */
+/** The views, in creation order (waits reads trips; day_rates reads waits;
+ * day_shape reads trips). */
 export const MEANING_VIEWS: readonly ViewEntry[] = MEANING_ENTRIES.filter(
   (entry): entry is ViewEntry => entry.kind === 'view',
 );

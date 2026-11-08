@@ -53,8 +53,8 @@ describe('the views exist, read-only', () => {
     expect(rows.map((row) => row.name)).toStrictEqual(MEANING_VIEWS.map((view) => view.name));
     expect(MEANING_VIEWS.map((view) => view.name)).toStrictEqual([
       'trips',
-      'day_rates',
       'waits',
+      'day_rates',
       'day_shape',
     ]);
   });
@@ -222,6 +222,46 @@ describe("day_rates: Uber's day summary with per hour online, promotions in and 
     );
 
     expect(row).toStrictEqual({ dead: 183, med: 28.5, mn: 12, mx: 52 });
+  });
+
+  it("waits_min is that day's between-trip waits summed, so the two clocks compare over every worked day: 199 wait minutes against 183 dead over all 6 golden days (his verdict on M5 of 2026-11-07)", () => {
+    // Act
+    const byDay = rowsOf(db.runQuery('SELECT date, waits_min FROM day_rates ORDER BY date'));
+    const totals = rowOf(
+      'SELECT COUNT(*) AS n_days, SUM(waits_min) AS waits, SUM(dead_min) AS dead FROM day_rates',
+    );
+
+    // Assert: each day's waits_min is the waits view summed for that day; the totals are the whole
+    expect(byDay.map((row) => row.waits_min)).toStrictEqual([0, 54, 9, 17, 84, 35]);
+    expect(totals).toStrictEqual({ n_days: 6, waits: 199, dead: 183 });
+    expect(rowOf('SELECT SUM(wait_min) AS waits FROM waits')).toStrictEqual({ waits: 199 });
+  });
+
+  it('a worked day with no wait row (one trip, so nothing to wait for) keeps its row with waits_min 0: never dropped from the comparison', async () => {
+    // Arrange: the golden week with 2026-06-02 cut to its first completed run
+    const golden = await loadGoldenSource();
+    const oneTripDay = '2026-06-02';
+    const firstRun = golden.store.runs.find(
+      (run) => run.earningsDate === oneTripDay && run.status === 'completed',
+    );
+    const runs = golden.store.runs.filter(
+      (run) => run.earningsDate !== oneTripDay || run === firstRun,
+    );
+    const trimmed = openQueryDb(buildDataset([{ ...golden, store: { ...golden.store, runs } }]));
+
+    try {
+      // Act
+      const result = trimmed.runQuery(
+        `SELECT waits_min, dead_min, (SELECT COUNT(*) FROM trips WHERE earnings_date = '${oneTripDay}') AS n_trips, (SELECT COUNT(*) FROM waits WHERE earnings_date = '${oneTripDay}') AS n_waits FROM day_rates WHERE date = '${oneTripDay}'`,
+      );
+
+      // Assert: the day summary still carries its 25 dead minutes; the trip list has one trip and no wait
+      expect(rowsOf(result)).toStrictEqual([
+        { waits_min: 0, dead_min: 25, n_trips: 1, n_waits: 0 },
+      ]);
+    } finally {
+      trimmed.close();
+    }
   });
 });
 
