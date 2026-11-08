@@ -64,10 +64,18 @@ const TRIP_COUNT_SQL = 'SELECT COUNT(*) AS n FROM trips';
 const PER_HR_ONLINE_SQL =
   'SELECT SUM(total_cents) * 60.0 / SUM(online_min) AS per_hr_online FROM day_rates';
 const PER_HR_ON_TRIP = 'SUM(total_cents) * 60.0 / SUM(duration_min) AS per_hr_on_trip';
-/** M9's offer: $8 for 25 minutes, read as cents per hour by its own query
- * so the figure is a cell, never prose arithmetic. */
-const OFFER_CENTS = 800;
-const OFFER_MINUTES = 25;
+/** The offer bar (his D1 of 2026-11-08): pay for each hour on a trip before
+ * tips, since an offer shows its pay without the tip. */
+const PER_HR_ON_TRIP_NO_TIP_SQL =
+  'SELECT SUM(total_cents - tip_cents) * 60.0 / SUM(duration_min) AS per_hr_on_trip_no_tip FROM trips';
+/** The offers judged: M9's $8 for 25 minutes (tuned on since his D4 of
+ * 2026-11-08) and the held-out M20, $9 for 35 minutes; each read as cents
+ * per hour by its own query so the figure is a cell, never prose arithmetic. */
+const OFFERS = [
+  { number: 9, cents: 800, minutes: 25 },
+  { number: 20, cents: 900, minutes: 35 },
+] as const;
+type Offer = (typeof OFFERS)[number];
 /** M10's zone, by name. */
 const ONE_ZONE = 'Hollis';
 const LATE_START_LABEL = `${String(LATE_START_HOUR - 12)} PM`;
@@ -258,22 +266,25 @@ function laterStart(db: QueryDb): QuestionReference {
   };
 }
 
-function offerChoice(db: QueryDb): QuestionReference {
+function offerChoice(db: QueryDb, offer: Offer): QuestionReference {
   const trips = countOf(db, TRIP_COUNT_SQL, 'n');
   return {
-    number: 9,
+    number: offer.number,
     trust: countTrust(trips, 'runs'),
     facts: [
       ...rateFact(
         "the offer's pay per hour on the trip",
         pinCell(
           db,
-          `SELECT ${String(OFFER_CENTS)} * 60.0 / ${String(OFFER_MINUTES)} AS offer_cents_per_hr`,
+          `SELECT ${String(offer.cents)} * 60.0 / ${String(offer.minutes)} AS offer_cents_per_hr`,
           'offer_cents_per_hr',
           RATE_DECIMALS,
         ),
       ),
-      ...rateFact('his per hour on a trip over every trip', perHrOnTripPin(db)),
+      ...rateFact(
+        'his per hour on a trip before tips over every trip',
+        pinCell(db, PER_HR_ON_TRIP_NO_TIP_SQL, 'per_hr_on_trip_no_tip', RATE_DECIMALS),
+      ),
     ],
   };
 }
@@ -435,7 +446,7 @@ export function deriveMeaningReferences(db: QueryDb): readonly QuestionReference
     perHour(db),
     perHourOnlineByType(db),
     laterStart(db),
-    offerChoice(db),
+    offerChoice(db, OFFERS[0]),
     oneZone(db),
     orderAndPay(db),
     mondaysAgainstThursdays(db),
@@ -446,5 +457,6 @@ export function deriveMeaningReferences(db: QueryDb): readonly QuestionReference
     dinnerAgainstLunch(db),
     waitsLunchAgainstDinner(db),
     perHourOnTripByType(db),
+    offerChoice(db, OFFERS[1]),
   ];
 }

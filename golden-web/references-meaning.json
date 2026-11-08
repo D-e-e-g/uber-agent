@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pinnedAt": "2026-11-08T03:18:37.080Z",
+  "pinnedAt": "2026-11-08T04:17:13.356Z",
   "questions": [
     {
       "number": 1,
@@ -261,13 +261,13 @@
           ]
         },
         {
-          "label": "his per hour on a trip over every trip ($29.28/hr)",
+          "label": "his per hour on a trip before tips over every trip ($24.82/hr)",
           "kind": "value",
           "anyOf": [
             {
-              "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS per_hr_on_trip FROM trips",
-              "column": "per_hr_on_trip",
-              "value": 2927.9,
+              "sql": "SELECT SUM(total_cents - tip_cents) * 60.0 / SUM(duration_min) AS per_hr_on_trip_no_tip FROM trips",
+              "column": "per_hr_on_trip_no_tip",
+              "value": 2482.25,
               "decimals": 2
             }
           ]
@@ -495,6 +495,39 @@
               "column": "n",
               "value": 16,
               "decimals": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 20,
+      "trust": [
+        "solid",
+        "partly thin"
+      ],
+      "facts": [
+        {
+          "label": "the offer's pay per hour on the trip ($15.43/hr)",
+          "kind": "value",
+          "anyOf": [
+            {
+              "sql": "SELECT 900 * 60.0 / 35 AS offer_cents_per_hr",
+              "column": "offer_cents_per_hr",
+              "value": 1542.86,
+              "decimals": 2
+            }
+          ]
+        },
+        {
+          "label": "his per hour on a trip before tips over every trip ($24.82/hr)",
+          "kind": "value",
+          "anyOf": [
+            {
+              "sql": "SELECT SUM(total_cents - tip_cents) * 60.0 / SUM(duration_min) AS per_hr_on_trip_no_tip FROM trips",
+              "column": "per_hr_on_trip_no_tip",
+              "value": 2482.25,
+              "decimals": 2
             }
           ]
         }

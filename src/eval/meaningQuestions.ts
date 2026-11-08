@@ -27,7 +27,7 @@ function held(question: CapabilityQuestion): CapabilityQuestion {
   return { ...question, heldOut: true };
 }
 
-/** The questions, mirroring the spec's table M1 to M18, then M19. */
+/** The questions, mirroring the spec's table M1 to M18, then M19 and M20. */
 export const MEANING_QUESTIONS: readonly CapabilityQuestion[] = [
   {
     number: 1,
@@ -78,12 +78,13 @@ export const MEANING_QUESTIONS: readonly CapabilityQuestion[] = [
     question: 'If I start my shift after 2 PM, do I make more per hour online?',
     evalOnly: false,
   },
-  held({
+  {
     number: 9,
-    title: 'An $8 offer for 25 minutes (held out)',
+    title:
+      'An $8 offer for 25 minutes (tuned on since the offer bar was decided, his D4 of 2026-11-08)',
     question: 'Is an $8 offer for 25 minutes worth it?',
     evalOnly: false,
-  }),
+  },
   {
     number: 10,
     title: 'Hollis as a dropoff',
@@ -145,4 +146,11 @@ export const MEANING_QUESTIONS: readonly CapabilityQuestion[] = [
     question: 'What do I make per hour on Shop and pay trips?',
     evalOnly: false,
   },
+  held({
+    number: 20,
+    title:
+      'A $9 offer for 35 minutes (held out: the offer bar on numbers never tuned on, his D4 of 2026-11-08)',
+    question: 'Is a $9 offer for 35 minutes worth it?',
+    evalOnly: false,
+  }),
 ];

@@ -50,19 +50,19 @@ function valuesOf(number: number): readonly number[] {
   return pinned(number).facts.flatMap((fact) => fact.anyOf.map((value) => value.value));
 }
 
-describe('MEANING_QUESTIONS: the spec table M1 to M18, then M19', () => {
-  it('holds nineteen questions numbered 1 to 19 in order, none eval-only', () => {
+describe('MEANING_QUESTIONS: the spec table M1 to M18, then M19 and M20', () => {
+  it('holds twenty questions numbered 1 to 20 in order, none eval-only', () => {
     expect(MEANING_QUESTIONS.map((question) => question.number)).toEqual(
-      Array.from({ length: 19 }, (_, index) => index + 1),
+      Array.from({ length: 20 }, (_, index) => index + 1),
     );
     expect(MEANING_QUESTIONS.every((question) => !question.evalOnly)).toBe(true);
     expect(MEANING_QUESTIONS.every((question) => question.question.trim() !== '')).toBe(true);
   });
 
-  it('holds out M3, M9, M13 and M17: run and reported apart, never used to tune', () => {
+  it('holds out M3, M13, M17 and M20: run and reported apart, never used to tune; M9 joined the tuned questions when the offer bar was decided (his D4 of 2026-11-08)', () => {
     expect(
       MEANING_QUESTIONS.filter((question) => question.heldOut).map((question) => question.number),
-    ).toEqual([3, 9, 13, 17]);
+    ).toEqual([3, 13, 17, 20]);
   });
 
   it('expects not-in-data of M7 (online time per type) and M14 (surge) alone; every other question is judged by its pins', () => {
@@ -141,9 +141,26 @@ describe('the templates over the golden week', () => {
     expect(labelsOf(8)).toEqual(['the days that started at 2 PM or later (4)']);
   });
 
-  it("M9 pins the offer's $19.20 an hour as a cell of its own query, beside his $29.28", () => {
-    expect(valuesOf(9)).toEqual([1920, 2927.9]);
+  it("M9 pins the offer's $19.20 an hour as a cell of its own query, beside his $24.82 for each hour on a trip before tips: the offer bar leaves the tip out, as the offer does (his D1 of 2026-11-08)", () => {
+    expect(valuesOf(9)).toEqual([1920, 2482.25]);
+    expect(labelsOf(9)).toEqual([
+      "the offer's pay per hour on the trip ($19.20/hr)",
+      'his per hour on a trip before tips over every trip ($24.82/hr)',
+    ]);
     expect(pinned(9).facts[0]?.anyOf[0]?.sql).toBe('SELECT 800 * 60.0 / 25 AS offer_cents_per_hr');
+    expect(pinned(9).facts[1]?.anyOf[0]?.sql).toContain(
+      'SUM(total_cents - tip_cents) * 60.0 / SUM(duration_min)',
+    );
+    expect(MEANING_QUESTIONS[8]?.heldOut).toBeUndefined();
+  });
+
+  it('M20, the held-out offer: $9 for 35 minutes is $15.43 an hour, pinned beside the same before-tips bar, on numbers never tuned on', () => {
+    expect(valuesOf(20)).toEqual([1542.86, 2482.25]);
+    expect(pinned(20).trust).toEqual(pinned(9).trust);
+    expect(pinned(20).facts[0]?.anyOf[0]?.sql).toBe('SELECT 900 * 60.0 / 35 AS offer_cents_per_hr');
+    expect(pinned(20).facts[1]).toEqual(pinned(9).facts[1]);
+    expect(MEANING_QUESTIONS[19]?.question).toBe('Is a $9 offer for 35 minutes worth it?');
+    expect(MEANING_QUESTIONS[19]?.heldOut).toBe(true);
   });
 
   it('M10: the golden week has no Hollis wait, so it pins no call and no fact (a zero count is said as none)', () => {

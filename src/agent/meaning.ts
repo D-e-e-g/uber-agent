@@ -182,7 +182,19 @@ const PER_HR_ON_TRIP: MeasureEntry = {
   expression: 'SUM(total_cents) * 60.0 / SUM(duration_min)',
   over: 'trips',
   limits:
-    'any slice (a band, a zone, a type, a payout or mileage band); never AVG of per-trip rates; total_cents includes the tip',
+    'any slice (a band, a zone, a type, a payout or mileage band); never AVG of per-trip rates; total_cents includes the tip, so never the bar for an offer (see per_hr_on_trip_no_tip)',
+};
+
+const PER_HR_ON_TRIP_NO_TIP: MeasureEntry = {
+  kind: 'measure',
+  name: 'per_hr_on_trip_no_tip',
+  words: ['the offer bar', 'is this offer worth it', 'per hour on a trip before tips'],
+  meaning:
+    'pay for each hour spent on a trip with the tip left out, pooled over the trips of the slice: the figure an offer (pay shown without the tip) is held against',
+  source: 'the trip list',
+  expression: 'SUM(total_cents - tip_cents) * 60.0 / SUM(duration_min)',
+  over: 'trips',
+  limits: 'as per_hr_on_trip; the answer names it as pay for each hour on a trip before tips',
 };
 
 const DAY_RATES_VIEW: ViewEntry = {
@@ -353,6 +365,7 @@ const NOT_IN_DATA: NotInDataEntry = {
 export const MEANING_ENTRIES: readonly MeaningEntry[] = [
   TRIPS_VIEW,
   PER_HR_ON_TRIP,
+  PER_HR_ON_TRIP_NO_TIP,
   WAITS_VIEW,
   DAY_RATES_VIEW,
   PER_HR_ONLINE,

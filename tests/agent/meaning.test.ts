@@ -360,6 +360,9 @@ describe('the glossary: generated from the same entries as the views', () => {
     expect(glossary).toContain(
       'per_hr_online := SUM(total_cents) * 60.0 / SUM(online_min) FROM day_rates',
     );
+    expect(glossary).toContain(
+      'per_hr_on_trip_no_tip := SUM(total_cents - tip_cents) * 60.0 / SUM(duration_min) FROM trips',
+    );
   });
 
   it('is one entry per idea: no two entries share a name', () => {
