@@ -53,7 +53,10 @@ import {
 //   sqlLiteral; none comes from outside.
 
 const DAYS_DEAD_MINUTES_SQL = 'SELECT SUM(dead_min) AS dead_min FROM day_rates';
-const WAIT_MINUTES_SQL = 'SELECT SUM(wait_min) AS wait_min FROM waits';
+/** M5's waits total, read from the cell the two-clock rule sends the model to
+ * (day_rates.waits_min over every worked day), so the pin and the rule
+ * cannot diverge. */
+const WAIT_MINUTES_SQL = 'SELECT SUM(waits_min) AS wait_min FROM day_rates';
 const WAIT_COUNT_SQL = 'SELECT COUNT(*) AS n FROM waits';
 const WAIT_MEDIAN_SQL = 'SELECT median(wait_min) AS median_wait_min FROM waits';
 const DAY_COUNT_SQL = 'SELECT COUNT(*) AS n_days FROM day_rates';

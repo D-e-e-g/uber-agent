@@ -200,10 +200,10 @@ const DAY_RATES_VIEW: ViewEntry = {
     ['per_hr_online_no_promo', "that day's pay for each hour online without promotions"],
     [
       'waits_min',
-      "that day's between-trip waits summed (the waits view), 0 on a day with no wait row (one trip, so nothing to wait for): the only way to compare the waits with dead_min",
+      "that day's between-trip waits summed (the waits view), 0 on a day with no wait row: the cell the two-clock comparison reads (see dead_min)",
     ],
   ],
-  limits: `day or day-of-week grain only: online time exists per day, never per window, zone or type; ${THIN_DAYS} (COUNT(*) AS ${DAY_COUNT_COLUMN}). Waits against dead time is SUM(waits_min) against SUM(dead_min) over every row of this view: every worked day counts, a day with no wait row as zero, never dropped`,
+  limits: `day or day-of-week grain only: online time exists per day, never per window, zone or type; ${THIN_DAYS} (COUNT(*) AS ${DAY_COUNT_COLUMN}); waits against dead time: see dead_min`,
 };
 
 const PER_HR_ONLINE: MeasureEntry = {
@@ -245,8 +245,14 @@ const WAITS_VIEW: ViewEntry = {
   source: 'the trip list',
   select: `SELECT trips.*, ${WAIT_MIN_SQL} AS wait_min FROM trips WHERE ${WAIT_ROWS_SQL}`,
   columns: [['wait_min', `${WAIT_MIN_SQL}: the wait in minutes, never negative`]],
-  limits: `left out, and stated when asked about waits: the day's last trips (gap_to_next_min IS NULL) and the breaks (gap_to_next_min > ${String(BREAK_GAP_MIN)}), both counted from trips; a few long waits drag the average, so give median(wait_min) and COUNT(*) AS ${RUN_COUNT_COLUMN} beside AVG(wait_min); not a day's dead_min: to set the waits against dead time, read day_rates.waits_min beside dead_min over every worked day, never a join that drops the days with no wait row`,
+  limits: `left out, and stated when asked about waits: the day's last trips (gap_to_next_min IS NULL) and the breaks (gap_to_next_min > ${String(BREAK_GAP_MIN)}), both counted from trips; a few long waits drag the average, so give median(wait_min) and COUNT(*) AS ${RUN_COUNT_COLUMN} beside AVG(wait_min); not a day's dead_min (waits against dead time: see dead_min)`,
 };
+
+/** The two clocks compared over every worked day (his verdict on M5 of
+ * 2026-11-07): one statement, quoted by the dead_min entry and the prompt's
+ * wait rule, pointed at by day_rates and waits. */
+export const TWO_CLOCKS_RULE =
+  'asked whether the waits add up to the dead time, compare SUM(waits_min) with SUM(dead_min) over every row of day_rates: all worked days count, a day with no wait row as zero wait minutes, never dropped by a join; the answer may add that such a day had dead minutes and no wait row';
 
 const DEAD_MIN: ColumnEntry = {
   kind: 'column',
@@ -255,8 +261,7 @@ const DEAD_MIN: ColumnEntry = {
   meaning: "minutes online with no trip that day: Uber's online_min minus active_min, per day",
   source: "Uber's day summary",
   column: 'day_rates.dead_min',
-  limits:
-    'per day only; where in the day it fell is not captured; a different clock from the waits (trip times): close in total, not day by day, so never add one to the other. Asked whether the waits add up to the dead time, compare SUM(waits_min) with SUM(dead_min) over every row of day_rates (all worked days; a day with no wait row counts zero wait minutes and stays in), and may add that such a day had dead minutes and no wait row',
+  limits: `per day only; where in the day it fell is not captured; a different clock from the waits (trip times): close in total, not day by day, so never add one to the other; ${TWO_CLOCKS_RULE}`,
 };
 
 const DAY_SHAPE_VIEW: ViewEntry = {

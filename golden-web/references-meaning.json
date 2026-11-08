@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pinnedAt": "2026-11-08T02:59:31.975Z",
+  "pinnedAt": "2026-11-08T03:18:37.080Z",
   "questions": [
     {
       "number": 1,
@@ -158,7 +158,7 @@
           "kind": "value",
           "anyOf": [
             {
-              "sql": "SELECT SUM(wait_min) AS wait_min FROM waits",
+              "sql": "SELECT SUM(waits_min) AS wait_min FROM day_rates",
               "column": "wait_min",
               "value": 199,
               "decimals": 0

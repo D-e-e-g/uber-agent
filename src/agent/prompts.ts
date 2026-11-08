@@ -1,4 +1,9 @@
-import { glossaryTextOf, MEANING_ENTRIES, perHourRoutesTextOf } from './meaning.js';
+import {
+  glossaryTextOf,
+  MEANING_ENTRIES,
+  perHourRoutesTextOf,
+  TWO_CLOCKS_RULE,
+} from './meaning.js';
 import { NOT_CAPTURED, notCapturedTextOf } from './notCaptured.js';
 import { MAX_QUERIES_PER_TURN, TOOL_CONTRACT } from './protocol.js';
 import { MAX_RESULT_ROWS } from './queryDb.js';
@@ -62,7 +67,7 @@ const GRAIN_RULE = [
 ].join('\n');
 
 const WAIT_RULE = [
-  `Wait after a run. When asked where a dropoff leaves him waiting, or about dead time or downtime between trips, read the waits view: one row per wait, wait_min = ${WAIT_MIN_SQL} over the trips WHERE ${WAIT_ROWS_SQL} (a stacked next run is a wait of zero); the day's last trips (NULL gap) and the gaps over ${String(BREAK_GAP_MIN)} minutes (breaks) are left out, and the answer says how many of each it left out (counted from trips). A day's dead_min is a different clock (Uber's online minus active), never the sum of its waits. Asked whether the waits add up to the dead time, compare SUM(waits_min) with SUM(dead_min) over every row of day_rates: all worked days count, a day with no wait row as zero wait minutes, never dropped by a join; the answer may add that such a day had dead minutes and no wait row. Compare zones by their average wait, with each zone's count and median wait beside it (the median first in the sentence, since one long wait drags an average of five), each zone's quality named, and by time of day only where a zone has enough waits in a window; a zone the tool marked thin is reported with its count, median and average, never ranked.`,
+  `Wait after a run. When asked where a dropoff leaves him waiting, or about dead time or downtime between trips, read the waits view: one row per wait, wait_min = ${WAIT_MIN_SQL} over the trips WHERE ${WAIT_ROWS_SQL} (a stacked next run is a wait of zero); the day's last trips (NULL gap) and the gaps over ${String(BREAK_GAP_MIN)} minutes (breaks) are left out, and the answer says how many of each it left out (counted from trips). A day's dead_min is a different clock (Uber's online minus active), never the sum of its waits. Two clocks: ${TWO_CLOCKS_RULE}. Compare zones by their average wait, with each zone's count and median wait beside it (the median first in the sentence, since one long wait drags an average of five), each zone's quality named, and by time of day only where a zone has enough waits in a window; a zone the tool marked thin is reported with its count, median and average, never ranked.`,
 ].join('\n');
 
 const SAMPLE_SIZE_RULE = [

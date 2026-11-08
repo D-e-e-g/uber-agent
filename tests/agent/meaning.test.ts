@@ -11,6 +11,7 @@ import {
   perHourRoutesTextOf,
   TIME_OF_DAY_BANDS,
   TIME_OF_DAY_SQL,
+  TWO_CLOCKS_RULE,
 } from '../../src/agent/meaning.js';
 import { buildSystemPrompt } from '../../src/agent/prompts.js';
 import {
@@ -372,6 +373,16 @@ describe('the glossary: generated from the same entries as the views', () => {
 
     expect(prompt).toContain(glossary);
     expect(prompt.indexOf('Tables (SQLite')).toBeLessThan(prompt.indexOf('Meaning ('));
+  });
+
+  it('states the two-clock rule once: the dead_min entry and the prompt quote TWO_CLOCKS_RULE, day_rates and waits point at it (review of 2026-11-07)', () => {
+    const deadMin = MEANING_ENTRIES.find((entry) => entry.name === 'dead_min');
+
+    expect(deadMin?.limits).toContain(TWO_CLOCKS_RULE);
+    expect(buildSystemPrompt()).toContain(TWO_CLOCKS_RULE);
+    expect(TWO_CLOCKS_RULE).toContain(
+      'SUM(waits_min) with SUM(dead_min) over every row of day_rates',
+    );
   });
 
   it('routes a per-hour question in one declared order, stated in the rate entries and the prompt alike: "online" named picks per_hr_online; a trip type, zone, band or window named without it picks per_hr_on_trip, never not-in-data; a plain per hour gives both (his verdict on Q19 of 2026-11-07)', () => {
