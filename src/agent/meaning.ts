@@ -162,7 +162,7 @@ const TRIPS_VIEW: ViewEntry = {
 export const PER_HOUR_ROUTES = [
   'asked per hour "online" (the word said, or real shift $/hr), it is per_hr_online: at day or day-of-week grain, promotions said; with a finer slice named beside it (a window, zone or trip type), online time for that slice was never captured, so the answer is not-in-data with per_hr_on_trip for the slice named as the proxy',
   'asked per hour with a trip type, zone, band, window or payout band named and the word "online" absent ("per hour on Shop and pay trips", "per hour at dinner"), it is per_hr_on_trip for that slice, answered from the trips, never not-in-data: the trust word follows the rows, solid when they are thick',
-  'asked a plain per hour with no slice named ("what do I make per hour?"), give per_hr_online and per_hr_on_trip both by name, say what the gap is (dead time online with no trip, plus promotions) and what it tells him: chain the next trip before this one ends',
+  'asked a plain per hour with no slice named ("what do I make per hour?"), give per_hr_online and per_hr_on_trip both by name, say what the gap is (a day\'s dead time, dead_min: online with no trip; plus promotions) and what it tells him: chain the next trip before this one ends',
 ] as const;
 
 /** The routes as the prompt states them, numbered in precedence order. */
@@ -210,6 +210,10 @@ const DAY_RATES_VIEW: ViewEntry = {
     ['promotions_cents', 'promotions and other non-fare pay that day (days.other_earnings_cents)'],
     ['per_hr_online', "that day's pay for each hour online, promotions included"],
     ['per_hr_online_no_promo', "that day's pay for each hour online without promotions"],
+    [
+      'active_min',
+      "Uber's minutes on a trip that day (the day clock); per_hr_on_trip reads the trips' own duration_min instead (the trip clock), so never mix the two",
+    ],
     [
       'waits_min',
       "that day's between-trip waits summed (the waits view), 0 on a day with no wait row: the cell the two-clock comparison reads (see dead_min)",
@@ -339,12 +343,19 @@ const PROMOTIONS: ColumnEntry = {
 const ZONES: ColumnEntry = {
   kind: 'column',
   name: 'dropoff_zone',
-  words: ['zone', 'area', 'neighborhood', 'where I drop off', 'the zone names'],
+  words: [
+    'zone',
+    'area',
+    'neighborhood',
+    'where I drop off',
+    'a good place to drop off',
+    'the zone names',
+  ],
   meaning:
     'where a trip ENDED, one name per locality the app printed, with zone_quality saying how fine it is: neighborhood (a named neighborhood or town the driver has delivered to before), borough-wide (Brooklyn, Queens, the Bronx, Staten Island: as coarse as a whole borough), ambiguous (NYC, borough unknown: the app named no borough), unverified (a locality never seen before; reported, never recommended)',
   source: 'the dropoff address',
   column: 'trips.dropoff_zone',
-  limits: `always say the quality when zones are compared; NULL is a dropoff the app did not print, a group of its own; ${THIN_TRIPS}`,
+  limits: `always say the quality when zones are compared; NULL is a dropoff the app did not print, a group of its own; ${THIN_TRIPS}; whether a zone is a good place to drop off is first the wait after a dropoff there (the waits view by dropoff_zone: count, median, average), since the offer already shows the trip's own pay and time, with per_hr_on_trip_no_tip for trips ending there beside it`,
 };
 
 /** Generated from the one not-captured list, so the glossary and the
@@ -356,7 +367,7 @@ const NOT_IN_DATA: NotInDataEntry = {
   meaning: `never captured: ${NOT_CAPTURED.map((measurement) => `${measurement.name} (missing: ${measurement.id})`).join('; ')}`,
   source: 'a rule',
   limits:
-    'the trust word is not-in-data with missing set to the id, the answer names the measurement first; a proxy may follow, named as a proxy; promotions are not surge',
+    'set missing to the id (the trust word then reads not-in-data); the answer names the measurement first; a proxy may follow, named as a proxy; promotions are not surge',
 };
 
 /** Every entry, in glossary order: the trip clock first (trips, its rate,

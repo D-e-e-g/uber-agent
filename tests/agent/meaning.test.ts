@@ -388,6 +388,20 @@ describe('the glossary: generated from the same entries as the views', () => {
     );
   });
 
+  it('"a good place to drop off" means the wait after a dropoff there first, with pay before tips beside it: the dropoff_zone entry carries the words and the rule, the wait rule fires on it (his D2 of 2026-11-08); the two clocks keep their names apart (K5, K6)', () => {
+    const prompt = buildSystemPrompt();
+    const zones = MEANING_ENTRIES.find((entry) => entry.name === 'dropoff_zone');
+    const dayRates = MEANING_VIEWS.find((view) => view.name === 'day_rates');
+
+    expect(zones?.words).toContain('a good place to drop off');
+    expect(zones?.limits).toContain('the waits view by dropoff_zone: count, median, average');
+    expect(zones?.limits).toContain('per_hr_on_trip_no_tip');
+    expect(prompt).toContain('whether a zone is a good place to drop off, or about dead time');
+    expect(PER_HOUR_ROUTES[2]).toContain("a day's dead time, dead_min");
+    expect(prompt).toContain("(a wait, a gap, a day's dead time)");
+    expect(dayRates?.columns.map(([column]) => column)).toContain('active_min');
+  });
+
   it('routes a per-hour question in one declared order, stated in the rate entries and the prompt alike: "online" named picks per_hr_online; a trip type, zone, band or window named without it picks per_hr_on_trip, never not-in-data; a plain per hour gives both (his verdict on Q19 of 2026-11-07)', () => {
     // Arrange
     const prompt = buildSystemPrompt();

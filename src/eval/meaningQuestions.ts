@@ -20,7 +20,7 @@ import type { CapabilityQuestion } from './capability.js';
 // - two clocks: a day's dead_min (Uber's day summary) and the waits (trip
 //   times) are close in total and not day by day; M4 and M5 keep them
 //   apart.
-// - his ruling on M10: five waits clear the thin rule but are not enough
+// - his ruling on M10: five waits are thin (n <= 5) and not enough
 //   to call a zone, so one zone's wait is never pinned solid at that count.
 
 function held(question: CapabilityQuestion): CapabilityQuestion {
