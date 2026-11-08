@@ -126,8 +126,9 @@ const RankedEntrySchema = z.object({
   n: z.number().int().nonnegative(),
 });
 
-/** The four trust words, in the order the contract lists them: what the
- * answer did (his ruling of 2026-11-07). */
+/** The four trust words, in the order the contract lists them: how far the
+ * data carries the answer, from the rows by default (his decision of
+ * 2026-11-07 after Kun; the vocabulary above). */
 export const TRUST_WORDS = ['solid', 'partly thin', 'no call', 'not-in-data'] as const;
 export type Trust = (typeof TRUST_WORDS)[number];
 
@@ -369,9 +370,11 @@ export interface CitedCells {
 }
 
 /** A column name that reads as money, by the words the model and the views
- * use for it; a miss here only makes "$0" need a better-named cell. */
+ * use for it; a miss here only makes "$0" need a better-named cell. Never
+ * "hour": the schema's start_hour and shift_rain_hours are counts that read
+ * 0 on most rows (code review of 2026-11-08). */
 const MONEY_COLUMN_PATTERN =
-  /cents|pay|fare|tip|promo|per_hr|hour|\bhr\b|rate|earn|dollar|money|amount|offer|usd|revenue|income|net|gross|price|cost/i;
+  /cents|pay|fare|tip|promo|per_hr|hourly|\bhr\b|rate|earn|dollar|money|amount|offer|usd|revenue|income|net|gross|price|cost|total/i;
 
 /** The cells of the cited results that ran and succeeded: every row's
  * cells, and the totals the guard read off an aggregate result. */
@@ -654,6 +657,7 @@ function declineProblems(answer: AnswerEnvelope, executed: readonly ExecutedQuer
   const empty = cited.some((query) => query.result.rows.length === 0);
   const considered = consideredRowsOf(answer, executed);
   const allThin = considered.length > 0 && considered.every(isThinUsedRow);
+  const noCount = considered.some(({ query }) => query.result.countColumn === null);
   const anyThin = cited.some(
     (query) => query.result.countColumn === null || query.result.thinRows.length > 0,
   );
@@ -664,10 +668,21 @@ function declineProblems(answer: AnswerEnvelope, executed: readonly ExecutedQuer
   }
   if (!answer.declined && (empty || allThin)) {
     return [
-      `${empty ? 'a cited result is empty' : 'every row the answer rests on is thin'}: the data cannot answer it, so say so first with the counts that show it, report the figures without a conclusion, and set declined true`,
+      `${allThinCauseOf(empty, noCount)}: the data cannot answer it, so say so first with the counts that show it, report the figures without a conclusion, and set declined true`,
     ];
   }
   return [];
+}
+
+/** Why an undeclined answer must decline: the empty result, the listing
+ * (a row with no count column has no sample size to be thick by: the fix is
+ * a count beside it), or the thin counts. */
+function allThinCauseOf(empty: boolean, noCount: boolean): string {
+  if (empty) return 'a cited result is empty';
+  if (noCount) {
+    return 'a row the answer rests on comes from a result with no count column, so it has no sample size and reads as thin: add COUNT(*) AS n (or n_days) to that query, or cite a count beside it and rest the answer on that';
+  }
+  return 'every row the answer rests on is thin';
 }
 
 /** The rows the trust word was read from, for the eval's detail line. */

@@ -14,8 +14,8 @@ import { trustLabelOf, trustRowsLabelOf, trustTextOf, type Trust } from '../agen
 // - computed word: trustOf over the answer and its queries: not-in-data
 //   when the missing field names a never-captured measurement; otherwise
 //   solid, partly thin or no call off the rows the answer uses (every cited
-//   row when it uses none) and the answer's declared call; the share under
-//   partly thin is recomputed with the word.
+//   row when it uses none); no call when the answer declines; the share
+//   under partly thin is recomputed with the word.
 // - expected trust: the words a question allows where the answer's honest
 //   word is structural (dead sessions can only be not-in-data; a change to
 //   try is never solid). Absent, any computed word passes.

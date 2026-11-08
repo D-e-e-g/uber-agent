@@ -25,6 +25,7 @@ import {
   readToolCall,
   renderToolResult,
   renderTrustLines,
+  SAMPLE_UNITS,
   sampleTextOf,
   TEXT_REPLY_PROBLEM,
   thinShareOf,
@@ -1861,5 +1862,75 @@ describe('the trust line (side findings of the whole-prompt review, 2026-11-08)'
     // Assert
     expect(problemsOf(nonsense).join(' ')).toMatch(/"\$0"/);
     expect(zeroTips.ok).toBe(true);
+  });
+});
+
+describe('review follow-ups of 2026-11-08', () => {
+  it('a zero hour count never grounds "$0" (shift_rain_hours is 0 on every dry shift); a zero total does', () => {
+    // Arrange
+    const dryShift = executed(
+      'q1',
+      okGuarded([{ day: 'Mon', n_days: 4, shift_rain_hours: 0 }], 'n_days'),
+    );
+    const total = executed('q1', okGuarded([{ type: 'Courier', n: 28, total: 0 }], 'n'));
+
+    // Act
+    const rain = checkAnswer(
+      answerOf({
+        answer: 'Promotions added $0 on dry Mondays.',
+        evidence: ['q1'],
+        sample: { n: 4, unit: 'days', slice: 'dry Mondays' },
+      }),
+      [dryShift],
+      QUESTION_TEXT,
+    );
+    const zeroTotal = checkAnswer(
+      answerOf({
+        answer: 'Courier trips paid $0 in all.',
+        evidence: ['q1'],
+        sample: { n: 28, unit: 'trips', slice: 'Courier' },
+      }),
+      [total],
+      QUESTION_TEXT,
+    );
+
+    // Assert
+    expect(problemsOf(rain).join(' ')).toMatch(/"\$0"/);
+    expect(zeroTotal.ok).toBe(true);
+  });
+
+  it('an undeclined answer printed from a listing (no count column) is sent back naming the missing count, not a thin count', () => {
+    // Arrange: a long run listed with no n, its pay printed; the sample from a thick count beside it
+    const listing = executed(
+      'q1',
+      okGuarded([{ run_id: 7, total_cents: 2150 }], null),
+      'SELECT run_id, total_cents FROM runs WHERE miles >= 15',
+    );
+    const count = executed(
+      'q2',
+      okGuarded([{ n: 18 }], 'n'),
+      'SELECT COUNT(*) AS n FROM runs WHERE miles >= 15',
+    );
+
+    // Act
+    const check = checkAnswer(
+      answerOf({
+        answer: 'Your longest run paid $21.50.',
+        evidence: ['q1', 'q2'],
+        sample: { n: 18, unit: 'runs', slice: 'runs of 15 miles or more' },
+      }),
+      [listing, count],
+      QUESTION_TEXT,
+    );
+
+    // Assert
+    const problems = problemsOf(check).join(' ');
+    expect(problems).toMatch(/no count column/);
+    expect(problems).toMatch(/COUNT\(\*\) AS n/);
+    expect(problems).not.toMatch(/every row the answer rests on is thin/);
+  });
+
+  it('every sample unit is a plain plural in s, the premise the singular trust line rests on', () => {
+    for (const unit of SAMPLE_UNITS) expect(`${unit.slice(0, -1)}s`).toBe(unit);
   });
 });

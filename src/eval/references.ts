@@ -40,9 +40,10 @@ import { describeZodIssues } from '../schemas.js';
 //   solid or partly thin when the pinned slices are thick (a leader question
 //   needs two thick groups to compare); partly thin or no call otherwise;
 //   the rain question no call until rain runs are thick, then solid only
-//   once they spread over enough days. The words name what the answer did
-//   (his ruling of 2026-11-07): a call on thick rows, a cautious call with
-//   thin rows shown, or no call. The change-to-try question is never solid;
+//   once they spread over enough days. The words say how far the data carries
+//   the answer (his decision of 2026-11-07): solid on thick rows, partly thin
+//   with thin rows shown, no call when the answer declines. The
+//   change-to-try question is never solid;
 //   the trick question is not-in-data alone.
 
 export interface PinnedValue {
