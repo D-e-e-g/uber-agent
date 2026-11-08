@@ -7,6 +7,8 @@ import {
   LATE_START_HOUR,
   MEANING_ENTRIES,
   MEANING_VIEWS,
+  PER_HOUR_ROUTES,
+  perHourRoutesTextOf,
   TIME_OF_DAY_BANDS,
   TIME_OF_DAY_SQL,
 } from '../../src/agent/meaning.js';
@@ -370,5 +372,32 @@ describe('the glossary: generated from the same entries as the views', () => {
 
     expect(prompt).toContain(glossary);
     expect(prompt.indexOf('Tables (SQLite')).toBeLessThan(prompt.indexOf('Meaning ('));
+  });
+
+  it('routes a per-hour question in one declared order, stated in the rate entries and the prompt alike: "online" named picks per_hr_online; a trip type, zone, band or window named without it picks per_hr_on_trip, never not-in-data; a plain per hour gives both (his verdict on Q19 of 2026-11-07)', () => {
+    // Arrange
+    const prompt = buildSystemPrompt();
+    const entryOf = (name: string): string =>
+      MEANING_ENTRIES.find((entry) => entry.name === name)?.meaning ?? '';
+
+    // Assert: three routes, in order, each naming its measure
+    expect(PER_HOUR_ROUTES).toHaveLength(3);
+    const [online, slice, plain] = PER_HOUR_ROUTES;
+    expect(online).toMatch(/"online"/);
+    expect(online).toContain('per_hr_online');
+    expect(slice).toContain('trip type');
+    expect(slice).toContain('per_hr_on_trip');
+    expect(slice).toContain('never not-in-data');
+    expect(plain).toContain('per_hr_online');
+    expect(plain).toContain('per_hr_on_trip');
+
+    // the entries carry their own route, the prompt the three in order
+    expect(entryOf('per_hr_on_trip')).toContain(slice);
+    expect(entryOf('per_hr_online')).toContain(online);
+    expect(entryOf('per_hr_online')).toContain(plain);
+    const routesText = perHourRoutesTextOf();
+    expect(prompt).toContain(routesText);
+    expect(routesText.indexOf(online)).toBeLessThan(routesText.indexOf(slice));
+    expect(routesText.indexOf(slice)).toBeLessThan(routesText.indexOf(plain));
   });
 });

@@ -1,4 +1,4 @@
-import { glossaryTextOf, MEANING_ENTRIES } from './meaning.js';
+import { glossaryTextOf, MEANING_ENTRIES, perHourRoutesTextOf } from './meaning.js';
 import { NOT_CAPTURED, notCapturedTextOf } from './notCaptured.js';
 import { MAX_QUERIES_PER_TURN, TOOL_CONTRACT } from './protocol.js';
 import { MAX_RESULT_ROWS } from './queryDb.js';
@@ -57,8 +57,7 @@ const ANSWER_SHAPE = [
 ].join('\n');
 
 const GRAIN_RULE = [
-  'Grain rule. Real shift $/hr, pay for each hour online (the per_hr_online measure over day_rates: SUM(total_cents) * 60.0 / SUM(online_min), promotions included), is honest only at day or day-of-week grain: the app reports online time per day, never per window or zone. A plain "per hour" means this, and the answer says how much of it came from promotions.',
-  'Any finer slice (an hour window, a band, a zone, a trip type, a payout or distance band) uses active $/hr, pay for each hour on a trip (the per_hr_on_trip measure over trips: SUM(total_cents) * 60.0 / SUM(duration_min), never the average of per-trip rates) and must be named as such in the answer (active $/hr in caveats), never as pay per hour online. Never report a window-level or zone-level real shift $/hr.',
+  `Grain rule. Real shift $/hr, pay for each hour online (the per_hr_online measure over day_rates: SUM(total_cents) * 60.0 / SUM(online_min), promotions included), is honest only at day or day-of-week grain: the app reports online time per day, never per window, zone or trip type. Any finer slice (an hour window, a band, a zone, a trip type, a payout or distance band) uses active $/hr, pay for each hour on a trip (the per_hr_on_trip measure over trips: SUM(total_cents) * 60.0 / SUM(duration_min), never the average of per-trip rates), named as such in the answer (active $/hr in caveats), never as pay per hour online. Never report a window-level or zone-level real shift $/hr. ${perHourRoutesTextOf()}`,
   'Cancels (status driver_canceled, customer_canceled_paid or unfulfilled, $0 or a fee, 0 minutes) are out of trips and so out of every $/hr and $/mile; read runs instead only when the driver asks about cancels.',
 ].join('\n');
 

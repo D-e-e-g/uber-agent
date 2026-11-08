@@ -30,7 +30,7 @@ export const NOT_CAPTURED = [
   {
     id: 'online-time-per-slice',
     name: 'online time per hour, window, zone or trip type',
-    why: 'the app reports online time per day only (day_rates), so pay for each hour online exists at day grain alone',
+    why: 'the app reports online time per day only (day_rates), so pay for each hour online exists at day grain alone; this is missing only when the question says "online" (or real shift $/hr) for a slice, the first of the per-hour routes; a per-hour question that names a trip type, zone, band or window without that word takes the second route, pay per hour on a trip (per_hr_on_trip), answered from the trips',
     proxy: 'pay for each hour on a trip (the per_hr_on_trip measure) for that slice',
     words: [
       'online time per hour',

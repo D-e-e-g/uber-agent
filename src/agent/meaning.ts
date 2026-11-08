@@ -153,11 +153,31 @@ const TRIPS_VIEW: ViewEntry = {
   limits: `the base of every per-trip figure; cancels are out of it, so count them from runs when asked about cancels; ${THIN_TRIPS} in a slice (COUNT(*) AS ${RUN_COUNT_COLUMN})`,
 };
 
+/** Which rate a per-hour question means, in precedence order (his verdict on
+ * Q19 of 2026-11-07): the word "online" wins; otherwise a named slice means
+ * pay per hour on a trip; only a plain, unsliced "per hour" means online
+ * time, and then both rates are given. One declaration, stated in the two
+ * rate entries and in the prompt's grain rule, so the glossary and the rule
+ * cannot route the same question two ways. */
+export const PER_HOUR_ROUTES = [
+  'asked per hour "online" (the word said, or real shift $/hr), it is per_hr_online: at day or day-of-week grain, promotions said; with a finer slice named beside it (a window, zone or trip type), online time for that slice was never captured, so the answer is not-in-data with per_hr_on_trip for the slice named as the proxy',
+  'asked per hour with a trip type, zone, band, window or payout band named and the word "online" absent ("per hour on Shop and pay trips", "per hour at dinner"), it is per_hr_on_trip for that slice, answered from the trips, never not-in-data: the trust word follows the rows, solid when they are thick',
+  'asked a plain per hour with no slice named ("what do I make per hour?"), give per_hr_online and per_hr_on_trip both by name, say what the gap is (dead time online with no trip, plus promotions) and what it tells him: chain the next trip before this one ends',
+] as const;
+
+/** The routes as the prompt states them, numbered in precedence order. */
+export function perHourRoutesTextOf(): string {
+  return [
+    'Which rate a per-hour question means, in this order:',
+    ...PER_HOUR_ROUTES.map((route, index) => `${String(index + 1)}) ${route}`),
+  ].join(' ');
+}
+
 const PER_HR_ON_TRIP: MeasureEntry = {
   kind: 'measure',
   name: 'per_hr_on_trip',
   words: ['per hour on a trip', 'active $/hr', 'trip pay rate', 'what a trip pays an hour'],
-  meaning: 'pay for each hour spent on a trip, pooled over the trips of the slice',
+  meaning: `pay for each hour spent on a trip, pooled over the trips of the slice; ${PER_HOUR_ROUTES[1]}`,
   source: 'the trip list',
   expression: 'SUM(total_cents) * 60.0 / SUM(duration_min)',
   over: 'trips',
@@ -190,8 +210,7 @@ const PER_HR_ONLINE: MeasureEntry = {
   kind: 'measure',
   name: 'per_hr_online',
   words: ['per hour online', 'real shift $/hr', 'hourly', 'what I make an hour'],
-  meaning:
-    'pay for each hour online, pooled over the days of the slice, promotions included; a plain "per hour" means this, and the answer says how much of it came from promotions. Asked what he makes per hour with no slice named, give this and pay for each hour on a trip (per_hr_on_trip) both by name, say what the gap is (dead time online with no trip, plus promotions) and what it tells him: chain the next trip before this one ends',
+  meaning: `pay for each hour online, pooled over the days of the slice, promotions included, and the answer says how much of it came from promotions; ${PER_HOUR_ROUTES[0]}; ${PER_HOUR_ROUTES[2]}`,
   source: "Uber's day summary",
   expression: 'SUM(total_cents) * 60.0 / SUM(online_min)',
   over: 'day_rates',
@@ -324,7 +343,8 @@ const NOT_IN_DATA: NotInDataEntry = {
 };
 
 /** Every entry, in glossary order: the trip clock first (trips, its rate,
- * them, then the lists, then what is not in the data. */
+ * the waits), then the day clock (day_rates, which reads the waits, its
+ * rates, dead_min), then the lists, then what is not in the data. */
 export const MEANING_ENTRIES: readonly MeaningEntry[] = [
   TRIPS_VIEW,
   PER_HR_ON_TRIP,
