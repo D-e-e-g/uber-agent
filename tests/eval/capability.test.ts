@@ -105,7 +105,7 @@ const BASE_ANSWER: CheckedAnswer = {
   answer: 'Brooklyn (borough-wide) wins.',
   trust: 'solid',
   missing: null,
-  call: 'made',
+  declined: false,
   thinShare: null,
   sample: null,
   caveats: ['one week of data'],

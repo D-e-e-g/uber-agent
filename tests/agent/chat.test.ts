@@ -54,7 +54,7 @@ const BASE_ANSWER: CheckedAnswer = {
   answer: 'Brooklyn is where most runs end.',
   trust: 'solid',
   missing: null,
-  call: 'made',
+  declined: false,
   thinShare: null,
   sample: null,
   caveats: ['most zones are thin'],

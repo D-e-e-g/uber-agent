@@ -26,7 +26,7 @@ const BASE_ANSWER: CheckedAnswer = {
   answer: 'Brooklyn (borough-wide) wins.',
   trust: 'solid',
   missing: null,
-  call: 'made',
+  declined: false,
   thinShare: null,
   sample: { n: 61, unit: 'runs', slice: 'every completed run' },
   caveats: ['one week of data'],
@@ -167,7 +167,7 @@ describe('trustProblems: the recorded word must be the one the cited rows comput
     // Act
     const drifted = problemsOf('partly thin', [THIN_Q1], { sample, thinShare: { thin: 2, of: 2 } });
     const unshared = problemsOf('partly thin', [THIN_Q1], { sample, thinShare: null });
-    const declaredNone = problemsOf('solid', [THICK_Q1], { call: 'none' });
+    const declaredNone = problemsOf('solid', [THICK_Q1], { declined: true });
 
     // Assert
     expect(drifted).toHaveLength(1);

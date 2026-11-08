@@ -74,7 +74,7 @@ const BASE_ANSWER: AnswerEnvelope = {
   action: 'answer',
   answer: 'Brooklyn is where your runs end most often.',
   missing: null,
-  call: 'made',
+  declined: false,
   sample: null,
   caveats: ['one week'],
   evidence: [],
@@ -205,23 +205,23 @@ describe('readToolCall: the two tools, read against their schemas', () => {
     expect(read).toEqual({ ok: true, action: 'answer', answer: answerOf({ evidence: ['q1'] }) });
   });
 
-  it('refuses an answer call with no call field, or a call word outside made and none, naming the field', () => {
+  it('refuses an answer call with no declined field, or a declined that is not true or false, naming the field', () => {
     // Arrange
-    const { action: _action, call: _call, ...withoutCall } = answerOf({ evidence: ['q1'] });
+    const { action: _action, declined: _declined, ...withoutCall } = answerOf({ evidence: ['q1'] });
 
     // Act
     const missing = readToolCall({ id: 'c1', name: 'answer', input: withoutCall });
     const unknown = readToolCall({
       id: 'c2',
       name: 'answer',
-      input: { ...withoutCall, call: 'maybe' },
+      input: { ...withoutCall, declined: 'maybe' },
     });
 
     // Assert
     expect(missing.ok).toBe(false);
-    expect(problemsOf(missing).join(' ')).toMatch(/\bcall\b/);
+    expect(problemsOf(missing).join(' ')).toMatch(/\bdeclined\b/);
     expect(unknown.ok).toBe(false);
-    expect(problemsOf(unknown).join(' ')).toMatch(/\bcall\b/);
+    expect(problemsOf(unknown).join(' ')).toMatch(/\bdeclined\b/);
   });
 
   it('refuses a query call with no SQL, naming the field', () => {
@@ -308,15 +308,15 @@ describe('readToolCall: the two tools, read against their schemas', () => {
     expect(queryToolOf(8, 50).description).toContain('50 rows');
   });
 
-  it('the contract names the two tools, the behavior-first trust words and the call field (his ruling of 2026-11-07 after Kun)', () => {
+  it('the contract names the two tools, the four trust words and the declined field (his decision of 2026-11-07)', () => {
     expect(TOOL_CONTRACT).toMatch(/exactly one tool call/);
     expect(TOOL_CONTRACT).toContain('query');
     expect(TOOL_CONTRACT).toContain('answer');
     expect(TRUST_WORDS).toEqual(['solid', 'partly thin', 'no call', 'not-in-data']);
     for (const word of TRUST_WORDS) expect(TOOL_CONTRACT).toContain(word);
-    expect(TOOL_CONTRACT).toMatch(/\bcall\b/);
+    expect(TOOL_CONTRACT).toMatch(/\bdeclined\b/);
     const schema = ANSWER_TOOL.inputSchema as { required?: readonly string[] };
-    expect(schema.required).toContain('call');
+    expect(schema.required).toContain('declined');
   });
 });
 
@@ -467,7 +467,7 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
     expect(checkAnswerFor(total, [ZONE_Q1])).toMatchObject({ ok: true });
   });
 
-  it("the sample's n may be n_days, and 0 off an empty result's total", () => {
+  it("the sample's n may be n_days, and 0 off an empty result's total (an empty result is a decline: no call)", () => {
     // Arrange
     const days = executed('q1', okGuarded([{ day_of_week: 'Fri', n_days: 4 }], 'n_days'));
     const empty = executed('q1', okGuarded([], 'n', [], ['dropoff_zone', 'n']));
@@ -484,6 +484,7 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
       checkAnswer(
         answerOf({
           answer: 'No rows.',
+          declined: true,
           sample: { n: 0, unit: 'runs', slice: '' },
           evidence: ['q1'],
         }),
@@ -811,7 +812,7 @@ describe('trustOf: the trust word is computed from the rows the answer uses (his
       'no call',
     );
     expect(
-      trustFor({ answer: 'Order and pay pays $39.36 active $/hr.', call: 'none' }, [TYPES_Q1]),
+      trustFor({ answer: 'Order and pay pays $39.36 active $/hr.', declined: true }, [TYPES_Q1]),
     ).toBe('no call');
   });
 
@@ -852,7 +853,7 @@ describe('trustOf: the trust word is computed from the rows the answer uses (his
     );
     const answer = answerOf({
       answer: "Can't call Hollis on 5 waits: they average 8.0 minutes against 4.4 over every wait.",
-      call: 'none',
+      declined: true,
       evidence: ['q1'],
       sample: { n: 5, unit: 'waits', slice: 'Hollis dropoffs' },
     });
@@ -864,18 +865,77 @@ describe('trustOf: the trust word is computed from the rows the answer uses (his
     expect(trustOf(answer, [hollis])).toBe('no call');
     expect(thinShareOf(answer, [hollis])).toBeNull();
     expect(check).toMatchObject({ ok: true, answer: { trust: 'no call', thinShare: null } });
-    expect(trustOf({ ...answer, call: 'made' }, [hollis])).toBe('partly thin');
-    expect(thinShareOf({ ...answer, call: 'made' }, [hollis])).toEqual({ thin: 1, of: 2 });
+    expect(trustOf({ ...answer, declined: false }, [hollis])).toBe('partly thin');
+    expect(thinShareOf({ ...answer, declined: false }, [hollis])).toEqual({ thin: 1, of: 2 });
   });
 
-  it('a declared none on all-thick rows is no call too: the word names what the answer did, and solid carries no share', () => {
+  it('solid for a plain descriptive answer on thick rows (Q2 of the phase 4 run: 160 waits, median 0 minutes): the label comes from the data, never from whether the answer gives advice (his decision of 2026-11-07)', () => {
+    // Arrange: Q2's two cited rows, both thick, and its answer, which states the figures and declines nothing
+    const waits = executed(
+      'q1',
+      okGuarded([{ n: 160, avg_wait: 4.4375, med_wait: 0, zero_waits: 94 }], 'n'),
+      'SELECT COUNT(*) AS n, AVG(wait_min) AS avg_wait, median(wait_min) AS med_wait, SUM(wait_min=0) AS zero_waits FROM waits',
+    );
+    const days = executed(
+      'q2',
+      okGuarded([{ n_days: 22, dead: 743, waits: 710 }], 'n_days'),
+      'SELECT COUNT(*) AS n_days, SUM(dead_min) AS dead, SUM(waits_min) AS waits FROM day_rates',
+    );
+    const answer = answerOf({
+      answer:
+        'Between deliveries you usually wait no time at all: the median wait is 0 minutes and the average is 4.44 minutes over 160 waits. Across 22 worked days, Uber counts 743 minutes online with no trip, and the waits add up to 710 of those minutes.',
+      declined: false,
+      evidence: ['q1', 'q2'],
+      sample: { n: 160, unit: 'waits', slice: 'waits after completed trips' },
+    });
+
+    // Act
+    const check = checkAnswer(answer, [waits, days], "What's my dead time between deliveries?");
+
+    // Assert
+    expect(check).toMatchObject({ ok: true, answer: { trust: 'solid', thinShare: null } });
+    if (check.ok) {
+      expect(renderTrustLines(check.answer)).toEqual([
+        'Trust: solid - 160 waits (waits after completed trips)',
+      ]);
+    }
+  });
+
+  it('a decline on thick rows alone is refused and sent back: no call needs a thin or empty cited row that shows the data cannot carry the answer (his decision of 2026-11-07)', () => {
+    // Arrange: the Q2 bug in the new field: a plain answer on one thick row, declared declined
     const thick = executed('q1', okGuarded([{ dropoff_zone: 'Brooklyn', n: 15 }], 'n'));
-    const sample: AnswerSample = { n: 15, unit: 'runs', slice: '' };
-    expect(
-      trustFor({ answer: 'No use for the offer choice.', call: 'none', sample }, [thick]),
-    ).toBe('no call');
-    expect(trustFor({ answer: 'Brooklyn.', sample }, [thick])).toBe('solid');
-    expect(thinShareOf(answerOf({ evidence: ['q1'], sample }), [thick])).toBeNull();
+    const answer = answerOf({
+      answer: 'Brooklyn.',
+      declined: true,
+      evidence: ['q1'],
+      sample: { n: 15, unit: 'runs', slice: '' },
+    });
+
+    // Act
+    const problems = problemsOf(checkAnswer(answer, [thick], QUESTION_TEXT));
+
+    // Assert
+    expect(problems.join(' ')).toMatch(/declined.*thick/);
+  });
+
+  it('an answer that does not decline on rows that are all thin is refused and sent back to say the data cannot carry it (his decision of 2026-11-07)', () => {
+    // Arrange: Order and pay alone, 2 runs, stated as a plain figure
+    const thin = executed(
+      'q1',
+      okGuarded([{ type: 'Order and pay', n: 2, active_per_hr: 3936.0 }], 'n', [0]),
+    );
+    const answer = answerOf({
+      answer: 'Order and pay pays $39.36 active $/hr.',
+      declined: false,
+      evidence: ['q1'],
+      sample: { n: 2, unit: 'trips', slice: 'Order and pay' },
+    });
+
+    // Act
+    const problems = problemsOf(checkAnswer(answer, [thin], QUESTION_TEXT));
+
+    // Assert
+    expect(problems.join(' ')).toMatch(/every row .* is thin/);
   });
 
   it("a count cell never makes a row used: printing only the thick row's count leaves no row used, so every cited row counts and the thin one makes it partly thin", () => {
@@ -895,7 +955,7 @@ describe('trustOf: the trust word is computed from the rows the answer uses (his
     ).toBe('solid');
   });
 
-  it('a ranked entry names its row as used: ranking the thin row alone makes the word no call and the rank is refused', () => {
+  it('a ranked entry names its row as used: ranking the thin row alone makes the word no call, and the rank and the missing decline are refused', () => {
     // Act
     const answer = answerOf({
       answer: 'Order and pay leads.',
@@ -907,8 +967,9 @@ describe('trustOf: the trust word is computed from the rows the answer uses (his
 
     // Assert
     expect(trustOf(answer, [TYPES_Q1])).toBe('no call');
-    expect(problemsOf(check)).toHaveLength(1);
+    expect(problemsOf(check)).toHaveLength(2);
     expect(problemsOf(check)[0]).toMatch(/not ranked/);
+    expect(problemsOf(check)[1]).toMatch(/every row the answer rests on is thin/);
   });
 
   it('a ranked thick row is a used row: solid stands though an unranked thin row is in the result', () => {

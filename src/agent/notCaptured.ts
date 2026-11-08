@@ -103,6 +103,6 @@ export function notCapturedTextOf(measurements: readonly NotCapturedMeasurement[
   return [
     'Not captured, so never claim it; the answer names one by setting missing to its id:',
     ...measurements.map(measurementLineOf),
-    'When the question asks for one of these measurements, set missing to its id and the trust word to not-in-data; the answer says first that it was never captured, naming it in his words. A proxy may follow, named as a proxy, but never stands in for the measurement as if it answered the question. The trust word rates the question asked, so with a proxy the sample size says what the proxy rests on ("online time per type was never captured; the proxy rests on N Shop and pay trips", N being your cited count cell), never a bare count that reads as if the question were answered. Every other answer leaves missing null.',
+    'When the question asks for one of these measurements, set missing to its id (the trust word then reads not-in-data); the answer says first that it was never captured, naming it in his words. A proxy may follow, named as a proxy, but never stands in for the measurement as if it answered the question. Not-in-data is about the question asked, so with a proxy the sample says what the proxy rests on ("online time per type was never captured; the proxy rests on N Shop and pay trips", N being your cited count cell), never a bare count that reads as if the question were answered. Every other answer leaves missing null.',
   ].join('\n');
 }
