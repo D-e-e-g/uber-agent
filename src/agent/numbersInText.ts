@@ -125,6 +125,11 @@ function isMoney(printed: PrintedNumber): boolean {
   return printed.raw.includes('$');
 }
 
+/** A money figure of nothing: "$0", "$0.00". */
+function isZeroMoney(printed: PrintedNumber): boolean {
+  return isMoney(printed) && printed.value === 0;
+}
+
 /** Only money or a decimal figure may be a cents cell shown in dollars. */
 function mayReadAsDollars(printed: PrintedNumber): boolean {
   return !isPercent(printed) && (isMoney(printed) || printed.decimals > 0);
@@ -200,22 +205,32 @@ export function claimedNumbers(
  * days is a derived figure, not the count. `givenSpans` are the rule
  * constants the system prompt hands the model, bound to their unit (the
  * wait rule's "60 minutes"): naming a rule is not a claim about the data,
- * while the bare value is ($60 an hour is still a figure to ground). */
+ * while the bare value is ($60 an hour is still a figure to ground).
+ * `moneyCells` are the value cells of money columns, the only ones that
+ * ground "$0"; every cell when the caller does not tell them apart. */
 export function ungroundedNumbers(
   answerText: string,
   questionText: string,
   cells: readonly SqlValue[],
   countCells: readonly SqlValue[] = [],
   givenSpans: readonly RegExp[] = [],
+  moneyCells: readonly SqlValue[] = cells,
 ): readonly PrintedNumber[] {
   const questionValues = new Set(numbersInText(questionText).map((number) => number.value));
   const valueCells = numericCellsOf(cells);
   const allCells = [...valueCells, ...numericCellsOf(countCells)];
+  const moneyValues = numericCellsOf(moneyCells);
   const claimed = claimedNumbers(answerText, [...cells, ...countCells], givenSpans);
   return claimed.filter((printed) => {
     // A count never grounds a share, nor money: a count of 1 read as one
-    // cent would ground "$0" on nearly every answer.
-    const grounding = isPercent(printed) || isMoney(printed) ? valueCells : allCells;
+    // cent would ground "$0" on nearly every answer. And "$0" itself is
+    // grounded only by a zero of a money column: a zero median wait is not
+    // "$0 in money terms" (Q18 of the phase 4 run).
+    const grounding = isZeroMoney(printed)
+      ? moneyValues
+      : isPercent(printed) || isMoney(printed)
+        ? valueCells
+        : allCells;
     return (
       !questionValues.has(printed.value) && !grounding.some((cell) => matchesCell(printed, cell))
     );

@@ -362,7 +362,16 @@ export interface CitedCells {
    * (n_total, groups, thin_groups) apart, so a percentage is never grounded
    * by a count. */
   readonly counts: readonly SqlValue[];
+  /** The value cells of money columns (a name saying cents, pay, tip, a
+   * rate...): the only cells that ground "$0" (Q18 of the phase 4 run wrote
+   * "$0 in money terms" off a zero median wait). */
+  readonly money: readonly SqlValue[];
 }
+
+/** A column name that reads as money, by the words the model and the views
+ * use for it; a miss here only makes "$0" need a better-named cell. */
+const MONEY_COLUMN_PATTERN =
+  /cents|pay|fare|tip|promo|per_hr|hour|\bhr\b|rate|earn|dollar|money|amount|offer|usd|revenue|income|net|gross|price|cost/i;
 
 /** The cells of the cited results that ran and succeeded: every row's
  * cells, and the totals the guard read off an aggregate result. */
@@ -387,6 +396,9 @@ export function citedCellsOf(
   );
   return {
     values: entries.filter(([column]) => !COUNT_COLUMNS.has(column)).map(([, value]) => value),
+    money: entries
+      .filter(([column]) => MONEY_COLUMN_PATTERN.test(column))
+      .map(([, value]) => value),
     counts: [
       ...entries.filter(([column]) => COUNT_COLUMNS.has(column)).map(([, value]) => value),
       ...totals,
@@ -429,6 +441,7 @@ function numberProblems(
     cells.values,
     cells.counts,
     GIVEN_SPANS,
+    cells.money,
   );
   const named = [...new Set(ungrounded.map((number) => `"${quoteModelText(number.raw)}"`))];
   if (named.length === 0) return [];
@@ -700,7 +713,13 @@ export function checkAnswer(
 export function sampleTextOf(sample: AnswerSample | null): string {
   if (sample === null) return 'nothing cited';
   const slice = stripControlCharacters(sample.slice).trim();
-  return `${String(sample.n)} ${sample.unit}${slice === '' ? '' : ` (${slice})`}`;
+  return `${String(sample.n)} ${unitTextOf(sample)}${slice === '' ? '' : ` (${slice})`}`;
+}
+
+/** The unit in the singular for a sample of one ("1 day", never "1 days":
+ * Q8 of the phase 4 run); every unit is a plain English plural in s. */
+function unitTextOf(sample: AnswerSample): string {
+  return sample.n === 1 ? sample.unit.slice(0, -1) : sample.unit;
 }
 
 /** The trust line the driver reads under every answer, and the line naming

@@ -25,6 +25,7 @@ import {
   readToolCall,
   renderToolResult,
   renderTrustLines,
+  sampleTextOf,
   TEXT_REPLY_PROBLEM,
   thinShareOf,
   TOOL_CONTRACT,
@@ -1812,5 +1813,53 @@ describe('runTurn', () => {
     expect(outcome.rejectedReplies).toBe(1);
     expect(adapter.calls).toHaveLength(4);
     expect(lastText(callMessages(adapter, 3))).toMatch(/budget|2 queries/i);
+  });
+});
+
+describe('the trust line (side findings of the whole-prompt review, 2026-11-08)', () => {
+  it('a sample of one reads in the singular: 1 day, 1 trip, never "1 days" (Q8 of the phase 4 run)', () => {
+    expect(sampleTextOf({ n: 1, unit: 'days', slice: 'started at 2 PM or later' })).toBe(
+      '1 day (started at 2 PM or later)',
+    );
+    expect(sampleTextOf({ n: 1, unit: 'trips', slice: '' })).toBe('1 trip');
+    expect(sampleTextOf({ n: 0, unit: 'days', slice: '' })).toBe('0 days');
+    expect(sampleTextOf({ n: 22, unit: 'days', slice: 'days with online time' })).toBe(
+      '22 days (days with online time)',
+    );
+  });
+
+  it('"$0" is grounded only by a zero cell of a money column: a zero median wait does not carry it (Q18 of the phase 4 run: "The average is $0 in money terms"), a zero tip does', () => {
+    // Arrange: Q18's shape, a wait aggregate whose median is 0 minutes; and a tips cell of 0 cents
+    const waits = executed(
+      'q1',
+      okGuarded([{ time_of_day: 'lunch', n: 57, avg_wait: 4.68, med_wait: 0 }], 'n'),
+    );
+    const tips = executed('q1', okGuarded([{ type: 'Courier', n: 28, tip_cents: 0 }], 'n'));
+    const sample: AnswerSample = { n: 57, unit: 'waits', slice: 'lunch' };
+
+    // Act
+    const nonsense = checkAnswer(
+      answerOf({
+        answer:
+          'The median wait at lunch is 0 minutes. The average is $0 in money terms but 4.68 minutes.',
+        evidence: ['q1'],
+        sample,
+      }),
+      [waits],
+      QUESTION_TEXT,
+    );
+    const zeroTips = checkAnswer(
+      answerOf({
+        answer: 'Courier trips tipped $0 over 28 trips.',
+        evidence: ['q1'],
+        sample: { n: 28, unit: 'trips', slice: 'Courier' },
+      }),
+      [tips],
+      QUESTION_TEXT,
+    );
+
+    // Assert
+    expect(problemsOf(nonsense).join(' ')).toMatch(/"\$0"/);
+    expect(zeroTips.ok).toBe(true);
   });
 });
