@@ -48,7 +48,7 @@ describe('pin-references', () => {
     expect(written?.pinnedAt).toBe(PINNED_AT.toISOString());
     expect(written?.questions).toEqual(committed?.questions);
     expect(result.report).toContain('Pinned 11 capability questions to');
-    expect(result.report).toContain("Q1 thin or too-thin: Sat's real shift $/hr ($41.98/hr");
+    expect(result.report).toContain("Q1 partly thin or no call: Sat's real shift $/hr ($41.98/hr");
     expect(result.report).toContain('Q11 not-in-data: no fact pinned');
   });
 
@@ -64,10 +64,10 @@ describe('pin-references', () => {
     expect(written?.questions).toEqual(committed?.questions);
     expect(result.report).toContain('Pinned 19 meaning questions to');
     expect(result.report).toContain(
-      'Q19 solid or thin: Shop and pay per hour on a trip ($24.28/hr); the Shop and pay trips (16)',
+      'Q19 solid or partly thin: Shop and pay per hour on a trip ($24.28/hr); the Shop and pay trips (16)',
     );
     expect(result.report).toContain(
-      'Q1 solid or thin: the waits counted (38); the median wait (0.5 minutes)',
+      'Q1 solid or partly thin: the waits counted (38); the median wait (0.5 minutes)',
     );
     expect(result.report).toContain('Q14 not-in-data: no fact pinned');
     // The capability pins are untouched by the meaning set

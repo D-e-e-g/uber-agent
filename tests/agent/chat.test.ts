@@ -11,7 +11,14 @@ import { LlmError, type AdapterMessage, type LlmAdapter } from '../../src/llm/ad
 import { buildDataset, type Dataset, type DatasetSource } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
 import { totalsOf, type GuardedResult } from '../../src/agent/sampleSize.js';
-import type { AnswerSample, CheckedAnswer, ExecutedQuery } from '../../src/agent/protocol.js';
+import type {
+  AnswerEnvelope,
+  AnswerSample,
+  CheckedAnswer,
+  ExecutedQuery,
+  ThinShare,
+  Trust,
+} from '../../src/agent/protocol.js';
 import {
   carryForward,
   renderAnswer,
@@ -47,6 +54,8 @@ const BASE_ANSWER: CheckedAnswer = {
   answer: 'Brooklyn is where most runs end.',
   trust: 'solid',
   missing: null,
+  call: 'made',
+  thinShare: null,
   sample: null,
   caveats: ['most zones are thin'],
   evidence: [],
@@ -57,10 +66,15 @@ const BASE_ANSWER: CheckedAnswer = {
  * the fixtures' zone results carry. */
 const CITED_SAMPLE: AnswerSample = { n: 10, unit: 'runs', slice: 'Zone 1' };
 
-function answerOf(overrides: Partial<CheckedAnswer>): CheckedAnswer {
+/** Fixture overrides: the word and share flat, since Partial distributes over
+ * the word-share union and would refuse a bare word. */
+type AnswerOverrides = Partial<AnswerEnvelope> & { trust?: Trust; thinShare?: ThinShare | null };
+
+function answerOf(overrides: AnswerOverrides): CheckedAnswer {
   const evidence = overrides.evidence ?? BASE_ANSWER.evidence;
   const sample = overrides.sample === undefined && evidence.length > 0 ? CITED_SAMPLE : null;
-  return { ...BASE_ANSWER, sample, ...overrides };
+  // The spread cannot narrow the word-share union; the fixture is trusted to pair them.
+  return { ...BASE_ANSWER, sample, ...overrides } as CheckedAnswer;
 }
 
 function queryReply(sql: string): ScriptedToolCall {
@@ -72,7 +86,7 @@ function queryReply(sql: string): ScriptedToolCall {
  * ZONE_SQL alike. */
 const GOLDEN_SAMPLE: AnswerSample = { n: 61, unit: 'runs', slice: 'every run' };
 
-function answerReply(overrides: Partial<CheckedAnswer>): ScriptedToolCall {
+function answerReply(overrides: AnswerOverrides): ScriptedToolCall {
   const evidence = overrides.evidence ?? BASE_ANSWER.evidence;
   const sample = overrides.sample === undefined && evidence.length > 0 ? GOLDEN_SAMPLE : null;
   return answerCall({ ...answerOf(overrides), sample, ...overrides });
@@ -81,7 +95,7 @@ function answerReply(overrides: Partial<CheckedAnswer>): ScriptedToolCall {
 /** The one answer a turn accepts before any query ran: not-in-data, the
  * measurement named, nothing cited (every other first-call answer is
  * refused and sent to query first). */
-function answerFromNothing(overrides: Partial<CheckedAnswer> = {}): ScriptedToolCall {
+function answerFromNothing(overrides: AnswerOverrides = {}): ScriptedToolCall {
   return answerReply({
     trust: 'not-in-data',
     missing: 'sessions',
@@ -316,7 +330,7 @@ describe('runChat over the golden store', () => {
     const lines = linesOf(output);
     const bannerLine = lines.findIndex((line) => line.endsWith(UNGROUNDED_LINE));
     expect(lines[bannerLine + 1]).toBe('Brooklyn is where most runs end.');
-    expect(lines[bannerLine + 2]).toBe('Trust: too-thin - nothing cited');
+    expect(lines[bannerLine + 2]).toBe('Trust: no call - nothing cited');
     expect(lines[bannerLine + 3]).toBe('> ');
     expect(output).not.toMatch(/^q\d+ /m);
     expect(output).not.toContain('Evidence:');
@@ -485,25 +499,42 @@ describe('renderAnswer', () => {
     expect(nonBlankLinesOf(rendered)).toContain('[31mred[0m answer');
   });
 
-  it('prints the answer text and the trust line with the sample size, and nothing else', () => {
-    // Arrange
+  it('prints the answer text and the trust line with the thin share and the sample size, and nothing else', () => {
+    // Arrange: a cautious call off two zones, one of them thin
     const outcome = outcomeOf(
       answerOf({
         answer: 'Zone 1 leads.',
-        trust: 'thin',
+        trust: 'partly thin',
+        thinShare: { thin: 1, of: 2 },
         sample: { n: 10, unit: 'runs', slice: 'Zone 1' },
         caveats: ['one week', 'zones are coarse'],
         evidence: ['q1'],
         ranked: [{ group: 'Zone 1', n: 10 }],
       }),
-      [{ id: 'q1', sql: ZONE_SQL, result: okGuarded([{ dropoff_zone: 'Zone 1', n: 10 }], 'n') }],
+      [
+        {
+          id: 'q1',
+          sql: ZONE_SQL,
+          result: okGuarded(
+            [
+              { dropoff_zone: 'Zone 1', n: 10 },
+              { dropoff_zone: 'Zone 2', n: 3 },
+            ],
+            'n',
+            [1],
+          ),
+        },
+      ],
     );
 
     // Act
     const rendered = renderAnswer(outcome);
 
     // Assert
-    expect(nonBlankLinesOf(rendered)).toEqual(['Zone 1 leads.', 'Trust: thin - 10 runs (Zone 1)']);
+    expect(nonBlankLinesOf(rendered)).toEqual([
+      'Zone 1 leads.',
+      'Trust: partly thin: 1 of 2 - 10 runs (Zone 1)',
+    ]);
   });
 
   it('keeps the newlines of a multi-paragraph answer', () => {
@@ -524,14 +555,14 @@ describe('renderAnswer', () => {
 
   it('opens an answer with no evidence with the UNGROUNDED line, then the answer text and the trust line', () => {
     // Act
-    // Act: nothing cited computes too-thin
-    const rendered = renderAnswer(outcomeOf(answerOf({ trust: 'too-thin', evidence: [] }), []));
+    // Act: nothing cited computes no call
+    const rendered = renderAnswer(outcomeOf(answerOf({ trust: 'no call', evidence: [] }), []));
 
     // Assert
     expect(nonBlankLinesOf(rendered)).toEqual([
       UNGROUNDED_LINE,
       'Brooklyn is where most runs end.',
-      'Trust: too-thin - nothing cited',
+      'Trust: no call - nothing cited',
     ]);
     expect(rendered).not.toContain('Caveats');
     expect(rendered).not.toContain('Evidence');
@@ -540,7 +571,7 @@ describe('renderAnswer', () => {
   it('unit: a not-in-data answer with no evidence is the one honest ungrounded answer and gets no UNGROUNDED line; a thin one still does', () => {
     // Arrange
     const notInData = answerOf({ trust: 'not-in-data', missing: 'sessions', evidence: [] });
-    const thin = answerOf({ trust: 'thin', evidence: [] });
+    const thin = answerOf({ trust: 'partly thin', evidence: [] });
 
     // Act
     const renderedNotInData = renderAnswer(outcomeOf(notInData, []));
@@ -588,7 +619,7 @@ describe('renderDetails', () => {
     const outcome = outcomeOf(
       answerOf({
         answer: 'Zone 1 leads.',
-        trust: 'thin',
+        trust: 'partly thin',
         sample: { n: 10, unit: 'runs', slice: 'Zone 1' },
         caveats: ['one week', 'zones are coarse'],
         evidence: ['q1', 'q2'],

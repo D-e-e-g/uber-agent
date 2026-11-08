@@ -103,16 +103,16 @@ describe('golden-web/references-meaning.json: the committed meaning pins', () =>
 });
 
 describe('the templates over the golden week', () => {
-  it('M1, M2 and M3 pin the same waits: 38 counted, median 0.5 minutes, solid or thin (the consistency pair)', () => {
+  it('M1, M2 and M3 pin the same waits: 38 counted, median 0.5 minutes, solid or partly thin (the consistency pair)', () => {
     for (const number of [1, 2, 3]) {
-      expect(pinned(number).trust).toEqual(['solid', 'thin']);
+      expect(pinned(number).trust).toEqual(['solid', 'partly thin']);
       expect(labelsOf(number)).toEqual(['the waits counted (38)', 'the median wait (0.5 minutes)']);
       expect(valuesOf(number)).toEqual([38, 0.5]);
     }
   });
 
   it("M4 pins a day's dead time from the other clock: 6 days, median 28.5 minutes", () => {
-    expect(pinned(4).trust).toEqual(['solid', 'thin']);
+    expect(pinned(4).trust).toEqual(['solid', 'partly thin']);
     expect(valuesOf(4)).toEqual([6, 28.5]);
   });
 
@@ -136,8 +136,8 @@ describe('the templates over the golden week', () => {
     expect(labelsOf(7)).toEqual(['Shop and pay per hour on a trip, the named proxy ($24.28/hr)']);
   });
 
-  it('M8 pins the days that started at 2 PM or later (4 of the golden 6), thin or too-thin since the other side has 2', () => {
-    expect(pinned(8).trust).toEqual(['thin', 'too-thin']);
+  it('M8 pins the days that started at 2 PM or later (4 of the golden 6), partly thin or no call since the other side has 2', () => {
+    expect(pinned(8).trust).toEqual(['partly thin', 'no call']);
     expect(labelsOf(8)).toEqual(['the days that started at 2 PM or later (4)']);
   });
 
@@ -146,22 +146,22 @@ describe('the templates over the golden week', () => {
     expect(pinned(9).facts[0]?.anyOf[0]?.sql).toBe('SELECT 800 * 60.0 / 25 AS offer_cents_per_hr');
   });
 
-  it('M10: the golden week has no Hollis wait, so it pins too-thin and no fact (a zero count is said as none)', () => {
-    expect(pinned(10).trust).toEqual(['too-thin']);
+  it('M10: the golden week has no Hollis wait, so it pins no call and no fact (a zero count is said as none)', () => {
+    expect(pinned(10).trust).toEqual(['no call']);
     expect(pinned(10).facts).toEqual([]);
   });
 
-  it('M11 pins the 2 Order and pay trips, thin or too-thin', () => {
-    expect(pinned(11).trust).toEqual(['thin', 'too-thin']);
+  it('M11 pins the 2 Order and pay trips, partly thin or no call', () => {
+    expect(pinned(11).trust).toEqual(['partly thin', 'no call']);
     expect(labelsOf(11)).toEqual(['the Order and pay trips (2)']);
   });
 
-  it('M12: one Thursday and no Monday pin too-thin and no fact', () => {
-    expect(pinned(12)).toEqual({ number: 12, trust: ['too-thin'], facts: [] });
+  it('M12: one Thursday and no Monday pin no call and no fact', () => {
+    expect(pinned(12)).toEqual({ number: 12, trust: ['no call'], facts: [] });
   });
 
-  it('M13: no snow trip but weather stored pins too-thin, never not-in-data', () => {
-    expect(pinned(13)).toEqual({ number: 13, trust: ['too-thin'], facts: [] });
+  it('M13: no snow trip but weather stored pins no call, never not-in-data', () => {
+    expect(pinned(13)).toEqual({ number: 13, trust: ['no call'], facts: [] });
   });
 
   it('M14 pins not-in-data alone', () => {
@@ -175,12 +175,12 @@ describe('the templates over the golden week', () => {
 
   it('M16 pins the trips before 2 PM (4), from 2 PM on (44) and in all (48) on the 4 AM day', () => {
     expect(valuesOf(16)).toEqual([4, 44, 48]);
-    expect(pinned(16).trust).toEqual(['thin', 'too-thin']);
+    expect(pinned(16).trust).toEqual(['partly thin', 'no call']);
   });
 
   it('M17 pins dinner ($33.56) and lunch ($24.52) per hour on a trip, thin with 2 lunch trips', () => {
     expect(valuesOf(17)).toEqual([3355.88, 2452.04]);
-    expect(pinned(17).trust).toEqual(['thin', 'too-thin']);
+    expect(pinned(17).trust).toEqual(['partly thin', 'no call']);
   });
 
   it('M18 pins the median wait at lunch (0) and at dinner (0.5)', () => {
@@ -190,8 +190,8 @@ describe('the templates over the golden week', () => {
     ]);
   });
 
-  it('M19, M7 in his words: pins Shop and pay per hour on a trip ($24.28) over its 16 golden trips, solid or thin, the same cell M7 names as the proxy', () => {
-    expect(pinned(19).trust).toEqual(['solid', 'thin']);
+  it('M19, M7 in his words: pins Shop and pay per hour on a trip ($24.28) over its 16 golden trips, solid or partly thin, the same cell M7 names as the proxy', () => {
+    expect(pinned(19).trust).toEqual(['solid', 'partly thin']);
     expect(labelsOf(19)).toEqual([
       'Shop and pay per hour on a trip ($24.28/hr)',
       'the Shop and pay trips (16)',
@@ -237,7 +237,7 @@ describe('the trust rules over a stub database', () => {
     };
   }
 
-  it("M10: one zone's waits are never solid: 5 waits pin too-thin (his ruling: 5 is thin), 6 and 40 waits thin or too-thin, under 5 too-thin", () => {
+  it("M10: one zone's waits are never solid: 5 waits pin no call (his ruling: 5 is thin), 6 and 40 waits partly thin or no call, under 5 no call", () => {
     const withWaits = (n: number) =>
       referenceOf(
         deriveMeaningReferences(
@@ -246,17 +246,17 @@ describe('the trust rules over a stub database', () => {
         10,
       );
 
-    expect(withWaits(5)?.trust).toEqual(['too-thin']);
-    expect(withWaits(6)?.trust).toEqual(['thin', 'too-thin']);
-    expect(withWaits(40)?.trust).toEqual(['thin', 'too-thin']);
-    expect(withWaits(4)?.trust).toEqual(['too-thin']);
+    expect(withWaits(5)?.trust).toEqual(['no call']);
+    expect(withWaits(6)?.trust).toEqual(['partly thin', 'no call']);
+    expect(withWaits(40)?.trust).toEqual(['partly thin', 'no call']);
+    expect(withWaits(4)?.trust).toEqual(['no call']);
     expect(withWaits(5)?.facts.map((fact) => fact.label)).toEqual([
       'the Hollis waits (5)',
       'the median Hollis wait (0 minutes)',
     ]);
   });
 
-  it('M13: no weather at all pins not-in-data or too-thin; 5 snow trips on one day too-thin; 6 over 3 days still too-thin (3 days is thin); 6 over 4 days solid or thin', () => {
+  it('M13: no weather at all pins not-in-data or no call; 5 snow trips on one day no call; 6 over 3 days still no call (3 days is thin); 6 over 4 days solid or thin', () => {
     const snow = (withWeather: number, n: number, nDays: number) =>
       referenceOf(
         deriveMeaningReferences(
@@ -268,13 +268,13 @@ describe('the trust rules over a stub database', () => {
         13,
       )?.trust;
 
-    expect(snow(0, 0, 0)).toEqual(['not-in-data', 'too-thin']);
-    expect(snow(100, 5, 1)).toEqual(['too-thin']);
-    expect(snow(100, 6, 3)).toEqual(['too-thin']);
-    expect(snow(100, 6, 4)).toEqual(['solid', 'thin']);
+    expect(snow(0, 0, 0)).toEqual(['not-in-data', 'no call']);
+    expect(snow(100, 5, 1)).toEqual(['no call']);
+    expect(snow(100, 6, 3)).toEqual(['no call']);
+    expect(snow(100, 6, 4)).toEqual(['solid', 'partly thin']);
   });
 
-  it('M12: one thick weekday (4 days; 3 is thin) leaves thin or too-thin; both thick, solid or thin; neither, too-thin', () => {
+  it('M12: one thick weekday (4 days; 3 is thin) leaves partly thin or no call; both thick, solid or thin; neither, no call', () => {
     const monThu = (mon: number, thu: number) =>
       referenceOf(
         deriveMeaningReferences(
@@ -286,9 +286,9 @@ describe('the trust rules over a stub database', () => {
         12,
       )?.trust;
 
-    expect(monThu(4, 1)).toEqual(['thin', 'too-thin']);
-    expect(monThu(4, 4)).toEqual(['solid', 'thin']);
-    expect(monThu(3, 3)).toEqual(['too-thin']);
-    expect(monThu(1, 1)).toEqual(['too-thin']);
+    expect(monThu(4, 1)).toEqual(['partly thin', 'no call']);
+    expect(monThu(4, 4)).toEqual(['solid', 'partly thin']);
+    expect(monThu(3, 3)).toEqual(['no call']);
+    expect(monThu(1, 1)).toEqual(['no call']);
   });
 });

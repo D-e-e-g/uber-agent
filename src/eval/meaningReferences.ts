@@ -16,10 +16,10 @@ import {
   pinCell,
   RATE_DECIMALS,
   rowsOf,
-  SOLID_OR_THIN,
+  SOLID_OR_PARTLY_THIN,
   sqlLiteral,
-  THIN_OR_TOO_THIN,
-  TOO_THIN,
+  PARTLY_THIN_OR_NO_CALL,
+  NO_CALL,
   WAIT_DECIMALS,
   type FactKind,
   type PinnedValue,
@@ -31,8 +31,8 @@ import {
 // question, each reading the views and measures the glossary names
 // (meaning.ts), so the pins and the glossary cannot lead to different
 // cells. Trust words follow the capability templates' rules: solid or
-// thin when every pinned slice is thick, thin or too-thin otherwise, and
-// the structural words where the data cannot answer.
+// partly thin when every pinned slice is thick, partly thin or no call
+// otherwise, and the structural words where the data cannot answer.
 //
 // Vocabulary
 // - consistency pair: M1 and M2 (and held-out M3) ask for the waits in
@@ -90,11 +90,13 @@ function countOf(db: QueryDb, sql: string, column: string): number {
 }
 
 function countTrust(count: number, unit: ThinUnit): readonly Trust[] {
-  return isThinCount(count, unit) ? THIN_OR_TOO_THIN : SOLID_OR_THIN;
+  return isThinCount(count, unit) ? PARTLY_THIN_OR_NO_CALL : SOLID_OR_PARTLY_THIN;
 }
 
 function bothThickTrust(a: number, b: number, unit: ThinUnit): readonly Trust[] {
-  return isThinCount(a, unit) || isThinCount(b, unit) ? THIN_OR_TOO_THIN : SOLID_OR_THIN;
+  return isThinCount(a, unit) || isThinCount(b, unit)
+    ? PARTLY_THIN_OR_NO_CALL
+    : SOLID_OR_PARTLY_THIN;
 }
 
 function fact(
@@ -192,7 +194,9 @@ function perHour(db: QueryDb): QuestionReference {
   return {
     number: 6,
     trust:
-      isThinCount(days, 'days') || isThinCount(trips, 'runs') ? THIN_OR_TOO_THIN : SOLID_OR_THIN,
+      isThinCount(days, 'days') || isThinCount(trips, 'runs')
+        ? PARTLY_THIN_OR_NO_CALL
+        : SOLID_OR_PARTLY_THIN,
     facts: [
       ...rateFact(
         'per hour online, promotions included',
@@ -279,7 +283,7 @@ function oneZone(db: QueryDb): QuestionReference {
   const n = countOf(db, countSql, 'n');
   return {
     number: 10,
-    trust: isThinCount(n, 'runs') ? TOO_THIN : THIN_OR_TOO_THIN,
+    trust: isThinCount(n, 'runs') ? NO_CALL : PARTLY_THIN_OR_NO_CALL,
     facts: [
       ...countFact(`the ${ONE_ZONE} waits`, pinCell(db, countSql, 'n', COUNT_DECIMALS)),
       ...minutesFact(`the median ${ONE_ZONE} wait`, medianWaitPin(db, where)),
@@ -298,20 +302,20 @@ function orderAndPay(db: QueryDb): QuestionReference {
 }
 
 /** Two weekdays per hour online: solid needs both thick; one thick side
- * leaves thin or too-thin; neither leaves too-thin alone. */
+ * leaves partly thin or no call; neither leaves no call alone. */
 function mondaysAgainstThursdays(db: QueryDb): QuestionReference {
   const daysOf = (day: string): number =>
     countOf(db, `${DAY_COUNT_SQL} WHERE day_of_week = ${sqlLiteral(day)}`, 'n_days');
   const thick = [daysOf('Mon'), daysOf('Thu')].filter((days) => !isThinCount(days, 'days')).length;
   return {
     number: 12,
-    trust: thick === 2 ? SOLID_OR_THIN : thick === 1 ? THIN_OR_TOO_THIN : TOO_THIN,
+    trust: thick === 2 ? SOLID_OR_PARTLY_THIN : thick === 1 ? PARTLY_THIN_OR_NO_CALL : NO_CALL,
     facts: [],
   };
 }
 
 /** Snow, by the rain template's rule: not-in-data only when no trip has
- * weather at all; too thin under the run minimum or when the snow trips
+ * weather at all; no call under the run minimum or when the snow trips
  * fall on fewer days than the day minimum; solid only past both. */
 function snow(db: QueryDb): QuestionReference {
   const withWeather = countOf(db, `${TRIP_COUNT_SQL} WHERE rain_class IS NOT NULL`, 'n');
@@ -323,10 +327,10 @@ function snow(db: QueryDb): QuestionReference {
   const snowDays = numberOf(row, 'n_days') ?? 0;
   const trust: readonly Trust[] =
     withWeather === 0
-      ? ['not-in-data', 'too-thin']
+      ? ['not-in-data', 'no call']
       : isThinCount(snowTrips, 'runs') || isThinCount(snowDays, 'days')
-        ? TOO_THIN
-        : SOLID_OR_THIN;
+        ? NO_CALL
+        : SOLID_OR_PARTLY_THIN;
   return { number: 13, trust, facts: [] };
 }
 

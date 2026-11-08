@@ -66,16 +66,28 @@ import { BREAK_GAP_MIN } from './waitRule.js';
 //   that is not the count column in some row of a cited result, and n is
 //   that row's count (driver ruling 2026-10-10). A row the guard marked
 //   thin may not be ranked.
-// - trust word: the answer's one-word honesty tag (M5 D3), one of four,
-//   computed by the harness from the rows the answer uses (his ruling of
-//   2026-10-27 after Kun: the sample-size word is computed in code from
-//   the cited rows, not picked by the model): not-in-data when `missing`
-//   names a never-captured measurement; too-thin when nothing cited
-//   succeeded or any cited result is empty (nothing to count is as thin as
-//   it gets); otherwise, over the used rows (or every cited row when none
-//   is used), solid when all are thick, too-thin when all are thin, thin in
-//   between. The model's only judgment call left is not-in-data
-//   and its missing item. A checked answer carries the word (CheckedAnswer).
+// - trust word: the answer's honesty tag (M5 D3), one of four, named for
+//   what the answer DID, not for the size of its data (his ruling of
+//   2026-11-07 after Kun: "thin" and "too-thin" were size words for two
+//   behaviors, answering with a caveat and refusing to answer), computed
+//   by the harness from the rows the answer uses (his ruling of 2026-10-27
+//   after Kun: computed in code from the cited rows, never picked by the
+//   model): not-in-data when `missing` names a never-captured measurement;
+//   no call when the answer declares none (`call`), or when nothing cited
+//   succeeded, a cited result is empty, or every used row is thin (the
+//   data cannot carry a call, whatever the answer declared: fail closed);
+//   otherwise, over the used rows (or every cited row when none is used),
+//   solid when all are thick and partly thin when some are. The model's
+//   judgment calls are two: not-in-data with its missing item, and
+//   whether the answer makes a call. A checked answer carries the word
+//   and, under partly thin, its share (CheckedAnswer).
+// - call: the answer's declared behavior, `made` (it makes a call: a
+//   figure to beat, a side that pays better, no use for the offer choice)
+//   or `none` (it says the data cannot carry one and reports the figures
+//   without a call). Read as a field, never from the prose.
+// - thin share: under partly thin, how many of the rows the word was read
+//   from are thin, as `N of M`, printed on the trust line so the driver
+//   and the grader read the same count instead of arguing an adjective.
 // - sample: `{ n, unit, slice }`, the trust line's figure: n a cited count
 //   cell (n or n_days, a COUNT queried under one of those names, or a
 //   totals cell), unit what it counts,
@@ -115,9 +127,20 @@ const RankedEntrySchema = z.object({
   n: z.number().int().nonnegative(),
 });
 
-/** The four trust words, in the order the contract lists them. */
-export const TRUST_WORDS = ['solid', 'thin', 'too-thin', 'not-in-data'] as const;
+/** The four trust words, in the order the contract lists them: what the
+ * answer did (his ruling of 2026-11-07). */
+export const TRUST_WORDS = ['solid', 'partly thin', 'no call', 'not-in-data'] as const;
 export type Trust = (typeof TRUST_WORDS)[number];
+
+/** The answer's declared behavior: it makes a call, or makes none. */
+export const CALL_WORDS = ['made', 'none'] as const;
+export type Call = (typeof CALL_WORDS)[number];
+
+/** Under partly thin: the thin rows among the rows the word was read from. */
+export interface ThinShare {
+  readonly thin: number;
+  readonly of: number;
+}
 
 /** What a sample's n counts. */
 export const SAMPLE_UNITS = ['trips', 'runs', 'days', 'waits', 'weeks', 'zones'] as const;
@@ -137,6 +160,7 @@ const AnswerEnvelopeSchema = z.object({
   answer: nonemptyText,
   sample: SampleSchema.nullable(),
   missing: MissingSchema,
+  call: z.enum(CALL_WORDS),
   caveats: z.array(z.string()),
   evidence: z.array(z.string()),
   ranked: z.array(RankedEntrySchema),
@@ -149,8 +173,15 @@ export type AnswerEnvelope = z.infer<typeof AnswerEnvelopeSchema>;
 export type AnswerSample = z.infer<typeof SampleSchema>;
 export type RankedEntry = z.infer<typeof RankedEntrySchema>;
 
-/** An answer the harness accepted, with the trust word it computed. */
-export type CheckedAnswer = AnswerEnvelope & { readonly trust: Trust };
+/** The computed word with its share: a share exactly under partly thin,
+ * null under every other word (the type holds the pairing, so a solid
+ * answer cannot carry a share). */
+export type TrustLabel =
+  | { readonly trust: 'partly thin'; readonly thinShare: ThinShare }
+  | { readonly trust: Exclude<Trust, 'partly thin'>; readonly thinShare: null };
+
+/** An answer the harness accepted, with the trust label it computed. */
+export type CheckedAnswer = AnswerEnvelope & TrustLabel;
 
 /** Whether an answer stands on nothing: no evidence and no never-captured
  * measurement named (not-in-data is the one honest ungrounded answer:
@@ -208,7 +239,7 @@ export function queryToolOf(maxQueries: number, maxResultRows: number): ToolSpec
 
 export const ANSWER_TOOL: ToolSpec = {
   name: ANSWER_TOOL_NAME,
-  description: `Deliver the answer to the driver. answer: one to three plain sentences. sample: what the answer rests on, as {n, unit, slice}: n a count cell of a cited result (n or n_days, a COUNT you queried under one of those names, or n_total), unit one of ${SAMPLE_UNITS.join(' | ')}, slice which rows in plain words ("Shop and pay", "days with online time"); null only when you cite nothing. missing: the id of the never-captured measurement the question needs (${NOT_CAPTURED_IDS.join(' | ')}), or null when the data answers it. There is no trust field: the trust word is computed from the rows your answer uses. caveats: each caveat as one entry. evidence: the id of every query of THIS question the answer rests on (e.g. q1). ranked: the groups you call best, worst, or in order, in rank order, each as {group, n} read from a cited result (group is the value of the first non-count column exactly as shown, numbers unquoted, null for NULL; n is that row's n or n_days); empty when you rank nothing.`,
+  description: `Deliver the answer to the driver. answer: one to three plain sentences. sample: what the answer rests on, as {n, unit, slice}: n a count cell of a cited result (n or n_days, a COUNT you queried under one of those names, or n_total), unit one of ${SAMPLE_UNITS.join(' | ')}, slice which rows in plain words ("Shop and pay", "days with online time"); null only when you cite nothing. missing: the id of the never-captured measurement the question needs (${NOT_CAPTURED_IDS.join(' | ')}), or null when the data answers it. call: made when the answer makes a call (a figure to beat, a side that pays better, no use for the offer choice), none when it says the data cannot carry one and reports the figures without a call. There is no trust field: the trust word is computed from the rows your answer uses and your call. caveats: each caveat as one entry. evidence: the id of every query of THIS question the answer rests on (e.g. q1). ranked: the groups you call best, worst, or in order, in rank order, each as {group, n} read from a cited result (group is the value of the first non-count column exactly as shown, numbers unquoted, null for NULL; n is that row's n or n_days); empty when you rank nothing.`,
   inputSchema: toolInputSchemaOf(AnswerInputSchema),
 };
 
@@ -216,7 +247,7 @@ export const ANSWER_TOOL: ToolSpec = {
  * feedback restates it). */
 export const TOOL_CONTRACT = [
   `Reply with exactly one tool call: ${QUERY_TOOL_NAME} to run one SELECT, or ${ANSWER_TOOL_NAME} to answer. A reply with no tool call is not accepted, whatever it says.`,
-  `The trust word is computed, not written: from the rows your answer uses (a row whose figure you print, or whose group you rank; a count n or n_days is not such a figure), or from every cited row when you print no figure and rank nothing. solid when every such row is thick; thin when some are thin (report them, never rank them); too-thin when every such row is thin, a cited result is empty, or nothing is cited, in which case make no call and say so. A row with both n and n_days is thin when either is, so return n_days beside n where the days matter. not-in-data is yours to say: when the measurement the question needs was never captured, set missing to its id (${NOT_CAPTURED_IDS.join(', ')}), name it in the answer, and cite nothing if no query bears on it; missing is null under every other answer. sample is {n, unit, slice}: n a count cell of a cited result (n or n_days, a COUNT queried under one of those names, or n_total), unit what it counts, slice which rows; null only when you cite nothing. Every answer but not-in-data comes after at least one query: an answer citing nothing when no query ran this turn is refused, and you are sent to query first.`,
+  `The trust word is computed, not written, and names what the answer did: from the rows your answer uses (a row whose figure you print, or whose group you rank; a count n or n_days is not such a figure), or from every cited row when you print no figure and rank nothing, and from your call. solid when you make a call and every such row is thick; partly thin when you make a call and some are thin (a cautious call: report the thin rows' figures, never rank them; the line prints how many of the rows are thin, as N of M); no call when you declare none, and whatever you declare when every such row is thin, a cited result is empty, or nothing is cited: then the data cannot carry a call, so make none, say so, and report the figures with the counts that show it. A row with both n and n_days is thin when either is, so return n_days beside n where the days matter. not-in-data is yours to say: when the measurement the question needs was never captured, set missing to its id (${NOT_CAPTURED_IDS.join(', ')}), name it in the answer, and cite nothing if no query bears on it; missing is null under every other answer. sample is {n, unit, slice}: n a count cell of a cited result (n or n_days, a COUNT queried under one of those names, or n_total), unit what it counts, slice which rows; null only when you cite nothing. Every answer but not-in-data comes after at least one query: an answer citing nothing when no query ran this turn is refused, and you are sent to query first.`,
   "Every number in the answer must be a cell of a cited result or a number the question printed, and the sample's n a cited count cell; a group the tool marked thin may be reported but never ranked.",
 ].join(' ');
 
@@ -569,15 +600,36 @@ function consideredRowsOf(
  * and the eval, so the word the driver reads and the word the eval
  * judges are one computation. */
 export function trustOf(answer: AnswerEnvelope, executed: readonly ExecutedQuery[]): Trust {
-  if (answer.missing !== null) return 'not-in-data';
+  return trustLabelOf(answer, executed).trust;
+}
+
+/** The thin share behind a partly thin word; null under every other word. */
+export function thinShareOf(
+  answer: AnswerEnvelope,
+  executed: readonly ExecutedQuery[],
+): ThinShare | null {
+  return trustLabelOf(answer, executed).thinShare;
+}
+
+const NO_CALL: TrustLabel = { trust: 'no call', thinShare: null };
+
+/** The word and its share in one computation (the vocabulary's rule):
+ * not-in-data off the missing field; no call when the answer declares none
+ * or when nothing cited, an empty result or all-thin rows leave the data
+ * unable to carry one; solid or partly thin off the rows otherwise. The
+ * turn (checkAnswer) and the eval's drift check share it. */
+export function trustLabelOf(
+  answer: AnswerEnvelope,
+  executed: readonly ExecutedQuery[],
+): TrustLabel {
+  if (answer.missing !== null) return { trust: 'not-in-data', thinShare: null };
   const cited = citedOkOf(answer, executed);
-  if (cited.length === 0 || cited.some((query) => query.result.rows.length === 0)) {
-    return 'too-thin';
-  }
+  if (cited.length === 0 || cited.some((query) => query.result.rows.length === 0)) return NO_CALL;
   const considered = consideredRowsOf(answer, executed);
   const thin = considered.filter(isThinUsedRow).length;
-  if (thin === 0) return 'solid';
-  return thin === considered.length ? 'too-thin' : 'thin';
+  if (thin === considered.length || answer.call === 'none') return NO_CALL;
+  if (thin === 0) return { trust: 'solid', thinShare: null };
+  return { trust: 'partly thin', thinShare: { thin, of: considered.length } };
 }
 
 /** The rows the trust word was read from, for the eval's detail line. */
@@ -612,7 +664,7 @@ export function checkAnswer(
     ...rankedProblems(answer, executed),
   ];
   return problems.length === 0
-    ? { ok: true, answer: { ...answer, trust: trustOf(answer, executed) } }
+    ? { ok: true, answer: { ...answer, ...trustLabelOf(answer, executed) } }
     : { ok: false, problems };
 }
 
@@ -631,9 +683,17 @@ export function sampleTextOf(sample: AnswerSample | null): string {
  * line is rendered once, by code, never by the model. */
 export function renderTrustLines(answer: CheckedAnswer): readonly string[] {
   return [
-    `Trust: ${answer.trust} - ${sampleTextOf(answer.sample)}`,
+    `Trust: ${trustTextOf(answer)} - ${sampleTextOf(answer.sample)}`,
     ...(answer.missing === null ? [] : [`Not in the data: ${notCapturedOf(answer.missing).name}`]),
   ];
+}
+
+/** The word as the driver reads it, with its share under partly thin:
+ * "partly thin: 1 of 3". */
+export function trustTextOf(answer: Pick<CheckedAnswer, 'trust' | 'thinShare'>): string {
+  const { trust, thinShare } = answer;
+  if (thinShare === null) return trust;
+  return `${trust}: ${String(thinShare.thin)} of ${String(thinShare.of)}`;
 }
 
 // --- text sent back to the model ---

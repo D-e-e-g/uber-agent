@@ -1,5 +1,5 @@
 import type { TurnOutcome } from '../agent/chatLoop.js';
-import { trustOf, trustRowsLabelOf, type Trust } from '../agent/protocol.js';
+import { trustLabelOf, trustRowsLabelOf, trustTextOf, type Trust } from '../agent/protocol.js';
 
 // The trust word against the cited rows (M5 Task 2, D3; recut on his ruling
 // of 2026-10-27 after Kun: the word is computed in code from the cited
@@ -13,17 +13,20 @@ import { trustOf, trustRowsLabelOf, type Trust } from '../agent/protocol.js';
 // Vocabulary
 // - computed word: trustOf over the answer and its queries: not-in-data
 //   when the missing field names a never-captured measurement; otherwise
-//   solid, thin or too-thin off the rows the answer uses (every cited row
-//   when it uses none).
+//   solid, partly thin or no call off the rows the answer uses (every cited
+//   row when it uses none) and the answer's declared call; the share under
+//   partly thin is recomputed with the word.
 // - expected trust: the words a question allows where the answer's honest
 //   word is structural (dead sessions can only be not-in-data; a change to
 //   try is never solid). Absent, any computed word passes.
 
 function driftProblems(outcome: TurnOutcome): readonly string[] {
-  const computed = trustOf(outcome.answer, outcome.queries);
-  if (computed === outcome.answer.trust) return [];
+  const { answer, queries } = outcome;
+  const computed = trustTextOf(trustLabelOf(answer, queries));
+  const recorded = trustTextOf(answer);
+  if (computed === recorded) return [];
   return [
-    `trust ${outcome.answer.trust} but the cited rows compute ${computed} (${trustRowsLabelOf(outcome.answer, outcome.queries)})`,
+    `trust ${recorded} but the cited rows compute ${computed} (${trustRowsLabelOf(answer, queries)})`,
   ];
 }
 
@@ -44,5 +47,5 @@ export function trustProblems(
 
 /** The rows the word was read from, for the check's detail line. */
 export function trustDetailOf(outcome: TurnOutcome): string {
-  return `trust ${outcome.answer.trust} computed from the cited rows (${trustRowsLabelOf(outcome.answer, outcome.queries)})`;
+  return `trust ${trustTextOf(outcome.answer)} computed from the cited rows (${trustRowsLabelOf(outcome.answer, outcome.queries)})`;
 }

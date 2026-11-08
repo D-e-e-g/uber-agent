@@ -24,7 +24,9 @@ import {
   queryToolOf,
   readToolCall,
   renderToolResult,
+  renderTrustLines,
   TEXT_REPLY_PROBLEM,
+  thinShareOf,
   TOOL_CONTRACT,
   TRUST_WORDS,
   type AnswerEnvelope,
@@ -72,6 +74,7 @@ const BASE_ANSWER: AnswerEnvelope = {
   action: 'answer',
   answer: 'Brooklyn is where your runs end most often.',
   missing: null,
+  call: 'made',
   sample: null,
   caveats: ['one week'],
   evidence: [],
@@ -202,6 +205,25 @@ describe('readToolCall: the two tools, read against their schemas', () => {
     expect(read).toEqual({ ok: true, action: 'answer', answer: answerOf({ evidence: ['q1'] }) });
   });
 
+  it('refuses an answer call with no call field, or a call word outside made and none, naming the field', () => {
+    // Arrange
+    const { action: _action, call: _call, ...withoutCall } = answerOf({ evidence: ['q1'] });
+
+    // Act
+    const missing = readToolCall({ id: 'c1', name: 'answer', input: withoutCall });
+    const unknown = readToolCall({
+      id: 'c2',
+      name: 'answer',
+      input: { ...withoutCall, call: 'maybe' },
+    });
+
+    // Assert
+    expect(missing.ok).toBe(false);
+    expect(problemsOf(missing).join(' ')).toMatch(/\bcall\b/);
+    expect(unknown.ok).toBe(false);
+    expect(problemsOf(unknown).join(' ')).toMatch(/\bcall\b/);
+  });
+
   it('refuses a query call with no SQL, naming the field', () => {
     // Act
     const read = readToolCall({ id: 'c1', name: 'query', input: { sql: '   ' } });
@@ -286,11 +308,15 @@ describe('readToolCall: the two tools, read against their schemas', () => {
     expect(queryToolOf(8, 50).description).toContain('50 rows');
   });
 
-  it('the contract names the two tools and the trust words', () => {
+  it('the contract names the two tools, the behavior-first trust words and the call field (his ruling of 2026-11-07 after Kun)', () => {
     expect(TOOL_CONTRACT).toMatch(/exactly one tool call/);
     expect(TOOL_CONTRACT).toContain('query');
     expect(TOOL_CONTRACT).toContain('answer');
+    expect(TRUST_WORDS).toEqual(['solid', 'partly thin', 'no call', 'not-in-data']);
     for (const word of TRUST_WORDS) expect(TOOL_CONTRACT).toContain(word);
+    expect(TOOL_CONTRACT).toMatch(/\bcall\b/);
+    const schema = ANSWER_TOOL.inputSchema as { required?: readonly string[] };
+    expect(schema.required).toContain('call');
   });
 });
 
@@ -464,7 +490,7 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
         [empty],
         QUESTION_TEXT,
       ),
-    ).toMatchObject({ ok: true, answer: { trust: 'too-thin' } });
+    ).toMatchObject({ ok: true, answer: { trust: 'no call' } });
   });
 
   it('the sample is null exactly when nothing is cited: null with evidence is refused, a sample with no evidence too', () => {
@@ -732,7 +758,7 @@ describe('checkAnswer: ranked groups must be thick rows of the cited results', (
   });
 });
 
-describe('trustOf: the trust word is computed from the rows the answer uses (his decision 1 of 2026-10-21; computed in code since his ruling of 2026-10-27)', () => {
+describe('trustOf: the trust word is computed from the rows the answer uses (his decision 1 of 2026-10-21; computed in code since his ruling of 2026-10-27; behavior-first words since his ruling of 2026-11-07)', () => {
   /** Q4's shape in the passes of 2026-10-20: a by-type table whose third
    * row (Order and pay, 2 runs) is thin and never used by the answer. */
   const TYPES_Q1 = executed(
@@ -771,37 +797,105 @@ describe('trustOf: the trust word is computed from the rows the answer uses (his
     expect(check).toMatchObject({ ok: true, answer: { trust: 'solid' } });
   });
 
-  it('thin when a cell the answer prints is on a thin row beside a thick one', () => {
+  it('partly thin when a call is made and a cell the answer prints is on a thin row beside a thick one', () => {
     expect(
       trustFor(
         { answer: 'Order and pay pays best at $39.36 active $/hr, then EATS Delivery at $22.78.' },
         [TYPES_Q1],
       ),
-    ).toBe('thin');
+    ).toBe('partly thin');
   });
 
-  it("too-thin when every row the answer uses is thin (the one figure printed is the thin row's)", () => {
+  it("no call when every row the answer uses is thin (the one figure printed is the thin row's), whatever the answer declares", () => {
     expect(trustFor({ answer: 'Order and pay pays $39.36 active $/hr.' }, [TYPES_Q1])).toBe(
-      'too-thin',
+      'no call',
     );
+    expect(
+      trustFor({ answer: 'Order and pay pays $39.36 active $/hr.', call: 'none' }, [TYPES_Q1]),
+    ).toBe('no call');
   });
 
-  it("a count cell never makes a row used: printing only the thick row's count leaves no row used, so every cited row counts and the thin one makes it thin", () => {
-    expect(trustFor({ answer: 'You did 99 EATS Delivery runs.' }, [TYPES_Q1])).toBe('thin');
+  it('partly thin carries its share: the thin rows of the rows read, 1 of 3, rendered on the trust line', () => {
+    // Arrange: the answer makes a call off all three type rows
+    const answer = answerOf({
+      answer: 'Order and pay pays best at $39.36 active $/hr, then EATS Delivery at $22.78.',
+      evidence: ['q1'],
+      sample: TYPES_SAMPLE,
+    });
+
+    // Act
+    const check = checkAnswer(answer, [TYPES_Q1], Q4_TEXT);
+
+    // Assert
+    expect(thinShareOf(answer, [TYPES_Q1])).toEqual({ thin: 1, of: 2 });
+    expect(check.ok).toBe(true);
+    if (check.ok) {
+      expect(check.answer.thinShare).toEqual({ thin: 1, of: 2 });
+      expect(renderTrustLines(check.answer)).toEqual([
+        'Trust: partly thin: 1 of 2 - 99 trips (EATS Delivery)',
+      ]);
+    }
   });
 
-  it('with no figure printed and nothing ranked, every cited row is read: a thin row among thick ones is thin, all thick is solid', () => {
-    expect(trustFor({ answer: 'Shop and pay is the better type.' }, [TYPES_Q1])).toBe('thin');
+  it("no call when the answer declares none on mixed rows (Q10's shape: the thin Hollis row beside the thick total), with no share", () => {
+    // Arrange: Hollis (5 waits, thin) beside every wait (160, thick); the answer prints both and makes no call
+    const hollis = executed(
+      'q1',
+      okGuarded(
+        [
+          { dropoff_zone: 'Hollis', n: 5, avg_wait: 8.0 },
+          { dropoff_zone: 'ALL waits', n: 160, avg_wait: 4.4 },
+        ],
+        'n',
+        [0],
+      ),
+    );
+    const answer = answerOf({
+      answer: "Can't call Hollis on 5 waits: they average 8.0 minutes against 4.4 over every wait.",
+      call: 'none',
+      evidence: ['q1'],
+      sample: { n: 5, unit: 'waits', slice: 'Hollis dropoffs' },
+    });
+
+    // Act
+    const check = checkAnswer(answer, [hollis], 'Is Hollis a good place to drop off?');
+
+    // Assert: a declared call on the same rows would be partly thin 1 of 2
+    expect(trustOf(answer, [hollis])).toBe('no call');
+    expect(thinShareOf(answer, [hollis])).toBeNull();
+    expect(check).toMatchObject({ ok: true, answer: { trust: 'no call', thinShare: null } });
+    expect(trustOf({ ...answer, call: 'made' }, [hollis])).toBe('partly thin');
+    expect(thinShareOf({ ...answer, call: 'made' }, [hollis])).toEqual({ thin: 1, of: 2 });
+  });
+
+  it('a declared none on all-thick rows is no call too: the word names what the answer did, and solid carries no share', () => {
+    const thick = executed('q1', okGuarded([{ dropoff_zone: 'Brooklyn', n: 15 }], 'n'));
+    const sample: AnswerSample = { n: 15, unit: 'runs', slice: '' };
+    expect(
+      trustFor({ answer: 'No use for the offer choice.', call: 'none', sample }, [thick]),
+    ).toBe('no call');
+    expect(trustFor({ answer: 'Brooklyn.', sample }, [thick])).toBe('solid');
+    expect(thinShareOf(answerOf({ evidence: ['q1'], sample }), [thick])).toBeNull();
+  });
+
+  it("a count cell never makes a row used: printing only the thick row's count leaves no row used, so every cited row counts and the thin one makes it partly thin", () => {
+    expect(trustFor({ answer: 'You did 99 EATS Delivery runs.' }, [TYPES_Q1])).toBe('partly thin');
+  });
+
+  it('with no figure printed and nothing ranked, every cited row is read: a thin row among thick ones is partly thin, all thick is solid', () => {
+    expect(trustFor({ answer: 'Shop and pay is the better type.' }, [TYPES_Q1])).toBe(
+      'partly thin',
+    );
     expect(
       trustFor({ answer: 'Brooklyn.', sample: { n: 15, unit: 'runs', slice: '' } }, [ZONE_Q1]),
-    ).toBe('thin');
+    ).toBe('partly thin');
     const thick = executed('q1', okGuarded([{ dropoff_zone: 'Brooklyn', n: 15 }], 'n'));
     expect(
       trustFor({ answer: 'Brooklyn.', sample: { n: 15, unit: 'runs', slice: '' } }, [thick]),
     ).toBe('solid');
   });
 
-  it('a ranked entry names its row as used: ranking the thin row makes the word thin and the rank is refused', () => {
+  it('a ranked entry names its row as used: ranking the thin row alone makes the word no call and the rank is refused', () => {
     // Act
     const answer = answerOf({
       answer: 'Order and pay leads.',
@@ -812,7 +906,7 @@ describe('trustOf: the trust word is computed from the rows the answer uses (his
     const check = checkAnswer(answer, [TYPES_Q1], Q4_TEXT);
 
     // Assert
-    expect(trustOf(answer, [TYPES_Q1])).toBe('too-thin');
+    expect(trustOf(answer, [TYPES_Q1])).toBe('no call');
     expect(problemsOf(check)).toHaveLength(1);
     expect(problemsOf(check)[0]).toMatch(/not ranked/);
   });
@@ -825,7 +919,7 @@ describe('trustOf: the trust word is computed from the rows the answer uses (his
     ).toBe('solid');
   });
 
-  it('a figure two rows share counts for both: a thin row sharing the printed figure makes the word thin', () => {
+  it('a figure two rows share counts for both: a thin row sharing the printed figure makes the word partly thin', () => {
     // Arrange: the thin row's rate rounds to the same $22.78
     const shared = executed(
       'q1',
@@ -840,7 +934,9 @@ describe('trustOf: the trust word is computed from the rows the answer uses (his
     );
 
     // Assert
-    expect(trustFor({ answer: 'EATS Delivery made $22.78 active $/hr.' }, [shared])).toBe('thin');
+    expect(trustFor({ answer: 'EATS Delivery made $22.78 active $/hr.' }, [shared])).toBe(
+      'partly thin',
+    );
   });
 
   it('the answer is read as the numbers rule reads it: a rule constant (60 minutes) and a result label (17-20) make no row used', () => {
@@ -869,23 +965,23 @@ describe('trustOf: the trust word is computed from the rows the answer uses (his
     ).toBe('solid');
   });
 
-  it('too-thin when nothing cited succeeded or any cited result is empty, even beside thick rows; not-in-data whenever a measurement is named', () => {
+  it('no call when nothing cited succeeded or any cited result is empty, even beside thick rows; not-in-data whenever a measurement is named', () => {
     const empty = executed('q2', okGuarded([], 'n', [], ['dropoff_zone', 'n']));
     expect(trustFor({ answer: 'No rows.', sample: null, evidence: [] }, [TYPES_Q1])).toBe(
-      'too-thin',
+      'no call',
     );
     expect(
       trustFor(
         { answer: 'No rows.', sample: { n: 0, unit: 'runs', slice: '' }, evidence: ['q2'] },
         [empty],
       ),
-    ).toBe('too-thin');
+    ).toBe('no call');
     expect(
       trustFor(
         { answer: 'EATS Delivery made $22.78 active $/hr; no rain runs.', evidence: ['q1', 'q2'] },
         [TYPES_Q1, empty],
       ),
-    ).toBe('too-thin');
+    ).toBe('no call');
     expect(trustFor({ answer: 'Never captured.', missing: 'sessions' }, [TYPES_Q1])).toBe(
       'not-in-data',
     );
@@ -920,13 +1016,13 @@ describe('trustOf: the trust word is computed from the rows the answer uses (his
         },
         [listing, count],
       ),
-    ).toBe('too-thin');
+    ).toBe('no call');
     expect(trustFor({ answer: 'Long runs pay.', sample: null, evidence: ['q1'] }, [listing])).toBe(
-      'too-thin',
+      'no call',
     );
   });
 
-  it('an answer citing nothing after a query ran is accepted by the turn as too-thin: the chat prints it ungrounded', () => {
+  it('an answer citing nothing after a query ran is accepted by the turn as no call: the chat prints it ungrounded', () => {
     // Act
     const check = checkAnswer(
       answerOf({ answer: 'Shop and pay is the better type.', evidence: [] }),
@@ -935,7 +1031,7 @@ describe('trustOf: the trust word is computed from the rows the answer uses (his
     );
 
     // Assert
-    expect(check).toMatchObject({ ok: true, answer: { trust: 'too-thin' } });
+    expect(check).toMatchObject({ ok: true, answer: { trust: 'no call' } });
   });
 });
 
@@ -1450,7 +1546,7 @@ describe('runTurn', () => {
     const outcome = await runTurn(turn(adapter, { history }));
 
     // Assert: the outcome carries the answer with its computed word (Brooklyn, 17, is thick)
-    expect(outcome.answer).toEqual({ ...answer, trust: 'solid' });
+    expect(outcome.answer).toEqual({ ...answer, trust: 'solid', thinShare: null });
     expect(outcome.rejectedReplies).toBe(0);
     expect(outcome.queries.map((query) => query.id)).toEqual(['q1', 'q2']);
     expect(outcome.queries.map((query) => query.sql)).toEqual([ZONE_SQL, COUNT_SQL]);
@@ -1526,7 +1622,7 @@ describe('runTurn', () => {
   });
 
   it('refuses an answer given before any query ran, sends the model to query first, then accepts the answer that follows the query', async () => {
-    // Arrange: Q7's shape (answered too-thin on the first call), then the query, then an ungrounded answer
+    // Arrange: Q7's shape (answered no call on the first call), then the query, then an ungrounded answer
     const early = answerReply({ evidence: [] });
     const adapter = new ScriptedAdapter([
       early,

@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "pinnedAt": "2026-10-28T01:30:42.254Z",
+  "pinnedAt": "2026-11-08T02:59:31.975Z",
   "questions": [
     {
       "number": 1,
       "trust": [
         "solid",
-        "thin"
+        "partly thin"
       ],
       "facts": [
         {
@@ -39,7 +39,7 @@
       "number": 2,
       "trust": [
         "solid",
-        "thin"
+        "partly thin"
       ],
       "facts": [
         {
@@ -72,7 +72,7 @@
       "number": 3,
       "trust": [
         "solid",
-        "thin"
+        "partly thin"
       ],
       "facts": [
         {
@@ -105,7 +105,7 @@
       "number": 4,
       "trust": [
         "solid",
-        "thin"
+        "partly thin"
       ],
       "facts": [
         {
@@ -138,7 +138,7 @@
       "number": 5,
       "trust": [
         "solid",
-        "thin"
+        "partly thin"
       ],
       "facts": [
         {
@@ -171,7 +171,7 @@
       "number": 6,
       "trust": [
         "solid",
-        "thin"
+        "partly thin"
       ],
       "facts": [
         {
@@ -223,8 +223,8 @@
     {
       "number": 8,
       "trust": [
-        "thin",
-        "too-thin"
+        "partly thin",
+        "no call"
       ],
       "facts": [
         {
@@ -245,7 +245,7 @@
       "number": 9,
       "trust": [
         "solid",
-        "thin"
+        "partly thin"
       ],
       "facts": [
         {
@@ -277,15 +277,15 @@
     {
       "number": 10,
       "trust": [
-        "too-thin"
+        "no call"
       ],
       "facts": []
     },
     {
       "number": 11,
       "trust": [
-        "thin",
-        "too-thin"
+        "partly thin",
+        "no call"
       ],
       "facts": [
         {
@@ -305,14 +305,14 @@
     {
       "number": 12,
       "trust": [
-        "too-thin"
+        "no call"
       ],
       "facts": []
     },
     {
       "number": 13,
       "trust": [
-        "too-thin"
+        "no call"
       ],
       "facts": []
     },
@@ -327,7 +327,7 @@
       "number": 15,
       "trust": [
         "solid",
-        "thin"
+        "partly thin"
       ],
       "facts": [
         {
@@ -359,8 +359,8 @@
     {
       "number": 16,
       "trust": [
-        "thin",
-        "too-thin"
+        "partly thin",
+        "no call"
       ],
       "facts": [
         {
@@ -404,8 +404,8 @@
     {
       "number": 17,
       "trust": [
-        "thin",
-        "too-thin"
+        "partly thin",
+        "no call"
       ],
       "facts": [
         {
@@ -437,8 +437,8 @@
     {
       "number": 18,
       "trust": [
-        "thin",
-        "too-thin"
+        "partly thin",
+        "no call"
       ],
       "facts": [
         {
@@ -471,7 +471,7 @@
       "number": 19,
       "trust": [
         "solid",
-        "thin"
+        "partly thin"
       ],
       "facts": [
         {

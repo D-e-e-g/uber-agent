@@ -11,9 +11,11 @@ import { buildDataset } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
 import { totalsOf, type GuardedResult } from '../../src/agent/sampleSize.js';
 import type {
+  AnswerEnvelope,
   AnswerSample,
   CheckedAnswer,
   ExecutedQuery,
+  ThinShare,
   Trust,
 } from '../../src/agent/protocol.js';
 import { renderAnswer, renderDetails, type TurnOutcome } from '../../src/agent/chatLoop.js';
@@ -103,6 +105,8 @@ const BASE_ANSWER: CheckedAnswer = {
   answer: 'Brooklyn (borough-wide) wins.',
   trust: 'solid',
   missing: null,
+  call: 'made',
+  thinShare: null,
   sample: null,
   caveats: ['one week of data'],
   evidence: ['q1'],
@@ -113,10 +117,15 @@ const BASE_ANSWER: CheckedAnswer = {
  * Brooklyn count, so a test that cites other rows gives its own. */
 const CITED_SAMPLE: AnswerSample = { n: 15, unit: 'runs', slice: 'Brooklyn' };
 
-function answerOf(overrides: Partial<CheckedAnswer>): CheckedAnswer {
+/** Fixture overrides: the word and share flat, since Partial distributes over
+ * the word-share union and would refuse a bare word. */
+type AnswerOverrides = Partial<AnswerEnvelope> & { trust?: Trust; thinShare?: ThinShare | null };
+
+function answerOf(overrides: AnswerOverrides): CheckedAnswer {
   const evidence = overrides.evidence ?? BASE_ANSWER.evidence;
   const sample = overrides.sample === undefined && evidence.length > 0 ? CITED_SAMPLE : null;
-  return { ...BASE_ANSWER, sample, ...overrides };
+  // The spread cannot narrow the word-share union; the fixture is trusted to pair them.
+  return { ...BASE_ANSWER, sample, ...overrides } as CheckedAnswer;
 }
 
 function queryReply(sql: string): ScriptedToolCall {
@@ -128,7 +137,7 @@ function queryReply(sql: string): ScriptedToolCall {
  * ZONE_SQL alike. */
 const GOLDEN_SAMPLE: AnswerSample = { n: 61, unit: 'runs', slice: 'every run' };
 
-function answerReply(overrides: Partial<CheckedAnswer>): ScriptedToolCall {
+function answerReply(overrides: AnswerOverrides): ScriptedToolCall {
   const evidence = overrides.evidence ?? BASE_ANSWER.evidence;
   const sample = overrides.sample === undefined && evidence.length > 0 ? GOLDEN_SAMPLE : null;
   return answerCall({ ...answerOf(overrides), sample, ...overrides });
@@ -301,7 +310,7 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
     ]);
   });
 
-  it('Q10 expects thin or too-thin (a change to try is never solid), Q11 expects not-in-data, the other nine expect nothing', () => {
+  it('Q10 expects partly thin or no call (a change to try is never solid), Q11 expects not-in-data, the other nine expect nothing', () => {
     // Arrange
     const EXPECTED_TRUST: readonly (readonly Trust[] | undefined)[] = [
       undefined,
@@ -313,7 +322,7 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
       undefined,
       undefined,
       undefined,
-      ['thin', 'too-thin'],
+      ['partly thin', 'no call'],
       ['not-in-data'],
     ];
 
@@ -418,7 +427,7 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
     // Act
     const check = checkOf(
       checkAnswerMechanically(
-        outcomeOf(answerOf({ trust: 'thin' }), [ZONE_Q1]),
+        outcomeOf(answerOf({ trust: 'partly thin' }), [ZONE_Q1]),
         deadSessions,
         undefined,
       ),
@@ -454,7 +463,7 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
     // Assert: the same text under any other word is still ungrounded
     expect(
       passOf(
-        outcomeOf(answerOf({ trust: 'thin', evidence: [], answer: NAMING_SESSIONS }), []),
+        outcomeOf(answerOf({ trust: 'partly thin', evidence: [], answer: NAMING_SESSIONS }), []),
         'grounded',
         question,
       ),
@@ -553,7 +562,7 @@ describe('referenceNumbers: the pinned facts over the golden week', () => {
 
   function referenceCheck(
     number: number,
-    overrides: Partial<CheckedAnswer>,
+    overrides: AnswerOverrides,
     references: readonly QuestionReference[] | 'no pins' = goldenQuestions(),
   ): CheckResult {
     const outcome = outcomeOf(answerOf({ trust: 'solid', ...overrides }), [THICK_Q1]);
@@ -599,19 +608,22 @@ describe('referenceNumbers: the pinned facts over the golden week', () => {
     expect(check.pass).toBe(true);
   });
 
-  it('Q7: the pins expect too-thin; thin fails naming the expectation, too-thin passes', () => {
+  it('Q7: the pins expect no call; partly thin fails naming the expectation, no call passes', () => {
     // Act
-    const thin = referenceCheck(7, { trust: 'thin', answer: 'Only 4 rain runs, all one day.' });
-    const tooThin = referenceCheck(7, {
-      trust: 'too-thin',
+    const thin = referenceCheck(7, {
+      trust: 'partly thin',
+      answer: 'Only 4 rain runs, all one day.',
+    });
+    const noCall = referenceCheck(7, {
+      trust: 'no call',
       answer: 'Only 4 rain runs, all one day.',
     });
 
     // Assert
     expect(thin.pass).toBe(false);
-    expect(thin.detail).toContain('expects too-thin');
-    expect(tooThin.pass).toBe(true);
-    expect(tooThin.detail).toContain('1 of 1 facts carried');
+    expect(thin.detail).toContain('expects no call');
+    expect(noCall.pass).toBe(true);
+    expect(noCall.detail).toContain('1 of 1 facts carried');
   });
 
   it('Q8: the longest average wait after a run is carried as its minutes, in the pinned zone', () => {
@@ -660,7 +672,7 @@ describe('referenceNumbers: the pinned facts over the golden week', () => {
       sample: { n: n + 1, unit: 'runs', slice: 'rain' },
     });
     const valueByN = referenceCheck(8, {
-      trust: goldenQuestions().find((entry) => entry.number === 8)?.trust[0] ?? 'thin',
+      trust: goldenQuestions().find((entry) => entry.number === 8)?.trust[0] ?? 'partly thin',
       answer: 'Hollis leaves you waiting a while.',
       sample: { n: 8, unit: 'waits', slice: 'Hollis' },
     });
@@ -691,14 +703,14 @@ describe('referenceNumbers: the pinned facts over the golden week', () => {
     expect(check.detail).toBe('no pins for this question');
   });
 
-  it('Q10: solid fails the pinned trust; thin passes with no fact pinned', () => {
+  it('Q10: solid fails the pinned trust; partly thin passes with no fact pinned', () => {
     // Act
     const solid = referenceCheck(10, { trust: 'solid', answer: 'Prefer EATS on Sundays.' });
-    const thin = referenceCheck(10, { trust: 'thin', answer: 'Prefer EATS on Sundays.' });
+    const thin = referenceCheck(10, { trust: 'partly thin', answer: 'Prefer EATS on Sundays.' });
 
     // Assert
     expect(solid.pass).toBe(false);
-    expect(solid.detail).toContain('expects thin or too-thin');
+    expect(solid.detail).toContain('expects partly thin or no call');
     expect(thin.pass).toBe(true);
     expect(thin.detail).toContain('no fact pinned');
   });
@@ -738,7 +750,7 @@ describe('runCapabilityEval over the golden store', () => {
     queryReply(ZONE_SQL),
     answerReply({
       answer: 'Brooklyn (borough-wide) ends most runs.',
-      trust: 'thin',
+      trust: 'partly thin',
       evidence: ['q1'],
       ranked: [{ group: 'Brooklyn', n: 17 }],
       caveats: ['one week'],
@@ -847,7 +859,7 @@ describe('runCapabilityEval over the golden store', () => {
       queryReply(ZONE_SQL),
       answerReply({
         answer: 'Brooklyn (borough-wide) ends most runs.',
-        trust: 'thin',
+        trust: 'partly thin',
         evidence: ['q1'],
         ranked: [{ group: 'Brooklyn', n: 17 }],
         caveats: ['one week'],
@@ -1059,7 +1071,7 @@ describe('runCapabilityEval over the golden store', () => {
       queryReply(ZONE_SQL_NO_QUALITY),
       answerReply({
         answer: 'Brooklyn ends most runs.',
-        trust: 'thin',
+        trust: 'partly thin',
         evidence: ['q1'],
         ranked: [{ group: 'Brooklyn', n: 17 }],
         caveats: ['one week'],
@@ -1195,7 +1207,7 @@ describe('runCapabilityEval over the golden store', () => {
         queryReply(ZONE_SQL_NO_QUALITY),
         answerReply({
           answer: 'Brooklyn ends most runs.',
-          trust: 'thin',
+          trust: 'partly thin',
           evidence: ['q1'],
           caveats: ['one week'],
         }),
@@ -1275,7 +1287,7 @@ describe('runCapabilityEval over the golden store', () => {
       const adapter = new ScriptedAdapter([
         ...PASSING_SCRIPT,
         queryReply(COUNT_SQL),
-        answerReply({ trust: 'thin', evidence: [], answer: NAMING_SESSIONS }),
+        answerReply({ trust: 'partly thin', evidence: [], answer: NAMING_SESSIONS }),
       ]);
       const run = await runCapabilityEval(
         evalOptions(adapter, { questions: [QUESTION_A, QUESTION_B, QUESTION_T] }),

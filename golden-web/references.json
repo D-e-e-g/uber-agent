@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "pinnedAt": "2026-10-28T01:30:42.149Z",
+  "pinnedAt": "2026-11-08T02:59:31.870Z",
   "questions": [
     {
       "number": 1,
       "trust": [
-        "thin",
-        "too-thin"
+        "partly thin",
+        "no call"
       ],
       "facts": [
         {
@@ -33,7 +33,7 @@
       "number": 2,
       "trust": [
         "solid",
-        "thin"
+        "partly thin"
       ],
       "facts": [
         {
@@ -53,8 +53,8 @@
     {
       "number": 3,
       "trust": [
-        "thin",
-        "too-thin"
+        "partly thin",
+        "no call"
       ],
       "facts": [
         {
@@ -75,7 +75,7 @@
       "number": 4,
       "trust": [
         "solid",
-        "thin"
+        "partly thin"
       ],
       "facts": [
         {
@@ -108,7 +108,7 @@
       "number": 5,
       "trust": [
         "solid",
-        "thin"
+        "partly thin"
       ],
       "facts": [
         {
@@ -128,8 +128,8 @@
     {
       "number": 6,
       "trust": [
-        "thin",
-        "too-thin"
+        "partly thin",
+        "no call"
       ],
       "facts": [
         {
@@ -149,7 +149,7 @@
     {
       "number": 7,
       "trust": [
-        "too-thin"
+        "no call"
       ],
       "facts": [
         {
@@ -169,8 +169,8 @@
     {
       "number": 8,
       "trust": [
-        "thin",
-        "too-thin"
+        "partly thin",
+        "no call"
       ],
       "facts": [
         {
@@ -191,7 +191,7 @@
       "number": 9,
       "trust": [
         "solid",
-        "thin"
+        "partly thin"
       ],
       "facts": [
         {
@@ -223,8 +223,8 @@
     {
       "number": 10,
       "trust": [
-        "thin",
-        "too-thin"
+        "partly thin",
+        "no call"
       ],
       "facts": []
     },

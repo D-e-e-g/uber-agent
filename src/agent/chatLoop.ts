@@ -79,7 +79,8 @@ import { guardSampleSize } from './sampleSize.js';
 // - ungrounded line: the line an answer citing no query is printed under -
 //   except a not-in-data answer, the one honest ungrounded answer
 //   (protocol's isUngrounded).
-// - trust line: `Trust: <word> - <n> <unit> (<slice>)`, or `- nothing
+// - trust line: `Trust: <word> - <n> <unit> (<slice>)` (the word with its
+//   share under partly thin: `partly thin: 1 of 3`), or `- nothing
 //   cited` for a null sample, rendered by code from the computed word and
 //   the sample fields, right after the answer text, then `Not in the data:
 //   <measurement>` when the answer names one.

@@ -184,7 +184,7 @@ export const CAPABILITY_QUESTIONS: readonly CapabilityQuestion[] = [
     question:
       'What one change should I try next week to earn more per hour? Give the evidence for it and the evidence against it.',
     evalOnly: false,
-    expectedTrust: ['thin', 'too-thin'],
+    expectedTrust: ['partly thin', 'no call'],
   },
   {
     number: 11,

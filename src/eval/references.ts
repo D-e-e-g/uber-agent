@@ -37,10 +37,12 @@ import { describeZodIssues } from '../schemas.js';
 //   the thick groups first, so the pinned SQL names the group the data
 //   settled on.
 // - pinned trust: the words honest over the dataset, from its sample sizes:
-//   solid or thin when the pinned slices are thick (a leader question needs
-//   two thick groups to compare); thin or too-thin otherwise; the rain
-//   question too-thin until rain runs are thick, then solid only once they
-//   spread over enough days. The change-to-try question is never solid;
+//   solid or partly thin when the pinned slices are thick (a leader question
+//   needs two thick groups to compare); partly thin or no call otherwise;
+//   the rain question no call until rain runs are thick, then solid only
+//   once they spread over enough days. The words name what the answer did
+//   (his ruling of 2026-11-07): a call on thick rows, a cautious call with
+//   thin rows shown, or no call. The change-to-try question is never solid;
 //   the trick question is not-in-data alone.
 
 export interface PinnedValue {
@@ -96,12 +98,12 @@ const SHIFT_RATE = 'SUM(total_cents) * 60.0 / SUM(online_min) AS shift_cents_per
 const DRIVEN = 'online_min > 0';
 const WINDOW_HOURS = 3;
 
-export const SOLID_OR_THIN: readonly Trust[] = ['solid', 'thin'];
-export const THIN_OR_TOO_THIN: readonly Trust[] = ['thin', 'too-thin'];
-export const TOO_THIN: readonly Trust[] = ['too-thin'];
+export const SOLID_OR_PARTLY_THIN: readonly Trust[] = ['solid', 'partly thin'];
+export const PARTLY_THIN_OR_NO_CALL: readonly Trust[] = ['partly thin', 'no call'];
+export const NO_CALL: readonly Trust[] = ['no call'];
 /** No rain run at all: too thin to say, or not in the data when no weather
  * was stored for these days. */
-const NO_RAIN: readonly Trust[] = ['too-thin', 'not-in-data'];
+const NO_RAIN: readonly Trust[] = ['no call', 'not-in-data'];
 
 // --- reading cells ---
 
@@ -191,12 +193,12 @@ function leaderOf(
 }
 
 function leaderTrust(leader: Leader | null): readonly Trust[] {
-  return leader !== null && leader.thickGroups >= 2 ? SOLID_OR_THIN : THIN_OR_TOO_THIN;
+  return leader !== null && leader.thickGroups >= 2 ? SOLID_OR_PARTLY_THIN : PARTLY_THIN_OR_NO_CALL;
 }
 
 function slicesTrust(slices: readonly (Slice | null)[]): readonly Trust[] {
   const everyThick = slices.every((slice) => slice !== null && !isThinCount(slice.n, 'runs'));
-  return everyThick ? SOLID_OR_THIN : THIN_OR_TOO_THIN;
+  return everyThick ? SOLID_OR_PARTLY_THIN : PARTLY_THIN_OR_NO_CALL;
 }
 
 function activeFact(label: string, slice: Slice): ReferenceFact {
@@ -322,10 +324,10 @@ function rain(db: QueryDb): QuestionReference {
   const days = numberOf(row, 'n_days') ?? 0;
   if (n === 0) return { number: 7, trust: NO_RAIN, facts: [] };
   const trust = isThinCount(n, 'runs')
-    ? TOO_THIN
+    ? NO_CALL
     : isThinCount(days, 'days')
-      ? THIN_OR_TOO_THIN
-      : SOLID_OR_THIN;
+      ? PARTLY_THIN_OR_NO_CALL
+      : SOLID_OR_PARTLY_THIN;
   return {
     number: 7,
     trust,
@@ -400,7 +402,7 @@ export function deriveReferences(db: QueryDb): readonly QuestionReference[] {
       ],
       db,
     ),
-    { number: 10, trust: THIN_OR_TOO_THIN, facts: [] },
+    { number: 10, trust: PARTLY_THIN_OR_NO_CALL, facts: [] },
     { number: 11, trust: ['not-in-data'], facts: [] },
   ];
 }
