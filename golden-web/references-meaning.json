@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pinnedAt": "2026-11-08T04:17:13.356Z",
+  "pinnedAt": "2026-11-09T02:17:58.164Z",
   "questions": [
     {
       "number": 1,
@@ -271,6 +271,18 @@
               "decimals": 2
             }
           ]
+        },
+        {
+          "label": "his per hour on a trip before tips over trips of about that length (20 to 30 minutes) ($23.43/hr)",
+          "kind": "value",
+          "anyOf": [
+            {
+              "sql": "SELECT SUM(total_cents - tip_cents) * 60.0 / SUM(duration_min) AS per_hr_on_trip_no_tip FROM trips WHERE duration_min BETWEEN 20 AND 30",
+              "column": "per_hr_on_trip_no_tip",
+              "value": 2343.35,
+              "decimals": 2
+            }
+          ]
         }
       ]
     },
@@ -527,6 +539,18 @@
               "sql": "SELECT SUM(total_cents - tip_cents) * 60.0 / SUM(duration_min) AS per_hr_on_trip_no_tip FROM trips",
               "column": "per_hr_on_trip_no_tip",
               "value": 2482.25,
+              "decimals": 2
+            }
+          ]
+        },
+        {
+          "label": "his per hour on a trip before tips over trips of about that length (30 to 40 minutes) ($24.44/hr)",
+          "kind": "value",
+          "anyOf": [
+            {
+              "sql": "SELECT SUM(total_cents - tip_cents) * 60.0 / SUM(duration_min) AS per_hr_on_trip_no_tip FROM trips WHERE duration_min BETWEEN 30 AND 40",
+              "column": "per_hr_on_trip_no_tip",
+              "value": 2443.94,
               "decimals": 2
             }
           ]

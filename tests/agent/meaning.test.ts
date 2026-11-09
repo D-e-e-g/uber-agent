@@ -4,6 +4,7 @@ import { buildDataset } from '../../src/agent/dataset.js';
 import {
   glossaryTextOf,
   LATE_START_COLUMN,
+  LIKE_LENGTH_MINUTES,
   LATE_START_HOUR,
   MEANING_ENTRIES,
   MEANING_VIEWS,
@@ -386,6 +387,15 @@ describe('the glossary: generated from the same entries as the views', () => {
     expect(TWO_CLOCKS_RULE).toContain(
       'SUM(waits_min) with SUM(dead_min) over every row of day_rates',
     );
+  });
+
+  it('an offer is held against both before-tips bars, every trip and the trips of about its length, the band declared once and stated in the measure and the prompt (his ruling of 2026-11-08 after the 19 of 20 run)', () => {
+    const noTip = MEANING_ENTRIES.find((entry) => entry.name === 'per_hr_on_trip_no_tip');
+
+    expect(LIKE_LENGTH_MINUTES).toBe(5);
+    expect(noTip?.limits).toContain('over every trip and over the trips of about its length');
+    expect(noTip?.limits).toContain('within 5 minutes of the offer');
+    expect(buildSystemPrompt()).toContain('within 5 minutes of the offer');
   });
 
   it('"a good place to drop off" means the wait after a dropoff there first, with pay before tips beside it: the dropoff_zone entry carries the words and the rule, the wait rule fires on it (his D2 of 2026-11-08); the two clocks keep their names apart (K5, K6)', () => {

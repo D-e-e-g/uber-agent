@@ -4,6 +4,7 @@ import {
   LATE_START_COLUMN,
   LATE_START_HOUR,
   LATE_START_MIN,
+  LIKE_LENGTH_MINUTES,
   TIME_OF_DAY_BANDS,
   TRIP_TYPES,
 } from '../agent/meaning.js';
@@ -66,11 +67,18 @@ const PER_HR_ONLINE_SQL =
 const PER_HR_ON_TRIP = 'SUM(total_cents) * 60.0 / SUM(duration_min) AS per_hr_on_trip';
 /** The offer bar (his D1 of 2026-11-08): pay for each hour on a trip before
  * tips, since an offer shows its pay without the tip. */
-const PER_HR_ON_TRIP_NO_TIP_SQL =
-  'SELECT SUM(total_cents - tip_cents) * 60.0 / SUM(duration_min) AS per_hr_on_trip_no_tip FROM trips';
-/** The offers judged: M9's $8 for 25 minutes (tuned on since his D4 of
- * 2026-11-08) and the held-out M20, $9 for 35 minutes; each read as cents
- * per hour by its own query so the figure is a cell, never prose arithmetic. */
+function perHrOnTripNoTipSql(where?: string): string {
+  const filter = where === undefined ? '' : ` WHERE ${where}`;
+  return `SELECT SUM(total_cents - tip_cents) * 60.0 / SUM(duration_min) AS per_hr_on_trip_no_tip FROM trips${filter}`;
+}
+
+/** The duration band of trips of about an offer's length. */
+function likeLengthBandOf(minutes: number): { readonly low: number; readonly high: number } {
+  return { low: minutes - LIKE_LENGTH_MINUTES, high: minutes + LIKE_LENGTH_MINUTES };
+}
+/** The offers judged: M9's $8 for 25 minutes and M20's $9 for 35 minutes
+ * (both tuned on since 2026-11-08); each read as cents per hour by its own
+ * query so the figure is a cell, never prose arithmetic. */
 const OFFERS = [
   { number: 9, cents: 800, minutes: 25 },
   { number: 20, cents: 900, minutes: 35 },
@@ -268,6 +276,7 @@ function laterStart(db: QueryDb): QuestionReference {
 
 function offerChoice(db: QueryDb, offer: Offer): QuestionReference {
   const trips = countOf(db, TRIP_COUNT_SQL, 'n');
+  const band = likeLengthBandOf(offer.minutes);
   return {
     number: offer.number,
     trust: countTrust(trips, 'runs'),
@@ -283,7 +292,16 @@ function offerChoice(db: QueryDb, offer: Offer): QuestionReference {
       ),
       ...rateFact(
         'his per hour on a trip before tips over every trip',
-        pinCell(db, PER_HR_ON_TRIP_NO_TIP_SQL, 'per_hr_on_trip_no_tip', RATE_DECIMALS),
+        pinCell(db, perHrOnTripNoTipSql(), 'per_hr_on_trip_no_tip', RATE_DECIMALS),
+      ),
+      ...rateFact(
+        `his per hour on a trip before tips over trips of about that length (${String(band.low)} to ${String(band.high)} minutes)`,
+        pinCell(
+          db,
+          perHrOnTripNoTipSql(`duration_min BETWEEN ${String(band.low)} AND ${String(band.high)}`),
+          'per_hr_on_trip_no_tip',
+          RATE_DECIMALS,
+        ),
       ),
     ],
   };

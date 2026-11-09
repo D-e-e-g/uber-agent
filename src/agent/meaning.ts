@@ -185,6 +185,12 @@ const PER_HR_ON_TRIP: MeasureEntry = {
     'any slice (a band, a zone, a type, a payout or mileage band); never AVG of per-trip rates; total_cents includes the tip, so never the bar for an offer (see per_hr_on_trip_no_tip)',
 };
 
+/** Trips of about an offer's length: duration within this many minutes of
+ * the offer's time, either way (his ruling of 2026-11-08 after the 19 of 20
+ * run: an offer is held against every trip and against trips of about its
+ * length, both). */
+export const LIKE_LENGTH_MINUTES = 5;
+
 const PER_HR_ON_TRIP_NO_TIP: MeasureEntry = {
   kind: 'measure',
   name: 'per_hr_on_trip_no_tip',
@@ -194,7 +200,7 @@ const PER_HR_ON_TRIP_NO_TIP: MeasureEntry = {
   source: 'the trip list',
   expression: 'SUM(total_cents - tip_cents) * 60.0 / SUM(duration_min)',
   over: 'trips',
-  limits: 'as per_hr_on_trip; the answer names it as pay for each hour on a trip before tips',
+  limits: `as per_hr_on_trip; the answer names it as pay for each hour on a trip before tips. An offer is held against it over every trip and over the trips of about its length (duration_min within ${String(LIKE_LENGTH_MINUTES)} minutes of the offer's time, either way), both rates named in the answer`,
 };
 
 const DAY_RATES_VIEW: ViewEntry = {

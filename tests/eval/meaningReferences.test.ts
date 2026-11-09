@@ -59,10 +59,10 @@ describe('MEANING_QUESTIONS: the spec table M1 to M18, then M19 and M20', () => 
     expect(MEANING_QUESTIONS.every((question) => question.question.trim() !== '')).toBe(true);
   });
 
-  it('holds out M3, M13, M17 and M20: run and reported apart, never used to tune; M9 joined the tuned questions when the offer bar was decided (his D4 of 2026-11-08)', () => {
+  it('holds out M3, M13 and M17: run and reported apart, never used to tune; M9 and M20 joined the tuned questions once their answers were read and ruled on (2026-11-08)', () => {
     expect(
       MEANING_QUESTIONS.filter((question) => question.heldOut).map((question) => question.number),
-    ).toEqual([3, 13, 17, 20]);
+    ).toEqual([3, 13, 17]);
   });
 
   it('expects not-in-data of M7 (online time per type) and M14 (surge) alone; every other question is judged by its pins', () => {
@@ -142,11 +142,13 @@ describe('the templates over the golden week', () => {
   });
 
   it("M9 pins the offer's $19.20 an hour as a cell of its own query, beside his $24.82 for each hour on a trip before tips: the offer bar leaves the tip out, as the offer does (his D1 of 2026-11-08)", () => {
-    expect(valuesOf(9)).toEqual([1920, 2482.25]);
+    expect(valuesOf(9)).toEqual([1920, 2482.25, 2343.35]);
     expect(labelsOf(9)).toEqual([
       "the offer's pay per hour on the trip ($19.20/hr)",
       'his per hour on a trip before tips over every trip ($24.82/hr)',
+      'his per hour on a trip before tips over trips of about that length (20 to 30 minutes) ($23.43/hr)',
     ]);
+    expect(pinned(9).facts[2]?.anyOf[0]?.sql).toContain('duration_min BETWEEN 20 AND 30');
     expect(pinned(9).facts[0]?.anyOf[0]?.sql).toBe('SELECT 800 * 60.0 / 25 AS offer_cents_per_hr');
     expect(pinned(9).facts[1]?.anyOf[0]?.sql).toContain(
       'SUM(total_cents - tip_cents) * 60.0 / SUM(duration_min)',
@@ -154,13 +156,14 @@ describe('the templates over the golden week', () => {
     expect(MEANING_QUESTIONS[8]?.heldOut).toBeUndefined();
   });
 
-  it('M20, the held-out offer: $9 for 35 minutes is $15.43 an hour, pinned beside the same before-tips bar, on numbers never tuned on', () => {
-    expect(valuesOf(20)).toEqual([1542.86, 2482.25]);
+  it('M20, the second offer: $9 for 35 minutes is $15.43 an hour, pinned beside both before-tips bars, every trip and the trips of about that length (30 to 40 minutes); tuned on since his ruling of 2026-11-08, so no longer held out', () => {
+    expect(valuesOf(20)).toEqual([1542.86, 2482.25, 2443.94]);
     expect(pinned(20).trust).toEqual(pinned(9).trust);
     expect(pinned(20).facts[0]?.anyOf[0]?.sql).toBe('SELECT 900 * 60.0 / 35 AS offer_cents_per_hr');
     expect(pinned(20).facts[1]).toEqual(pinned(9).facts[1]);
+    expect(pinned(20).facts[2]?.anyOf[0]?.sql).toContain('duration_min BETWEEN 30 AND 40');
     expect(MEANING_QUESTIONS[19]?.question).toBe('Is a $9 offer for 35 minutes worth it?');
-    expect(MEANING_QUESTIONS[19]?.heldOut).toBe(true);
+    expect(MEANING_QUESTIONS[19]?.heldOut).toBeUndefined();
   });
 
   it('M10: the golden week has no Hollis wait, so it pins no call and no fact (a zero count is said as none)', () => {

@@ -146,11 +146,11 @@ export const MEANING_QUESTIONS: readonly CapabilityQuestion[] = [
     question: 'What do I make per hour on Shop and pay trips?',
     evalOnly: false,
   },
-  held({
+  {
     number: 20,
     title:
-      'A $9 offer for 35 minutes (held out: the offer bar on numbers never tuned on, his D4 of 2026-11-08)',
+      'A $9 offer for 35 minutes (held out for one run; read and ruled on 2026-11-08, so tuned on since)',
     question: 'Is a $9 offer for 35 minutes worth it?',
     evalOnly: false,
-  }),
+  },
 ];
