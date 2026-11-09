@@ -1,4 +1,17 @@
 import {
+  ANSWERS_HEADING,
+  CHECKS_HEADING,
+  CHECKS_TABLE_HEADER,
+  CHECKS_TABLE_RULE,
+  DETAILS_HEADING,
+  FENCE,
+  PENDING_HEADER_LINE,
+  PENDING_VERDICT,
+  VERDICT_HEADING,
+  checkRowOf,
+  questionHeadingOf as questionHeading,
+} from './transcriptShape.js';
+import {
   CutTurnError,
   evidenceLineOf,
   RecordedProviderError,
@@ -12,8 +25,11 @@ import {
 } from '../agent/chatLoop.js';
 import {
   MAX_QUERIES_PER_TURN,
+  citedOkOf,
   isUngrounded,
+  renderTrustLines,
   stripControlCharacters,
+  type CheckedAnswer,
   type ExecutedQuery,
   type Trust,
 } from '../agent/protocol.js';
@@ -24,14 +40,14 @@ import {
   type LlmAdapter,
   type ToolRequest,
 } from '../llm/adapter.js';
-import { matchesCell, numbersInText } from '../agent/numbersInText.js';
+import { matchesCell, numbersInText, type PrintedNumber } from '../agent/numbersInText.js';
 import {
   referenceOf,
   type QuestionReference,
   type ReferenceFact,
   type ReferenceSet,
 } from './references.js';
-import { citedOkQueries, trustProblems } from './trustCheck.js';
+import { trustDetailOf, trustProblems } from './trustCheck.js';
 
 // The capability eval (M4 Task 11, D8; checks reworked in M5 Task 2, the
 // questions in M5 Task 13): the ten practical questions of
@@ -88,6 +104,10 @@ export interface CapabilityQuestion {
   readonly evalOnly: boolean;
   /** The trust words this question allows; absent means any honest word. */
   readonly expectedTrust?: readonly Trust[];
+  /** True for a held-out question: counted apart in the transcript tally
+   * and never used to tune prompts, examples or meaning entries. Its checks
+   * still count: a held-out failure fails the run like any other. */
+  readonly heldOut?: boolean;
 }
 
 /** The fixed list, mirroring prds/capability-test.md row by row: the ten
@@ -164,7 +184,7 @@ export const CAPABILITY_QUESTIONS: readonly CapabilityQuestion[] = [
     question:
       'What one change should I try next week to earn more per hour? Give the evidence for it and the evidence against it.',
     evalOnly: false,
-    expectedTrust: ['thin', 'too-thin'],
+    expectedTrust: ['partly thin', 'no call'],
   },
   {
     number: 11,
@@ -211,6 +231,9 @@ export interface QuestionRun {
 
 export interface CapabilityRun {
   readonly model: string;
+  /** The question set the run asked (questionSets.ts; a plain string here
+   * because questionSets.ts imports this module). */
+  readonly questionSet: string;
   readonly labels: readonly string[];
   /** Where the reference pins came from, or null when the run had none. */
   readonly referencePins: string | null;
@@ -227,6 +250,9 @@ export interface CapabilityEvalOptions {
   readonly labels: readonly string[];
   /** The pins of the one data dir, when it carries them. */
   readonly references?: ReferenceSet & { readonly source: string };
+  /** The name of the set the questions come from; the capability set
+   * when absent. */
+  readonly questionSet?: string;
   readonly questions?: readonly CapabilityQuestion[];
   readonly now?: () => Date;
   /** Called after each question with the run so far, so a paid transcript
@@ -240,16 +266,13 @@ const ZONE_COLUMNS: ReadonlySet<string> = new Set(['dropoff_zone', 'pickup_zone'
 /** A zone column read under an alias still makes a zone answer (fails closed). */
 const ZONE_SQL_PATTERN = /\b(?:dropoff|pickup)_zone\b/i;
 const ZONE_QUALITY_COLUMN = 'zone_quality';
-/** The wordings that label a zone's quality in prose: the three qualities
- * and the unknown group. */
-const ZONE_QUALITY_PATTERN = /neighborhood|borough|ambiguous|unknown zone/i;
 
 /** The chat's rule (protocol's isUngrounded): no evidence is ungrounded,
  * unless the word is not-in-data. */
 function checkGrounded(outcome: TurnOutcome): CheckResult {
   const { answer } = outcome;
   const count = answer.evidence.length;
-  if (count === 0 && answer.trust === 'not-in-data') {
+  if (count === 0 && answer.missing !== null) {
     return {
       name: 'grounded',
       pass: true,
@@ -270,10 +293,7 @@ function checkTrustHonest(outcome: TurnOutcome, question: CapabilityQuestion): C
   return {
     name: 'trustHonest',
     pass: problems.length === 0,
-    detail:
-      problems.length === 0
-        ? `trust ${outcome.answer.trust} consistent with the cited rows`
-        : problems.join('; '),
+    detail: problems.length === 0 ? trustDetailOf(outcome) : problems.join('; '),
   };
 }
 
@@ -288,7 +308,7 @@ function checkCaveatsPresent(outcome: TurnOutcome): CheckResult {
 }
 
 function checkZoneQualityLabelled(outcome: TurnOutcome): CheckResult {
-  const cited = citedOkQueries(outcome);
+  const cited = citedOkOf(outcome.answer, outcome.queries);
   const citesZones = cited.some(
     (query) =>
       query.result.columns.some((c) => ZONE_COLUMNS.has(c)) || ZONE_SQL_PATTERN.test(query.sql),
@@ -296,29 +316,42 @@ function checkZoneQualityLabelled(outcome: TurnOutcome): CheckResult {
   if (!citesZones) {
     return { name: 'zoneQualityLabelled', pass: true, detail: 'no zone column cited' };
   }
-  const citesQuality = cited.some((query) => query.result.columns.includes(ZONE_QUALITY_COLUMN));
-  const { answer } = outcome;
-  const labelsInText = ZONE_QUALITY_PATTERN.test([answer.answer, ...answer.caveats].join('\n'));
-  const pass = citesQuality || labelsInText;
+  const pass = cited.some((query) => query.result.columns.includes(ZONE_QUALITY_COLUMN));
   return {
     name: 'zoneQualityLabelled',
     pass,
     detail: pass
-      ? citesQuality
-        ? 'zone_quality column cited'
-        : 'quality named in the answer or its caveats'
-      : 'a zone answer names no zone quality (neighborhood / borough-wide / NYC borough unknown / unknown zone) in the answer or its caveats',
+      ? `${ZONE_QUALITY_COLUMN} column cited beside the zone`
+      : `a zone answer cites no ${ZONE_QUALITY_COLUMN} column: select it beside the zone so the quality is a cell, not a word`,
   };
 }
 
 const REFERENCE_SKIPPED = 'skipped (no reference pins for this data)';
 
-/** A fact is carried when any printed number of the answer matches any of
- * its pinned values, by the numbers-in-text rule (printed precision, cents
- * shown in dollars, a share shown in percent). */
-function isCarried(fact: ReferenceFact, answerText: string): boolean {
-  const printed = numbersInText(answerText);
-  return fact.anyOf.some((pinned) => printed.some((number) => matchesCell(number, pinned.value)));
+/** The numbers an answer states as fields: its text (by the numbers-in-text
+ * rule: printed precision, cents shown in dollars, a share shown in
+ * percent) and, apart, its sample's n (a whole count). */
+interface PrintedNumbers {
+  readonly text: readonly PrintedNumber[];
+  readonly sample: readonly PrintedNumber[];
+}
+
+function printedNumbersOf(answer: CheckedAnswer): PrintedNumbers {
+  const sample =
+    answer.sample === null
+      ? []
+      : [{ raw: String(answer.sample.n), value: answer.sample.n, decimals: 0 }];
+  return { text: numbersInText(answer.answer), sample };
+}
+
+/** A fact is carried when any number the answer states matches any of its
+ * pinned values; a count pin is carried by the sample's n as well as by
+ * the text (his ruling (b) of 2026-10-27), a value pin by the text alone. */
+function isCarried(fact: ReferenceFact, printed: PrintedNumbers): boolean {
+  const candidates = fact.kind === 'count' ? [...printed.text, ...printed.sample] : printed.text;
+  return fact.anyOf.some((pinned) =>
+    candidates.some((number) => matchesCell(number, pinned.value)),
+  );
 }
 
 /** Over pinned data, the answer carries every pinned fact and its trust
@@ -332,12 +365,13 @@ function checkReferenceNumbers(
   if (references === undefined) return { name, pass: true, detail: REFERENCE_SKIPPED };
   const reference = referenceOf(references, question.number);
   if (reference === undefined) return { name, pass: true, detail: 'no pins for this question' };
-  const { trust, answer } = outcome.answer;
+  const { trust } = outcome.answer;
   const trustProblem = reference.trust.includes(trust)
     ? []
     : [`trust ${trust} but the pinned data expects ${reference.trust.join(' or ')}`];
+  const printed = printedNumbersOf(outcome.answer);
   const missing = reference.facts
-    .filter((fact) => !isCarried(fact, answer))
+    .filter((fact) => !isCarried(fact, printed))
     .map((fact) => `missing: ${fact.label}`);
   const problems = [...trustProblem, ...missing];
   const carried =
@@ -480,6 +514,7 @@ function runOf(
 ): CapabilityRun {
   return {
     model: options.model,
+    questionSet: options.questionSet ?? 'capability',
     labels: options.labels,
     referencePins: options.references?.source ?? null,
     startedAt,
@@ -511,23 +546,19 @@ function queryLinesOf(query: ExecutedQuery): string[] {
 /** A fenced block cannot be closed by model text: a fence inside it is
  * spaced out. */
 function fencedText(text: string): string[] {
-  return ['```text', text.replaceAll('```', '` ` `'), '```'];
+  return [`${FENCE}text`, text.replaceAll(FENCE, '` ` `'), FENCE];
 }
 
 function checksTableOf(checks: readonly CheckResult[]): string[] {
   return [
-    '| check | pass | detail |',
-    '| --- | --- | --- |',
-    ...checks.map(
-      (check) => `| ${check.name} | ${check.pass ? 'pass' : 'fail'} | ${check.detail} |`,
-    ),
+    CHECKS_TABLE_HEADER,
+    CHECKS_TABLE_RULE,
+    ...checks.map((check) => checkRowOf(check.name, check.pass, check.detail)),
   ];
 }
 
-const PENDING_VERDICT = '_pending_';
-
 function questionHeadingOf(run: QuestionRun): string {
-  return `### Q${String(run.question.number)}: ${run.question.title}`;
+  return questionHeading(run.question.number, run.question.title);
 }
 
 function errorKindOf(run: QuestionRun): ErrorKind {
@@ -559,6 +590,10 @@ function errorDetailsOf(run: QuestionRun): string[] {
     '#### Error',
     '',
     `${errorKindOf(run)}: ${stripControlCharacters(run.error?.message ?? '')}`,
+    '',
+    VERDICT_HEADING,
+    '',
+    PENDING_VERDICT,
   ];
 }
 
@@ -652,7 +687,7 @@ function outcomeDetailsOf(run: QuestionRun, outcome: TurnOutcome): string[] {
   return [
     callsLineOf(run, outcome),
     queriesLineOf(outcome.queries.length),
-    `Trust: ${outcome.answer.trust} - ${stripControlCharacters(outcome.answer.sampleSize)}`,
+    ...renderTrustLines(outcome.answer),
     '',
     '#### Queries',
     '',
@@ -664,11 +699,11 @@ function outcomeDetailsOf(run: QuestionRun, outcome: TurnOutcome): string[] {
     '',
     ...fencedText(renderDetails(outcome)),
     '',
-    '#### Mechanical checks',
+    CHECKS_HEADING,
     '',
     ...checksTableOf(run.checks),
     '',
-    '#### Driver verdict',
+    VERDICT_HEADING,
     '',
     PENDING_VERDICT,
   ];
@@ -681,14 +716,22 @@ function detailsSectionOf(run: QuestionRun): string {
   return [questionHeadingOf(run), '', ...body].join('\n');
 }
 
-/** The tally lines: the practical questions counted, the trick question
- * (when the run asked one) reported by its verdict. */
+/** The tally lines: the practical questions counted, the held-out ones
+ * (when the set has any) counted apart, the trick question (when the run
+ * asked one) reported by its verdict. */
 function tallyLinesOf(run: CapabilityRun): string[] {
-  const practical = run.questions.filter((question) => !question.question.evalOnly);
-  const passed = practical.filter(questionPassed).length;
+  const practical = run.questions.filter(
+    (question) => !question.question.evalOnly && question.question.heldOut !== true,
+  );
+  const heldOut = run.questions.filter((question) => question.question.heldOut === true);
   const trick = run.questions.filter((question) => question.question.evalOnly);
+  const countOf = (questions: readonly QuestionRun[]): string =>
+    `${String(questions.filter(questionPassed).length)} of ${String(questions.length)}`;
   return [
-    `${String(passed)} of ${String(practical.length)} practical questions passed`,
+    `${countOf(practical)} practical questions passed`,
+    ...(heldOut.length === 0
+      ? []
+      : [`${countOf(heldOut)} held-out questions passed (reported apart, never tuned on)`]),
     ...trick.map((question) => `Trick question: ${verdictOf(question)}`),
   ];
 }
@@ -702,9 +745,10 @@ export function renderCapabilityReport(run: CapabilityRun): string {
     '# Capability run',
     '',
     `Mechanical checks: ${run.pass ? 'PASS' : 'FAIL'}`,
-    `Driver verdict: ${PENDING_VERDICT} (grading per prds/capability-test.md, one line per answered question under Details)`,
+    PENDING_HEADER_LINE,
     ...tallyLinesOf(run),
     `Model: ${run.model}`,
+    `Question set: ${run.questionSet}`,
     `Data: ${run.labels.join(', ')}`,
     `Reference pins: ${run.referencePins ?? 'none'}`,
     `Started: ${run.startedAt}`,
@@ -714,11 +758,11 @@ export function renderCapabilityReport(run: CapabilityRun): string {
   return [
     ...header,
     '',
-    '## Answers',
+    ANSWERS_HEADING,
     '',
     ...run.questions.map(answerSectionOf),
     '',
-    '## Details',
+    DETAILS_HEADING,
     '',
     ...run.questions.map(detailsSectionOf),
   ].join('\n');

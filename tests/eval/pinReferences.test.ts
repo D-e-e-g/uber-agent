@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { GOLDEN_WEB_DATA_DIR } from '../../src/config.js';
 import { runCapabilityCommand } from '../../src/eval/capabilityCommand.js';
 import { pinReferences } from '../../src/eval/pinReferences.js';
+import { MEANING_REFERENCES_FILE } from '../../src/eval/questionSets.js';
 import { loadReferences, referencesPathOf } from '../../src/eval/references.js';
 import { textOnlyAdapter, type LlmAdapter } from '../../src/llm/adapter.js';
 
@@ -46,9 +47,33 @@ describe('pin-references', () => {
     const committed = await loadReferences(GOLDEN_WEB_DATA_DIR);
     expect(written?.pinnedAt).toBe(PINNED_AT.toISOString());
     expect(written?.questions).toEqual(committed?.questions);
-    expect(result.report).toContain('Pinned 11 questions to');
-    expect(result.report).toContain("Q1 thin or too-thin: Sat's real shift $/hr ($41.98/hr");
+    expect(result.report).toContain('Pinned 11 capability questions to');
+    expect(result.report).toContain("Q1 partly thin or no call: Sat's real shift $/hr ($41.98/hr");
     expect(result.report).toContain('Q11 not-in-data: no fact pinned');
+  });
+
+  it('with --set meaning writes references-meaning.json beside references.json, equal to the committed golden meaning pins but for the date', async () => {
+    // Act
+    const result = await pinReferences({ dataDir: copyDir, set: 'meaning', now: () => PINNED_AT });
+
+    // Assert
+    expect(result.filePath).toBe(referencesPathOf(copyDir, MEANING_REFERENCES_FILE));
+    const written = await loadReferences(copyDir, MEANING_REFERENCES_FILE);
+    const committed = await loadReferences(GOLDEN_WEB_DATA_DIR, MEANING_REFERENCES_FILE);
+    expect(written?.pinnedAt).toBe(PINNED_AT.toISOString());
+    expect(written?.questions).toEqual(committed?.questions);
+    expect(result.report).toContain('Pinned 20 meaning questions to');
+    expect(result.report).toContain(
+      'Q19 solid or partly thin: Shop and pay per hour on a trip ($24.28/hr); the Shop and pay trips (16)',
+    );
+    expect(result.report).toContain(
+      'Q1 solid or partly thin: the waits counted (38); the median wait (0.5 minutes)',
+    );
+    expect(result.report).toContain('Q14 not-in-data: no fact pinned');
+    // The capability pins are untouched by the meaning set
+    expect((await loadReferences(copyDir))?.questions).toEqual(
+      (await loadReferences(GOLDEN_WEB_DATA_DIR))?.questions,
+    );
   });
 
   it('a dir with no pin file loads as null; a file that is not a pin file refuses by name', async () => {
@@ -99,7 +124,31 @@ describe('eval-capability over one pinned dir', () => {
     });
 
     // Assert
-    await expect(run).rejects.toThrow(/stale for its data, re-pin with pin-references.*Q1 /);
+    await expect(run).rejects.toThrow(
+      /stale for its data, re-pin with pin-references --set capability.*Q1 /,
+    );
     expect(printed).toEqual([]);
+  });
+
+  it('the meaning set reads its own pins file and refuses it stale the same way', async () => {
+    // Arrange: the meaning pins of the copy, with one pinned count edited
+    const filePath = referencesPathOf(copyDir, MEANING_REFERENCES_FILE);
+    const text = await readFile(filePath, 'utf8');
+    await writeFile(filePath, text.replace('"value": 38', '"value": 39'), 'utf8');
+
+    // Act
+    const run = runCapabilityCommand({
+      dataDirs: [{ label: 'golden-copy', dir: copyDir }],
+      reportPath: path.join(tempRoot, 'reports', 'run-meaning.md'),
+      set: 'meaning',
+      adapter: neverCalled,
+      model: 'scripted',
+      print: () => undefined,
+    });
+
+    // Assert
+    await expect(run).rejects.toThrow(
+      /references-meaning\.json is stale for its data, re-pin with pin-references --set meaning.*Q1 the waits counted/,
+    );
   });
 });

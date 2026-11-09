@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   countUnreadableDropoffs,
+  KNOWN_NEIGHBORHOODS,
+  unverifiedZonesOf,
   zoneLabelOf,
   type ZoneQuality,
 } from '../../src/agent/zoneLabels.js';
@@ -51,11 +53,61 @@ describe('zoneLabelOf', () => {
     expect(zoneLabelOf(address)).toStrictEqual({ zone, quality: 'borough-wide' });
   });
 
-  it('labels a locality outside the city as a neighborhood', () => {
+  // The app prints the same place under more than one name (the five
+  // aliases seen in his weeks, diagnosis step 6): each reads as the one
+  // zone it is, at that zone's quality.
+  it('labels "Queens" as borough-wide, as coarse as Brooklyn', () => {
+    expect(zoneLabelOf('Hillside Ave, Queens, NY, US')).toStrictEqual({
+      zone: 'Queens',
+      quality: 'borough-wide',
+    });
+  });
+
+  it.each(['New York City', 'City of New York', '纽约'])(
+    'labels the alias "%s" as the one ambiguous NYC zone',
+    (locality) => {
+      expect(zoneLabelOf(`Broadway, ${locality}, NY, US`)).toStrictEqual({
+        zone: 'NYC (borough unknown)',
+        quality: 'ambiguous',
+      });
+    },
+  );
+
+  it('labels the alias "布魯克林" as Brooklyn, borough-wide', () => {
+    expect(zoneLabelOf('Flatbush Ave, 布魯克林, NY, US')).toStrictEqual({
+      zone: 'Brooklyn',
+      quality: 'borough-wide',
+    });
+  });
+
+  // A locality never seen in his weeks fails closed: it keeps its name, so
+  // the driver can see it, but is unverified, never a neighborhood by
+  // default, so no answer ranks or recommends it.
+  it('labels a locality never seen before as unverified, never a neighborhood by default', () => {
     expect(zoneLabelOf('Washington St, Hoboken, NJ, US')).toStrictEqual({
       zone: 'Hoboken',
-      quality: 'neighborhood',
+      quality: 'unverified',
     });
+  });
+
+  it('the known list holds neighborhoods and towns, never a borough or the ambiguous locality', () => {
+    expect(KNOWN_NEIGHBORHOODS).toContain('Franklin Square');
+    expect(KNOWN_NEIGHBORHOODS).not.toContain('Brooklyn');
+    expect(KNOWN_NEIGHBORHOODS).not.toContain('Queens');
+    expect(KNOWN_NEIGHBORHOODS).not.toContain('New York');
+  });
+
+  it('lists the distinct unverified localities, sorted, so a new area shows at startup', () => {
+    expect(
+      unverifiedZonesOf([
+        'Washington St, Hoboken, NJ, US',
+        'Avenue D, Brooklyn, NY, US',
+        'Main St, Yonkers, NY, US',
+        'Unknown',
+        'River St, Hoboken, NJ, US',
+      ]),
+    ).toStrictEqual(['Hoboken', 'Yonkers']);
+    expect(unverifiedZonesOf(['Avenue D, Brooklyn, NY, US'])).toStrictEqual([]);
   });
 });
 
@@ -91,11 +143,12 @@ describe('zone labels over golden/runs.csv', () => {
   const withQuality = (quality: ZoneQuality): Run[] =>
     runs.filter((run) => zoneLabelOf(run.dropoffArea).quality === quality);
 
-  it('splits the 61 golden dropoffs into 33 neighborhood, 17 borough-wide, 1 ambiguous, 10 none', () => {
+  it('splits the 61 golden dropoffs into 33 neighborhood, 17 borough-wide, 1 ambiguous, 10 none, 0 unverified', () => {
     expect(withQuality('neighborhood')).toHaveLength(33);
     expect(withQuality('borough-wide')).toHaveLength(17);
     expect(withQuality('ambiguous')).toHaveLength(1);
     expect(withQuality('none')).toHaveLength(10);
+    expect(withQuality('unverified')).toHaveLength(0);
   });
 
   it('marks every Brooklyn dropoff, and only those, as borough-wide', () => {

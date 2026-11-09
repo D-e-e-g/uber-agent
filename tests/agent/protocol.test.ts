@@ -16,7 +16,7 @@ import {
 } from '../../src/llm/adapter.js';
 import { buildDataset } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
-import type { GuardedResult } from '../../src/agent/sampleSize.js';
+import { totalsOf, type GuardedResult } from '../../src/agent/sampleSize.js';
 import {
   ANSWER_TOOL,
   buildRetryFeedback,
@@ -24,11 +24,18 @@ import {
   queryToolOf,
   readToolCall,
   renderToolResult,
+  renderTrustLines,
+  SAMPLE_UNITS,
+  sampleTextOf,
   TEXT_REPLY_PROBLEM,
+  thinShareOf,
   TOOL_CONTRACT,
   TRUST_WORDS,
   type AnswerEnvelope,
   type ExecutedQuery,
+  trustOf,
+  type AnswerSample,
+  type Trust,
 } from '../../src/agent/protocol.js';
 import {
   CAP_RETRIES,
@@ -55,19 +62,22 @@ import { BREAK_GAP_MIN } from '../../src/agent/waitRule.js';
 const ZONE_SQL =
   'SELECT dropoff_zone, COUNT(*) AS n FROM runs GROUP BY dropoff_zone ORDER BY n DESC';
 /** The count Q3 should have queried instead of counting its rows. */
-const THIN_ZONE_COUNT_SQL =
-  "SELECT COUNT(*) AS n FROM (SELECT dropoff_zone FROM runs WHERE status = 'completed' AND duration_min > 0 GROUP BY dropoff_zone HAVING COUNT(*) < 5)";
+/** The zones a single completed run ended in: a count the zone table's
+ * cells and totals do not carry (18 in golden), so stating it by hand is
+ * refused until it is queried. */
+const ONE_RUN_ZONE_COUNT_SQL =
+  "SELECT COUNT(*) AS n FROM (SELECT dropoff_zone FROM runs WHERE status = 'completed' AND duration_min > 0 GROUP BY dropoff_zone HAVING COUNT(*) = 1)";
 const COUNT_SQL = 'SELECT COUNT(*) AS n FROM runs';
 const FAILING_SQL = 'SELECT nope FROM runs';
 
-/** The default answer says thin: the zone tables the fixtures cite carry a
- * thin row, and solid over one is refused by the turn (his decision 1).
- * solid is exercised in its own describe block below. */
+/** The default answer: no sample (the check helper fills the cited one),
+ * no missing measurement; the trust word is computed, never written. */
 const BASE_ANSWER: AnswerEnvelope = {
   action: 'answer',
   answer: 'Brooklyn is where your runs end most often.',
-  trust: 'thin',
-  sampleSize: 'the cited runs',
+  missing: null,
+  declined: false,
+  sample: null,
   caveats: ['one week'],
   evidence: [],
   ranked: [],
@@ -84,12 +94,39 @@ function queryReply(sql: string): ScriptedToolCall {
 /** The question the fixtures answer; its numbers ground nothing here. */
 const QUESTION_TEXT = 'Where do my runs end most often?';
 
-function checkAnswerFor(answer: AnswerEnvelope, executed: readonly ExecutedQuery[]) {
-  return checkAnswer(answer, executed, QUESTION_TEXT);
+/** The first count cell of the first cited ok result (or its total), the
+ * sample a well-formed fixture would give; null when nothing is cited. */
+function citedSampleOf(
+  answer: AnswerEnvelope,
+  executed: readonly ExecutedQuery[],
+): AnswerSample | null {
+  const cited = executed.find((query) => answer.evidence.includes(query.id) && query.result.ok);
+  if (cited === undefined || !cited.result.ok) return null;
+  const { countColumn, rows, totals } = cited.result;
+  const first = countColumn === null ? undefined : rows[0]?.[countColumn];
+  const n = typeof first === 'number' ? first : (totals?.n_total ?? null);
+  return n === null ? null : { n, unit: 'runs', slice: '' };
 }
 
+/** checkAnswer over the fixtures' question; a fixture that gives no sample
+ * gets the cited sample, so the tests of the other rules stay about them. */
+function checkAnswerFor(answer: AnswerEnvelope, executed: readonly ExecutedQuery[]) {
+  const sample =
+    answer.sample === null && answer.evidence.length > 0
+      ? citedSampleOf(answer, executed)
+      : answer.sample;
+  return checkAnswer({ ...answer, sample }, executed, QUESTION_TEXT);
+}
+
+/** The sample a scripted answer over the golden store gives by default:
+ * 61 is the count of every run, a cell of COUNT_SQL and the n_total of
+ * ZONE_SQL alike. */
+const GOLDEN_SAMPLE: AnswerSample = { n: 61, unit: 'runs', slice: 'every run' };
+
 function answerReply(overrides: Partial<AnswerEnvelope>): ScriptedToolCall {
-  return answerCall(answerOf(overrides));
+  const evidence = overrides.evidence ?? BASE_ANSWER.evidence;
+  const sample = overrides.sample === undefined && evidence.length > 0 ? GOLDEN_SAMPLE : null;
+  return answerCall(answerOf({ sample, ...overrides }));
 }
 
 /** An ok guarded result; columns default to the first row's keys. */
@@ -99,7 +136,16 @@ function okGuarded(
   thinRows: readonly number[] = [],
   columns: readonly string[] = Object.keys(rows[0] ?? {}),
 ): GuardedResult {
-  return { ok: true, columns, rows, truncated: false, note: null, countColumn, thinRows };
+  return {
+    ok: true,
+    columns,
+    rows,
+    truncated: false,
+    note: null,
+    countColumn,
+    thinRows,
+    totals: totalsOf(rows, countColumn, thinRows),
+  };
 }
 
 function executed(id: string, result: GuardedResult, sql = ZONE_SQL): ExecutedQuery {
@@ -125,7 +171,9 @@ const FAILED_Q2 = executed(
   FAILING_SQL,
 );
 
-function problemsOf(check: ReturnType<typeof checkAnswer>): readonly string[] {
+function problemsOf(
+  check: ReturnType<typeof checkAnswer> | ReturnType<typeof readToolCall>,
+): readonly string[] {
   return check.ok ? [] : check.problems;
 }
 
@@ -159,6 +207,25 @@ describe('readToolCall: the two tools, read against their schemas', () => {
     expect(read).toEqual({ ok: true, action: 'answer', answer: answerOf({ evidence: ['q1'] }) });
   });
 
+  it('refuses an answer call with no declined field, or a declined that is not true or false, naming the field', () => {
+    // Arrange
+    const { action: _action, declined: _declined, ...withoutCall } = answerOf({ evidence: ['q1'] });
+
+    // Act
+    const missing = readToolCall({ id: 'c1', name: 'answer', input: withoutCall });
+    const unknown = readToolCall({
+      id: 'c2',
+      name: 'answer',
+      input: { ...withoutCall, declined: 'maybe' },
+    });
+
+    // Assert
+    expect(missing.ok).toBe(false);
+    expect(problemsOf(missing).join(' ')).toMatch(/\bdeclined\b/);
+    expect(unknown.ok).toBe(false);
+    expect(problemsOf(unknown).join(' ')).toMatch(/\bdeclined\b/);
+  });
+
   it('refuses a query call with no SQL, naming the field', () => {
     // Act
     const read = readToolCall({ id: 'c1', name: 'query', input: { sql: '   ' } });
@@ -175,17 +242,17 @@ describe('readToolCall: the two tools, read against their schemas', () => {
     // Assert
     expect(read.ok).toBe(false);
     const problems = problemsOf(read).join(' ');
-    for (const field of ['sampleSize', 'trust', 'caveats', 'evidence', 'ranked']) {
+    for (const field of ['sample', 'missing', 'caveats', 'evidence', 'ranked']) {
       expect(problems).toContain(field);
     }
   });
 
-  it('refuses an unknown trust word and a negative n', () => {
+  it('refuses an unknown sample unit and a negative n', () => {
     // Act
-    const trust = readToolCall({
+    const unit = readToolCall({
       id: 'c1',
       name: 'answer',
-      input: { ...answerOf({}), action: undefined, trust: 'maybe' },
+      input: { ...answerOf({}), action: undefined, sample: { n: 15, unit: 'miles', slice: '' } },
     });
     const n = readToolCall({
       id: 'c1',
@@ -194,8 +261,8 @@ describe('readToolCall: the two tools, read against their schemas', () => {
     });
 
     // Assert
-    expect(trust.ok).toBe(false);
-    expect(problemsOf(trust).join(' ')).toMatch(/trust/);
+    expect(unit.ok).toBe(false);
+    expect(problemsOf(unit).join(' ')).toMatch(/unit/);
     expect(n.ok).toBe(false);
     expect(problemsOf(n).join(' ')).toMatch(/n\b/);
   });
@@ -243,11 +310,15 @@ describe('readToolCall: the two tools, read against their schemas', () => {
     expect(queryToolOf(8, 50).description).toContain('50 rows');
   });
 
-  it('the contract names the two tools and the trust words', () => {
+  it('the contract names the two tools, the four trust words and the declined field (his decision of 2026-11-07)', () => {
     expect(TOOL_CONTRACT).toMatch(/exactly one tool call/);
     expect(TOOL_CONTRACT).toContain('query');
     expect(TOOL_CONTRACT).toContain('answer');
+    expect(TRUST_WORDS).toEqual(['solid', 'partly thin', 'no call', 'not-in-data']);
     for (const word of TRUST_WORDS) expect(TOOL_CONTRACT).toContain(word);
+    expect(TOOL_CONTRACT).toMatch(/\bdeclined\b/);
+    const schema = ANSWER_TOOL.inputSchema as { required?: readonly string[] };
+    expect(schema.required).toContain('declined');
   });
 });
 
@@ -306,7 +377,7 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
     const check = checkAnswerFor(answerOf({ evidence: [] }), [ZONE_Q1]);
 
     // Assert
-    expect(check).toEqual({ ok: true });
+    expect(check).toMatchObject({ ok: true });
   });
 
   it('accepts an answer with no evidence when the only query that ran failed', () => {
@@ -314,12 +385,12 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
     const check = checkAnswerFor(answerOf({ evidence: [] }), [FAILED_Q2]);
 
     // Assert
-    expect(check).toEqual({ ok: true });
+    expect(check).toMatchObject({ ok: true });
   });
 
   it('refuses an answer that cites no query when the turn ran none, and sends the model to query first (his ruling of 2026-10-16)', () => {
     // Act: Q7's shape in the second snapshot pass, answered on the first call
-    const check = checkAnswerFor(answerOf({ trust: 'too-thin', evidence: [] }), []);
+    const check = checkAnswerFor(answerOf({ evidence: [] }), []);
 
     // Assert
     expect(check.ok).toBe(false);
@@ -332,10 +403,10 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
 
   it('accepts a not-in-data answer that cites nothing before any query ran: the one honest ungrounded answer', () => {
     // Act
-    const check = checkAnswerFor(answerOf({ trust: 'not-in-data', evidence: [] }), []);
+    const check = checkAnswerFor(answerOf({ missing: 'sessions', evidence: [] }), []);
 
     // Assert
-    expect(check).toEqual({ ok: true });
+    expect(check).toMatchObject({ ok: true });
   });
 
   it('refuses an answer stating a number no cited cell carries: Q3 counted its own thin rows (his ruling of 2026-10-19)', () => {
@@ -373,37 +444,94 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
     const check = checkAnswerFor(answer, [ZONE_Q1, thinCount]);
 
     // Assert
-    expect(check).toEqual({ ok: true });
+    expect(check).toMatchObject({ ok: true });
   });
 
-  it('a hand count in the sample size is refused too, naming the field; the cited n is accepted', () => {
-    // Arrange: the trust line prints the sample size to the driver, so it is held to the same rule
-    const handCount = answerOf({ sampleSize: '15 runs over 33 zones', evidence: ['q1'] });
-    const cited = answerOf({ sampleSize: '15 runs in Brooklyn', evidence: ['q1'] });
+  it("the sample's n must be a cited count cell: a hand count is refused naming the field; the cited n, a total and the question's count are not what it takes", () => {
+    // Arrange: the trust line prints the sample to the driver, so n is held to the cell rule (his ruling (b) of 2026-10-27)
+    const handCount = answerOf({ sample: { n: 33, unit: 'zones', slice: '' }, evidence: ['q1'] });
+    const cited = answerOf({
+      sample: { n: 15, unit: 'runs', slice: 'Brooklyn' },
+      evidence: ['q1'],
+    });
+    const total = answerOf({
+      sample: { n: 19, unit: 'runs', slice: 'every zone' },
+      evidence: ['q1'],
+    });
 
     // Act
     const refused = checkAnswerFor(handCount, [ZONE_Q1]);
 
     // Assert
     expect(problemsOf(refused)).toHaveLength(1);
-    expect(problemsOf(refused)[0]).toMatch(/the sample size states "33"/);
-    expect(checkAnswerFor(cited, [ZONE_Q1])).toEqual({ ok: true });
+    expect(problemsOf(refused)[0]).toMatch(/sample n 33 is not a count cell/);
+    expect(checkAnswerFor(cited, [ZONE_Q1])).toMatchObject({ ok: true });
+    expect(checkAnswerFor(total, [ZONE_Q1])).toMatchObject({ ok: true });
+  });
+
+  it("the sample's n may be n_days, and 0 off an empty result's total (an empty result is a decline: no call)", () => {
+    // Arrange
+    const days = executed('q1', okGuarded([{ day_of_week: 'Fri', n_days: 4 }], 'n_days'));
+    const empty = executed('q1', okGuarded([], 'n', [], ['dropoff_zone', 'n']));
+
+    // Assert
+    expect(
+      checkAnswer(
+        answerOf({ sample: { n: 4, unit: 'days', slice: 'Fridays' }, evidence: ['q1'] }),
+        [days],
+        QUESTION_TEXT,
+      ),
+    ).toMatchObject({ ok: true, answer: { trust: 'solid' } });
+    expect(
+      checkAnswer(
+        answerOf({
+          answer: 'No rows.',
+          declined: true,
+          sample: { n: 0, unit: 'runs', slice: '' },
+          evidence: ['q1'],
+        }),
+        [empty],
+        QUESTION_TEXT,
+      ),
+    ).toMatchObject({ ok: true, answer: { trust: 'no call' } });
+  });
+
+  it('the sample is null exactly when nothing is cited: null with evidence is refused, a sample with no evidence too', () => {
+    // Act
+    const nullWithEvidence = checkAnswer(
+      answerOf({ sample: null, evidence: ['q1'] }),
+      [ZONE_Q1],
+      QUESTION_TEXT,
+    );
+    const sampleWithout = checkAnswerFor(
+      answerOf({ sample: { n: 15, unit: 'runs', slice: '' }, evidence: [] }),
+      [ZONE_Q1],
+    );
+
+    // Assert
+    expect(problemsOf(nullWithEvidence)).toHaveLength(1);
+    expect(problemsOf(nullWithEvidence)[0]).toMatch(/sample is null but the answer cites evidence/);
+    expect(problemsOf(sampleWithout)).toHaveLength(1);
+    expect(problemsOf(sampleWithout)[0]).toMatch(/nothing cited/);
   });
 
   it("the wait rule's break cutoff may be named without a cell (Q8 of the fourth snapshot pass); a minute figure near it may not", () => {
     // Arrange: the wait query cites no 60; the cutoff is the system prompt's own constant
     const waits = executed('q1', okGuarded([{ dropoff_zone: 'Hollis', n: 7, avg_wait: 8.1 }], 'n'));
     const namesRule = answerOf({
-      answer: 'Hollis leaves you waiting 8.1 minutes.',
-      sampleSize: `7 waits; gaps over ${String(BREAK_GAP_MIN)} minutes left out`,
+      answer: `Hollis leaves you waiting 8.1 minutes; gaps over ${String(BREAK_GAP_MIN)} minutes are left out.`,
+      sample: { n: 7, unit: 'waits', slice: 'Hollis' },
       evidence: ['q1'],
     });
-    const claims = answerOf({ ...namesRule, sampleSize: '7 waits; gaps over 61 minutes left out' });
+    const claims = answerOf({
+      ...namesRule,
+      answer: 'Hollis leaves you waiting 8.1 minutes; gaps over 61 minutes are left out.',
+    });
 
     const bareValue = answerOf({ ...namesRule, answer: 'Hollis pays about $60 an hour.' });
 
     // Act + Assert
-    expect(checkAnswerFor(namesRule, [waits])).toEqual({ ok: true });
+    expect(checkAnswerFor(namesRule, [waits])).toMatchObject({ ok: true });
     expect(problemsOf(checkAnswerFor(claims, [waits]))[0]).toMatch(/states "61"/);
     expect(problemsOf(checkAnswerFor(bareValue, [waits]))[0]).toMatch(/states "\$60"/);
   });
@@ -416,26 +544,45 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
 
     // Act + Assert
     expect(problemsOf(checkAnswerFor(rounded, [rate]))[0]).toMatch(/\$26\.20/);
-    expect(checkAnswerFor(exact, [rate])).toEqual({ ok: true });
+    expect(checkAnswerFor(exact, [rate])).toMatchObject({ ok: true });
   });
 
   it('a number the question itself prints is accepted without a cell', () => {
     // Act
     const check = checkAnswer(
-      answerOf({ answer: 'Under $10 the runs pay less.', evidence: ['q1'] }),
+      answerOf({
+        answer: 'Under $10 the runs pay less.',
+        evidence: ['q1'],
+        sample: { n: 15, unit: 'runs', slice: '' },
+      }),
       [ZONE_Q1],
       'Are offers under $10 worth taking?',
     );
 
     // Assert
-    expect(check).toEqual({ ok: true });
+    expect(check).toMatchObject({ ok: true });
+  });
+
+  it('the answer tool refuses an id off the not-captured list, naming the field', () => {
+    // Act
+    const { action: _action, ...input } = answerOf({ evidence: [] });
+    const read = readToolCall({
+      id: 'call_1',
+      name: 'answer',
+      input: { ...input, missing: 'weather' },
+    });
+
+    // Assert
+    expect(read.ok).toBe(false);
+    if (read.ok) throw new Error('unreachable');
+    expect(read.problems.join('\n')).toMatch(/missing/);
   });
 
   it('a number-free not-in-data answer is accepted with no cells at all', () => {
     // Act
     const check = checkAnswerFor(
       answerOf({
-        trust: 'not-in-data',
+        missing: 'sessions',
         evidence: [],
         answer: 'The app never records when you log on.',
       }),
@@ -443,7 +590,7 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
     );
 
     // Assert
-    expect(check).toEqual({ ok: true });
+    expect(check).toMatchObject({ ok: true });
   });
 
   it('accepts an answer citing only a query that ran and succeeded', () => {
@@ -451,7 +598,7 @@ describe('checkAnswer: evidence must name queries run this turn', () => {
     const check = checkAnswerFor(answerOf({ evidence: ['q1'] }), [ZONE_Q1, FAILED_Q2]);
 
     // Assert
-    expect(check).toEqual({ ok: true });
+    expect(check).toMatchObject({ ok: true });
   });
 });
 
@@ -476,7 +623,7 @@ describe('checkAnswer: ranked groups must be thick rows of the cited results', (
     );
 
     // Assert
-    expect(check).toEqual({ ok: true });
+    expect(check).toMatchObject({ ok: true });
   });
 
   it('unit: a ranked entry whose group or n is not in the cited results is refused', () => {
@@ -555,7 +702,7 @@ describe('checkAnswer: ranked groups must be thick rows of the cited results', (
     ]);
 
     // Assert
-    expect(check).toEqual({ ok: true });
+    expect(check).toMatchObject({ ok: true });
   });
 
   it('matches a numeric group label, such as an hour of day', () => {
@@ -572,7 +719,7 @@ describe('checkAnswer: ranked groups must be thick rows of the cited results', (
     ]);
 
     // Assert
-    expect(check).toEqual({ ok: true });
+    expect(check).toMatchObject({ ok: true });
   });
 
   it('reads the group from the first column that is not the count column', () => {
@@ -590,7 +737,7 @@ describe('checkAnswer: ranked groups must be thick rows of the cited results', (
     );
 
     // Assert
-    expect(check).toEqual({ ok: true });
+    expect(check).toMatchObject({ ok: true });
   });
 
   it('reports every problem at once', () => {
@@ -614,7 +761,7 @@ describe('checkAnswer: ranked groups must be thick rows of the cited results', (
   });
 });
 
-describe('checkAnswer: trust solid is judged on the rows the answer uses (his decision 1 of 2026-10-21)', () => {
+describe('trustOf: the trust word is computed from the rows the answer uses (his decision 1 of 2026-10-21; computed in code since his ruling of 2026-10-27; behavior-first words since his ruling of 2026-11-07)', () => {
   /** Q4's shape in the passes of 2026-10-20: a by-type table whose third
    * row (Order and pay, 2 runs) is thin and never used by the answer. */
   const TYPES_Q1 = executed(
@@ -631,109 +778,211 @@ describe('checkAnswer: trust solid is judged on the rows the answer uses (his de
     'SELECT type, COUNT(*) AS n, SUM(total_cents)*60.0/SUM(duration_min) AS active_per_hr FROM runs GROUP BY type',
   );
   const Q4_TEXT = 'Does EATS Delivery or Shop and pay pay better per hour?';
+  const TYPES_SAMPLE: AnswerSample = { n: 99, unit: 'trips', slice: 'EATS Delivery' };
 
-  it('accepts solid when every cell the answer prints sits on a thick row, though a thin row it never uses is in the result', () => {
+  function trustFor(overrides: Partial<AnswerEnvelope>, queries: readonly ExecutedQuery[]): Trust {
+    return trustOf(answerOf({ evidence: ['q1'], sample: TYPES_SAMPLE, ...overrides }), queries);
+  }
+
+  it('solid when every cell the answer prints sits on a thick row, though a thin row it never uses is in the result', () => {
     // Act
     const check = checkAnswer(
       answerOf({
         answer: 'EATS Delivery made $22.78 active $/hr against $21.37 for Shop and pay.',
-        trust: 'solid',
         evidence: ['q1'],
+        sample: TYPES_SAMPLE,
       }),
       [TYPES_Q1],
       Q4_TEXT,
     );
 
-    // Assert
-    expect(check).toEqual({ ok: true });
+    // Assert: the accepted answer carries the computed word
+    expect(check).toMatchObject({ ok: true, answer: { trust: 'solid' } });
   });
 
-  it('refuses solid when a cell the answer prints is on a thin row, naming the query and the 1-based row', () => {
-    // Act
-    const check = checkAnswer(
-      answerOf({
-        answer: 'Order and pay pays best at $39.36 active $/hr, then EATS Delivery at $22.78.',
-        trust: 'solid',
-        evidence: ['q1'],
-      }),
-      [TYPES_Q1],
-      Q4_TEXT,
-    );
-
-    // Assert
-    expect(check.ok).toBe(false);
-    expect(problemsOf(check)).toHaveLength(1);
-    expect(problemsOf(check)[0]).toMatch(/solid/);
-    expect(problemsOf(check)[0]).toMatch(/\bq1\b/);
-    expect(problemsOf(check)[0]).toMatch(/\brow 3\b/);
+  it('partly thin when a call is made and a cell the answer prints is on a thin row beside a thick one', () => {
+    expect(
+      trustFor(
+        { answer: 'Order and pay pays best at $39.36 active $/hr, then EATS Delivery at $22.78.' },
+        [TYPES_Q1],
+      ),
+    ).toBe('partly thin');
   });
 
-  it("a count cell never makes a row used: printing only the thick row's count leaves no row used, so the thin row counts against solid", () => {
-    // Act
-    const check = checkAnswer(
-      answerOf({ answer: 'You did 99 EATS Delivery runs.', trust: 'solid', evidence: ['q1'] }),
-      [TYPES_Q1],
-      Q4_TEXT,
+  it("no call when every row the answer uses is thin (the one figure printed is the thin row's), whatever the answer declares", () => {
+    expect(trustFor({ answer: 'Order and pay pays $39.36 active $/hr.' }, [TYPES_Q1])).toBe(
+      'no call',
     );
-
-    // Assert
-    expect(check.ok).toBe(false);
-    expect(problemsOf(check)[0]).toMatch(/solid/);
-    expect(problemsOf(check)[0]).toMatch(/\brow 3\b/);
+    expect(
+      trustFor({ answer: 'Order and pay pays $39.36 active $/hr.', declined: true }, [TYPES_Q1]),
+    ).toBe('no call');
   });
 
-  it('refuses solid when the answer prints no cell and a cited result has a thin row: with no row used, every cited row must be thick', () => {
+  it('partly thin carries its share: the thin rows of the rows read, 1 of 3, rendered on the trust line', () => {
+    // Arrange: the answer makes a call off all three type rows
+    const answer = answerOf({
+      answer: 'Order and pay pays best at $39.36 active $/hr, then EATS Delivery at $22.78.',
+      evidence: ['q1'],
+      sample: TYPES_SAMPLE,
+    });
+
     // Act
-    const check = checkAnswer(
-      answerOf({ answer: 'Shop and pay is the better type.', trust: 'solid', evidence: ['q1'] }),
-      [TYPES_Q1],
-      Q4_TEXT,
-    );
+    const check = checkAnswer(answer, [TYPES_Q1], Q4_TEXT);
 
     // Assert
-    expect(check.ok).toBe(false);
-    expect(problemsOf(check)[0]).toMatch(/solid/);
-    expect(problemsOf(check)[0]).toMatch(/\bq1\b/);
+    expect(thinShareOf(answer, [TYPES_Q1])).toEqual({ thin: 1, of: 2 });
+    expect(check.ok).toBe(true);
+    if (check.ok) {
+      expect(check.answer.thinShare).toEqual({ thin: 1, of: 2 });
+      expect(renderTrustLines(check.answer)).toEqual([
+        'Trust: partly thin: 1 of 2 - 99 trips (EATS Delivery)',
+      ]);
+    }
   });
 
-  it('a ranked entry names its row as used: ranking the thin row is refused as a used thin row and as a thin rank', () => {
-    // Act
-    const check = checkAnswer(
-      answerOf({
-        answer: 'Order and pay leads.',
-        trust: 'solid',
-        evidence: ['q1'],
-        ranked: [{ group: 'Order and pay', n: 2 }],
-      }),
-      [TYPES_Q1],
-      Q4_TEXT,
+  it("no call when the answer declares none on mixed rows (Q10's shape: the thin Hollis row beside the thick total), with no share", () => {
+    // Arrange: Hollis (5 waits, thin) beside every wait (160, thick); the answer prints both and makes no call
+    const hollis = executed(
+      'q1',
+      okGuarded(
+        [
+          { dropoff_zone: 'Hollis', n: 5, avg_wait: 8.0 },
+          { dropoff_zone: 'ALL waits', n: 160, avg_wait: 4.4 },
+        ],
+        'n',
+        [0],
+      ),
     );
+    const answer = answerOf({
+      answer: "Can't call Hollis on 5 waits: they average 8.0 minutes against 4.4 over every wait.",
+      declined: true,
+      evidence: ['q1'],
+      sample: { n: 5, unit: 'waits', slice: 'Hollis dropoffs' },
+    });
+
+    // Act
+    const check = checkAnswer(answer, [hollis], 'Is Hollis a good place to drop off?');
+
+    // Assert: a declared call on the same rows would be partly thin 1 of 2
+    expect(trustOf(answer, [hollis])).toBe('no call');
+    expect(thinShareOf(answer, [hollis])).toBeNull();
+    expect(check).toMatchObject({ ok: true, answer: { trust: 'no call', thinShare: null } });
+    expect(trustOf({ ...answer, declined: false }, [hollis])).toBe('partly thin');
+    expect(thinShareOf({ ...answer, declined: false }, [hollis])).toEqual({ thin: 1, of: 2 });
+  });
+
+  it('solid for a plain descriptive answer on thick rows (Q2 of the phase 4 run: 160 waits, median 0 minutes): the label comes from the data, never from whether the answer gives advice (his decision of 2026-11-07)', () => {
+    // Arrange: Q2's two cited rows, both thick, and its answer, which states the figures and declines nothing
+    const waits = executed(
+      'q1',
+      okGuarded([{ n: 160, avg_wait: 4.4375, med_wait: 0, zero_waits: 94 }], 'n'),
+      'SELECT COUNT(*) AS n, AVG(wait_min) AS avg_wait, median(wait_min) AS med_wait, SUM(wait_min=0) AS zero_waits FROM waits',
+    );
+    const days = executed(
+      'q2',
+      okGuarded([{ n_days: 22, dead: 743, waits: 710 }], 'n_days'),
+      'SELECT COUNT(*) AS n_days, SUM(dead_min) AS dead, SUM(waits_min) AS waits FROM day_rates',
+    );
+    const answer = answerOf({
+      answer:
+        'Between deliveries you usually wait no time at all: the median wait is 0 minutes and the average is 4.44 minutes over 160 waits. Across 22 worked days, Uber counts 743 minutes online with no trip, and the waits add up to 710 of those minutes.',
+      declined: false,
+      evidence: ['q1', 'q2'],
+      sample: { n: 160, unit: 'waits', slice: 'waits after completed trips' },
+    });
+
+    // Act
+    const check = checkAnswer(answer, [waits, days], "What's my dead time between deliveries?");
 
     // Assert
+    expect(check).toMatchObject({ ok: true, answer: { trust: 'solid', thinShare: null } });
+    if (check.ok) {
+      expect(renderTrustLines(check.answer)).toEqual([
+        'Trust: solid - 160 waits (waits after completed trips)',
+      ]);
+    }
+  });
+
+  it('a decline on thick rows alone is refused and sent back: no call needs a thin or empty cited row that shows the data cannot carry the answer (his decision of 2026-11-07)', () => {
+    // Arrange: the Q2 bug in the new field: a plain answer on one thick row, declared declined
+    const thick = executed('q1', okGuarded([{ dropoff_zone: 'Brooklyn', n: 15 }], 'n'));
+    const answer = answerOf({
+      answer: 'Brooklyn.',
+      declined: true,
+      evidence: ['q1'],
+      sample: { n: 15, unit: 'runs', slice: '' },
+    });
+
+    // Act
+    const problems = problemsOf(checkAnswer(answer, [thick], QUESTION_TEXT));
+
+    // Assert
+    expect(problems.join(' ')).toMatch(/declined.*thick/);
+  });
+
+  it('an answer that does not decline on rows that are all thin is refused and sent back to say the data cannot carry it (his decision of 2026-11-07)', () => {
+    // Arrange: Order and pay alone, 2 runs, stated as a plain figure
+    const thin = executed(
+      'q1',
+      okGuarded([{ type: 'Order and pay', n: 2, active_per_hr: 3936.0 }], 'n', [0]),
+    );
+    const answer = answerOf({
+      answer: 'Order and pay pays $39.36 active $/hr.',
+      declined: false,
+      evidence: ['q1'],
+      sample: { n: 2, unit: 'trips', slice: 'Order and pay' },
+    });
+
+    // Act
+    const problems = problemsOf(checkAnswer(answer, [thin], QUESTION_TEXT));
+
+    // Assert
+    expect(problems.join(' ')).toMatch(/every row .* is thin/);
+  });
+
+  it("a count cell never makes a row used: printing only the thick row's count leaves no row used, so every cited row counts and the thin one makes it partly thin", () => {
+    expect(trustFor({ answer: 'You did 99 EATS Delivery runs.' }, [TYPES_Q1])).toBe('partly thin');
+  });
+
+  it('with no figure printed and nothing ranked, every cited row is read: a thin row among thick ones is partly thin, all thick is solid', () => {
+    expect(trustFor({ answer: 'Shop and pay is the better type.' }, [TYPES_Q1])).toBe(
+      'partly thin',
+    );
+    expect(
+      trustFor({ answer: 'Brooklyn.', sample: { n: 15, unit: 'runs', slice: '' } }, [ZONE_Q1]),
+    ).toBe('partly thin');
+    const thick = executed('q1', okGuarded([{ dropoff_zone: 'Brooklyn', n: 15 }], 'n'));
+    expect(
+      trustFor({ answer: 'Brooklyn.', sample: { n: 15, unit: 'runs', slice: '' } }, [thick]),
+    ).toBe('solid');
+  });
+
+  it('a ranked entry names its row as used: ranking the thin row alone makes the word no call, and the rank and the missing decline are refused', () => {
+    // Act
+    const answer = answerOf({
+      answer: 'Order and pay leads.',
+      evidence: ['q1'],
+      sample: TYPES_SAMPLE,
+      ranked: [{ group: 'Order and pay', n: 2 }],
+    });
+    const check = checkAnswer(answer, [TYPES_Q1], Q4_TEXT);
+
+    // Assert
+    expect(trustOf(answer, [TYPES_Q1])).toBe('no call');
     expect(problemsOf(check)).toHaveLength(2);
-    expect(problemsOf(check)[0]).toMatch(/rows the answer uses/);
-    expect(problemsOf(check)[0]).toMatch(/\brow 3\b/);
-    expect(problemsOf(check)[1]).toMatch(/not ranked/);
+    expect(problemsOf(check)[0]).toMatch(/not ranked/);
+    expect(problemsOf(check)[1]).toMatch(/every row the answer rests on is thin/);
   });
 
   it('a ranked thick row is a used row: solid stands though an unranked thin row is in the result', () => {
-    // Act
-    const check = checkAnswer(
-      answerOf({
-        answer: 'EATS Delivery leads.',
-        trust: 'solid',
-        evidence: ['q1'],
-        ranked: [{ group: 'EATS Delivery', n: 99 }],
-      }),
-      [TYPES_Q1],
-      Q4_TEXT,
-    );
-
-    // Assert
-    expect(check).toEqual({ ok: true });
+    expect(
+      trustFor({ answer: 'EATS Delivery leads.', ranked: [{ group: 'EATS Delivery', n: 99 }] }, [
+        TYPES_Q1,
+      ]),
+    ).toBe('solid');
   });
 
-  it('a figure two rows share counts for both: a thin row sharing the printed figure refuses solid', () => {
+  it('a figure two rows share counts for both: a thin row sharing the printed figure makes the word partly thin', () => {
     // Arrange: the thin row's rate rounds to the same $22.78
     const shared = executed(
       'q1',
@@ -747,21 +996,10 @@ describe('checkAnswer: trust solid is judged on the rows the answer uses (his de
       ),
     );
 
-    // Act
-    const check = checkAnswer(
-      answerOf({
-        answer: 'EATS Delivery made $22.78 active $/hr.',
-        trust: 'solid',
-        evidence: ['q1'],
-      }),
-      [shared],
-      Q4_TEXT,
-    );
-
     // Assert
-    expect(check.ok).toBe(false);
-    expect(problemsOf(check)[0]).toMatch(/\brow 2\b/);
-    expect(problemsOf(check)[0]).toMatch(/two rows share/);
+    expect(trustFor({ answer: 'EATS Delivery made $22.78 active $/hr.' }, [shared])).toBe(
+      'partly thin',
+    );
   });
 
   it('the answer is read as the numbers rule reads it: a rule constant (60 minutes) and a result label (17-20) make no row used', () => {
@@ -778,43 +1016,209 @@ describe('checkAnswer: trust solid is judged on the rows the answer uses (his de
       ),
     );
 
+    // Assert: only the thick band is used
+    expect(
+      trustFor(
+        {
+          answer: 'In the 17-20 band the wait is 8.1 minutes; gaps over 60 minutes are left out.',
+          sample: { n: 30, unit: 'waits', slice: '17-20' },
+        },
+        [bands],
+      ),
+    ).toBe('solid');
+  });
+
+  it('no call when nothing cited succeeded or any cited result is empty, even beside thick rows; not-in-data whenever a measurement is named', () => {
+    const empty = executed('q2', okGuarded([], 'n', [], ['dropoff_zone', 'n']));
+    expect(trustFor({ answer: 'No rows.', sample: null, evidence: [] }, [TYPES_Q1])).toBe(
+      'no call',
+    );
+    expect(
+      trustFor(
+        { answer: 'No rows.', sample: { n: 0, unit: 'runs', slice: '' }, evidence: ['q2'] },
+        [empty],
+      ),
+    ).toBe('no call');
+    expect(
+      trustFor(
+        { answer: 'EATS Delivery made $22.78 active $/hr; no rain runs.', evidence: ['q1', 'q2'] },
+        [TYPES_Q1, empty],
+      ),
+    ).toBe('no call');
+    expect(trustFor({ answer: 'Never captured.', missing: 'sessions' }, [TYPES_Q1])).toBe(
+      'not-in-data',
+    );
+  });
+
+  it('a row-level listing carries no sample size, so its rows read as thin: a listing cited alone or printed from is never solid', () => {
+    // Arrange: two long runs listed, no count column; their count beside, thin
+    const listing = executed(
+      'q1',
+      okGuarded(
+        [
+          { run_id: 7, total_cents: 2150 },
+          { run_id: 9, total_cents: 3320 },
+        ],
+        null,
+      ),
+      'SELECT run_id, total_cents FROM runs WHERE miles >= 15',
+    );
+    const count = executed(
+      'q2',
+      okGuarded([{ n: 2 }], 'n', [0]),
+      'SELECT COUNT(*) AS n FROM runs WHERE miles >= 15',
+    );
+
+    // Assert
+    expect(
+      trustFor(
+        {
+          answer: 'The two long runs paid $21.50 and $33.20.',
+          sample: { n: 2, unit: 'runs', slice: '' },
+          evidence: ['q1', 'q2'],
+        },
+        [listing, count],
+      ),
+    ).toBe('no call');
+    expect(trustFor({ answer: 'Long runs pay.', sample: null, evidence: ['q1'] }, [listing])).toBe(
+      'no call',
+    );
+  });
+
+  it('an answer citing nothing after a query ran is accepted by the turn as no call: the chat prints it ungrounded', () => {
     // Act
     const check = checkAnswer(
+      answerOf({ answer: 'Shop and pay is the better type.', evidence: [] }),
+      [TYPES_Q1],
+      Q4_TEXT,
+    );
+
+    // Assert
+    expect(check).toMatchObject({ ok: true, answer: { trust: 'no call' } });
+  });
+});
+
+describe('checkAnswer: the totals behind a grouped result are cells (diagnosis step 4)', () => {
+  // The snapshot-3 replay refused "179" (the runs behind a by-zone table),
+  // "33" (its groups) and "0" (the duration > 0 filter): wholes the model
+  // can read off the result it cites but no row carries. The guard's
+  // totals and the declared rule constants ground them.
+  const byZone = executed(
+    'q1',
+    okGuarded(
+      [
+        { dropoff_zone: 'Brooklyn', n: 100, avg_cents: 1450 },
+        { dropoff_zone: 'Jamaica', n: 75, avg_cents: 1300 },
+        { dropoff_zone: 'Astoria', n: 4, avg_cents: 1900 },
+      ],
+      'n',
+      [2],
+    ),
+  );
+
+  it('accepts the sum of the counts (n_total) as a count the answer may state', () => {
+    const check = checkAnswerFor(
       answerOf({
-        answer: 'In the 17-20 band the wait is 8.1 minutes; gaps over 60 minutes are left out.',
-        trust: 'solid',
+        answer: 'Brooklyn, over 179 completed runs across the zones.',
         evidence: ['q1'],
       }),
-      [bands],
-      'Where do I wait longest?',
+      [byZone],
     );
 
-    // Assert
-    expect(check).toEqual({ ok: true });
+    expect(check.ok).toBe(true);
   });
 
-  it('the other trust words are not judged here: thin over the same answer is accepted', () => {
-    // Act
-    const check = checkAnswer(
-      answerOf({ answer: 'Shop and pay is the better type.', trust: 'thin', evidence: ['q1'] }),
-      [TYPES_Q1],
-      Q4_TEXT,
+  it('accepts the group count and the thin-group count the same way', () => {
+    const check = checkAnswerFor(
+      answerOf({
+        answer: 'Brooklyn leads; 3 zones in all, 1 of them too thin to rank.',
+        evidence: ['q1'],
+      }),
+      [byZone],
     );
 
-    // Assert
-    expect(check).toEqual({ ok: true });
+    expect(check.ok).toBe(true);
   });
 
-  it('solid citing nothing after a query ran is still accepted by the turn: the chat prints it ungrounded', () => {
-    // Act
-    const check = checkAnswer(
-      answerOf({ answer: 'Shop and pay is the better type.', trust: 'solid', evidence: [] }),
-      [TYPES_Q1],
-      Q4_TEXT,
+  /** One thick group: totals n_total 100, groups 1, thin_groups 0. */
+  const noThin = executed(
+    'q1',
+    okGuarded([{ dropoff_zone: 'Brooklyn', n: 100, avg_cents: 1450 }], 'n'),
+  );
+
+  it('a zero thin-group count grounds nothing: $0 in tips is not a cell', () => {
+    const check = checkAnswerFor(
+      answerOf({ answer: 'Brooklyn leads with $0 in tips.', evidence: ['q1'] }),
+      [noThin],
     );
 
-    // Assert
-    expect(check).toEqual({ ok: true });
+    expect(check.ok).toBe(false);
+    expect(hasProblem(problemsOf(check), '"$0"')).toBe(true);
+  });
+
+  it('a total is a count, so it never grounds a percentage', () => {
+    const check = checkAnswerFor(
+      answerOf({ answer: 'Brooklyn takes 179% of the runs.', evidence: ['q1'] }),
+      [byZone],
+    );
+
+    expect(check.ok).toBe(false);
+    expect(hasProblem(problemsOf(check), '179%')).toBe(true);
+  });
+
+  it('a total is not grounded by an uncited result, nor by a non-aggregate one', () => {
+    const listing = executed(
+      'q2',
+      okGuarded([{ run_id: 1 }, { run_id: 2 }], null),
+      'SELECT run_id FROM runs',
+    );
+
+    const uncited = checkAnswerFor(answerOf({ answer: 'Over 179 runs.', evidence: ['q2'] }), [
+      byZone,
+      listing,
+    ]);
+
+    expect(uncited.ok).toBe(false);
+    expect(hasProblem(problemsOf(uncited), '"179"')).toBe(true);
+  });
+
+  it.each([
+    ['the run limit', 'Thin means 5 or fewer runs in the slice.'],
+    ['the run limit in trips', 'A slice of 5 or fewer trips is thin.'],
+    ['the day limit', 'A weekday with 3 or fewer days is reported, never ranked.'],
+    ['the old wording of the run minimum', 'Thin means under 5 runs in the slice.'],
+    ['the completed filter', 'Only completed runs with duration_min > 0 count.'],
+    ['the completed filter, spelled duration', 'Only runs with duration > 0 count.'],
+    ['the break cutoff', 'Gaps over 60 minutes are breaks and are left out.'],
+  ])('accepts %s, a rule constant the prompt hands the model, without a cell', (_, text) => {
+    const check = checkAnswerFor(answerOf({ answer: `Brooklyn. ${text}`, evidence: ['q1'] }), [
+      byZone,
+    ]);
+
+    expect(check.ok).toBe(true);
+  });
+
+  it('the rule constant is bound to its unit: a bare 5, and 5 days (the run minimum with the day unit), still need a cell', () => {
+    const check = checkAnswerFor(
+      answerOf({ answer: 'Brooklyn, by 5 over 5 days.', evidence: ['q1'] }),
+      [byZone],
+    );
+
+    expect(check.ok).toBe(false);
+    expect(hasProblem(problemsOf(check), '"5"')).toBe(true);
+  });
+
+  it('the break cutoff and the completed filter are given in the answer too', () => {
+    const check = checkAnswerFor(
+      answerOf({
+        answer:
+          'Brooklyn, over completed runs with duration_min > 0; gaps over 60 minutes left out.',
+        evidence: ['q1'],
+      }),
+      [byZone],
+    );
+
+    expect(check.ok).toBe(true);
   });
 });
 
@@ -848,7 +1252,16 @@ describe('buildRetryFeedback and renderToolResult', () => {
       note: null,
       countColumn: 'n',
       thinRowPositions: [2],
+      totals: { n_total: 19, groups: 2, thin_groups: 1 },
     });
+  });
+
+  it('renders a non-aggregate result with null totals', () => {
+    const listing = executed('q3', okGuarded([{ run_id: 1 }], null), 'SELECT run_id FROM runs');
+
+    const rendered: unknown = JSON.parse(renderToolResult(listing));
+
+    expect(rendered).toMatchObject({ id: 'q3', countColumn: null, totals: null });
   });
 
   it('renders a failed result as JSON with its id, kind and message', () => {
@@ -1066,7 +1479,7 @@ describe('runTurn', () => {
     expect(outcome.rejectedReplies).toBe(2);
     expect(outcome.rejections[0]?.problems[0]).toMatch(/tool "x" does not exist/);
     expect(outcome.rejections[0]?.reply).toBe('x({})');
-    expect(outcome.rejections[1]?.problems.join(' ')).toContain('trust');
+    expect(outcome.rejections[1]?.problems.join(' ')).toContain('sample');
   });
 
   const SYSTEM = 'You answer the driver from his own data.';
@@ -1186,7 +1599,7 @@ describe('runTurn', () => {
     const answer = answerOf({
       evidence: ['q1', 'q2'],
       ranked: [{ group: 'Brooklyn', n: 17 }],
-      sampleSize: 'the cited runs',
+      sample: { n: 17, unit: 'runs', slice: 'Brooklyn' },
       caveats: ['one week'],
     });
     const replies = [queryReply(ZONE_SQL), queryReply(COUNT_SQL), answerCall(answer)];
@@ -1195,8 +1608,8 @@ describe('runTurn', () => {
     // Act
     const outcome = await runTurn(turn(adapter, { history }));
 
-    // Assert: the outcome
-    expect(outcome.answer).toEqual(answer);
+    // Assert: the outcome carries the answer with its computed word (Brooklyn, 17, is thick)
+    expect(outcome.answer).toEqual({ ...answer, trust: 'solid', thinShare: null });
     expect(outcome.rejectedReplies).toBe(0);
     expect(outcome.queries.map((query) => query.id)).toEqual(['q1', 'q2']);
     expect(outcome.queries.map((query) => query.sql)).toEqual([ZONE_SQL, COUNT_SQL]);
@@ -1272,8 +1685,8 @@ describe('runTurn', () => {
   });
 
   it('refuses an answer given before any query ran, sends the model to query first, then accepts the answer that follows the query', async () => {
-    // Arrange: Q7's shape (answered too-thin on the first call), then the query, then an ungrounded answer
-    const early = answerReply({ trust: 'too-thin', evidence: [] });
+    // Arrange: Q7's shape (answered no call on the first call), then the query, then an ungrounded answer
+    const early = answerReply({ evidence: [] });
     const adapter = new ScriptedAdapter([
       early,
       queryReply(COUNT_SQL),
@@ -1296,7 +1709,7 @@ describe('runTurn', () => {
 
   it('three answers before any query ran exhaust the turn with the no-query problem, every rejection kept', async () => {
     // Arrange
-    const early = answerReply({ trust: 'thin', evidence: [] });
+    const early = answerReply({ evidence: [] });
     const adapter = new ScriptedAdapter([early, early, early]);
 
     // Act
@@ -1314,19 +1727,19 @@ describe('runTurn', () => {
   });
 
   it('the outcome keeps why each rejected reply was sent back, in order (the Q3 shape: a hand count, then the count queried)', async () => {
-    // Arrange: a zone query, an answer stating the thin-zone count it counted itself
-    // (the count the golden data gives, read here so the test states the truth), a
-    // count query, then the same answer citing both
-    const thinCount = db.runQuery(THIN_ZONE_COUNT_SQL);
-    if (!thinCount.ok) throw new Error(thinCount.message);
-    const thinZones = String(thinCount.rows[0]?.['n']);
+    // Arrange: a zone query, an answer stating the single-run-zone count it counted
+    // itself (the count the golden data gives, read here so the test states the
+    // truth), a count query, then the same answer citing both
+    const oneRunCount = db.runQuery(ONE_RUN_ZONE_COUNT_SQL);
+    if (!oneRunCount.ok) throw new Error(oneRunCount.message);
+    const thinZones = String(oneRunCount.rows[0]?.['n']);
     expect(Number(thinZones)).toBeGreaterThan(0);
-    const text = `Brooklyn leads. The other ${thinZones} zones are thin.`;
+    const text = `Brooklyn leads. ${thinZones} zones saw a single run.`;
     const adapter = new ScriptedAdapter([
       'not json',
       queryReply(ZONE_SQL),
       answerReply({ answer: text, evidence: ['q1'] }),
-      queryReply(THIN_ZONE_COUNT_SQL),
+      queryReply(ONE_RUN_ZONE_COUNT_SQL),
       answerReply({ answer: text, evidence: ['q1', 'q2'] }),
     ]);
 
@@ -1401,5 +1814,123 @@ describe('runTurn', () => {
     expect(outcome.rejectedReplies).toBe(1);
     expect(adapter.calls).toHaveLength(4);
     expect(lastText(callMessages(adapter, 3))).toMatch(/budget|2 queries/i);
+  });
+});
+
+describe('the trust line (side findings of the whole-prompt review, 2026-11-08)', () => {
+  it('a sample of one reads in the singular: 1 day, 1 trip, never "1 days" (Q8 of the phase 4 run)', () => {
+    expect(sampleTextOf({ n: 1, unit: 'days', slice: 'started at 2 PM or later' })).toBe(
+      '1 day (started at 2 PM or later)',
+    );
+    expect(sampleTextOf({ n: 1, unit: 'trips', slice: '' })).toBe('1 trip');
+    expect(sampleTextOf({ n: 0, unit: 'days', slice: '' })).toBe('0 days');
+    expect(sampleTextOf({ n: 22, unit: 'days', slice: 'days with online time' })).toBe(
+      '22 days (days with online time)',
+    );
+  });
+
+  it('"$0" is grounded only by a zero cell of a money column: a zero median wait does not carry it (Q18 of the phase 4 run: "The average is $0 in money terms"), a zero tip does', () => {
+    // Arrange: Q18's shape, a wait aggregate whose median is 0 minutes; and a tips cell of 0 cents
+    const waits = executed(
+      'q1',
+      okGuarded([{ time_of_day: 'lunch', n: 57, avg_wait: 4.68, med_wait: 0 }], 'n'),
+    );
+    const tips = executed('q1', okGuarded([{ type: 'Courier', n: 28, tip_cents: 0 }], 'n'));
+    const sample: AnswerSample = { n: 57, unit: 'waits', slice: 'lunch' };
+
+    // Act
+    const nonsense = checkAnswer(
+      answerOf({
+        answer:
+          'The median wait at lunch is 0 minutes. The average is $0 in money terms but 4.68 minutes.',
+        evidence: ['q1'],
+        sample,
+      }),
+      [waits],
+      QUESTION_TEXT,
+    );
+    const zeroTips = checkAnswer(
+      answerOf({
+        answer: 'Courier trips tipped $0 over 28 trips.',
+        evidence: ['q1'],
+        sample: { n: 28, unit: 'trips', slice: 'Courier' },
+      }),
+      [tips],
+      QUESTION_TEXT,
+    );
+
+    // Assert
+    expect(problemsOf(nonsense).join(' ')).toMatch(/"\$0"/);
+    expect(zeroTips.ok).toBe(true);
+  });
+});
+
+describe('review follow-ups of 2026-11-08', () => {
+  it('a zero hour count never grounds "$0" (shift_rain_hours is 0 on every dry shift); a zero total does', () => {
+    // Arrange
+    const dryShift = executed(
+      'q1',
+      okGuarded([{ day: 'Mon', n_days: 4, shift_rain_hours: 0 }], 'n_days'),
+    );
+    const total = executed('q1', okGuarded([{ type: 'Courier', n: 28, total: 0 }], 'n'));
+
+    // Act
+    const rain = checkAnswer(
+      answerOf({
+        answer: 'Promotions added $0 on dry Mondays.',
+        evidence: ['q1'],
+        sample: { n: 4, unit: 'days', slice: 'dry Mondays' },
+      }),
+      [dryShift],
+      QUESTION_TEXT,
+    );
+    const zeroTotal = checkAnswer(
+      answerOf({
+        answer: 'Courier trips paid $0 in all.',
+        evidence: ['q1'],
+        sample: { n: 28, unit: 'trips', slice: 'Courier' },
+      }),
+      [total],
+      QUESTION_TEXT,
+    );
+
+    // Assert
+    expect(problemsOf(rain).join(' ')).toMatch(/"\$0"/);
+    expect(zeroTotal.ok).toBe(true);
+  });
+
+  it('an undeclined answer printed from a listing (no count column) is sent back naming the missing count, not a thin count', () => {
+    // Arrange: a long run listed with no n, its pay printed; the sample from a thick count beside it
+    const listing = executed(
+      'q1',
+      okGuarded([{ run_id: 7, total_cents: 2150 }], null),
+      'SELECT run_id, total_cents FROM runs WHERE miles >= 15',
+    );
+    const count = executed(
+      'q2',
+      okGuarded([{ n: 18 }], 'n'),
+      'SELECT COUNT(*) AS n FROM runs WHERE miles >= 15',
+    );
+
+    // Act
+    const check = checkAnswer(
+      answerOf({
+        answer: 'Your longest run paid $21.50.',
+        evidence: ['q1', 'q2'],
+        sample: { n: 18, unit: 'runs', slice: 'runs of 15 miles or more' },
+      }),
+      [listing, count],
+      QUESTION_TEXT,
+    );
+
+    // Assert
+    const problems = problemsOf(check).join(' ');
+    expect(problems).toMatch(/no count column/);
+    expect(problems).toMatch(/COUNT\(\*\) AS n/);
+    expect(problems).not.toMatch(/every row the answer rests on is thin/);
+  });
+
+  it('every sample unit is a plain plural in s, the premise the singular trust line rests on', () => {
+    for (const unit of SAMPLE_UNITS) expect(`${unit.slice(0, -1)}s`).toBe(unit);
   });
 });

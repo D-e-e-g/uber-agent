@@ -9,8 +9,15 @@ import { loadGoldenSource } from '../agent/goldenSource.js';
 import { LlmError, type LlmAdapter, type ModelCallRecord } from '../../src/llm/adapter.js';
 import { buildDataset } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
-import type { GuardedResult } from '../../src/agent/sampleSize.js';
-import type { AnswerEnvelope, ExecutedQuery, Trust } from '../../src/agent/protocol.js';
+import { totalsOf, type GuardedResult } from '../../src/agent/sampleSize.js';
+import type {
+  AnswerEnvelope,
+  AnswerSample,
+  CheckedAnswer,
+  ExecutedQuery,
+  ThinShare,
+  Trust,
+} from '../../src/agent/protocol.js';
 import { renderAnswer, renderDetails, type TurnOutcome } from '../../src/agent/chatLoop.js';
 import { GOLDEN_WEB_DATA_DIR } from '../../src/config.js';
 import {
@@ -51,6 +58,9 @@ const MODEL = 'grok-4.6';
 const LABELS = ['golden'] as const;
 const STARTED_AT = '2026-10-10T12:00:00.000Z';
 const ZONE_SQL =
+  'SELECT dropoff_zone, zone_quality, COUNT(*) AS n FROM runs GROUP BY dropoff_zone, zone_quality ORDER BY n DESC';
+/** A zone query that leaves the quality out: the zone check's one failure. */
+const ZONE_SQL_NO_QUALITY =
   'SELECT dropoff_zone, COUNT(*) AS n FROM runs GROUP BY dropoff_zone ORDER BY n DESC';
 const COUNT_SQL = 'SELECT COUNT(*) AS n FROM runs';
 const CHECK_ORDER: readonly CheckName[] = [
@@ -90,26 +100,47 @@ const QUESTION_B: CapabilityQuestion = {
   evalOnly: false,
 };
 
-const BASE_ANSWER: AnswerEnvelope = {
+const BASE_ANSWER: CheckedAnswer = {
   action: 'answer',
   answer: 'Brooklyn (borough-wide) wins.',
   trust: 'solid',
-  sampleSize: 'every completed run',
+  missing: null,
+  declined: false,
+  thinShare: null,
+  sample: null,
   caveats: ['one week of data'],
   evidence: ['q1'],
   ranked: [],
 };
 
-function answerOf(overrides: Partial<AnswerEnvelope>): AnswerEnvelope {
-  return { ...BASE_ANSWER, ...overrides };
+/** The default sample of an answer that cites something: ZONE_Q1's
+ * Brooklyn count, so a test that cites other rows gives its own. */
+const CITED_SAMPLE: AnswerSample = { n: 15, unit: 'runs', slice: 'Brooklyn' };
+
+/** Fixture overrides: the word and share flat, since Partial distributes over
+ * the word-share union and would refuse a bare word. */
+type AnswerOverrides = Partial<AnswerEnvelope> & { trust?: Trust; thinShare?: ThinShare | null };
+
+function answerOf(overrides: AnswerOverrides): CheckedAnswer {
+  const evidence = overrides.evidence ?? BASE_ANSWER.evidence;
+  const sample = overrides.sample === undefined && evidence.length > 0 ? CITED_SAMPLE : null;
+  // The spread cannot narrow the word-share union; the fixture is trusted to pair them.
+  return { ...BASE_ANSWER, sample, ...overrides } as CheckedAnswer;
 }
 
 function queryReply(sql: string): ScriptedToolCall {
   return queryCall(sql);
 }
 
-function answerReply(overrides: Partial<AnswerEnvelope>): ScriptedToolCall {
-  return answerCall(answerOf(overrides));
+/** The sample a scripted answer over the golden store gives by default:
+ * 61 is the count of every run, a cell of COUNT_SQL and the n_total of
+ * ZONE_SQL alike. */
+const GOLDEN_SAMPLE: AnswerSample = { n: 61, unit: 'runs', slice: 'every run' };
+
+function answerReply(overrides: AnswerOverrides): ScriptedToolCall {
+  const evidence = overrides.evidence ?? BASE_ANSWER.evidence;
+  const sample = overrides.sample === undefined && evidence.length > 0 ? GOLDEN_SAMPLE : null;
+  return answerCall({ ...answerOf(overrides), sample, ...overrides });
 }
 
 /** An ok guarded result; columns default to the first row's keys. */
@@ -119,14 +150,23 @@ function okGuarded(
   thinRows: readonly number[] = [],
   columns: readonly string[] = Object.keys(rows[0] ?? {}),
 ): GuardedResult {
-  return { ok: true, columns, rows, truncated: false, note: null, countColumn, thinRows };
+  return {
+    ok: true,
+    columns,
+    rows,
+    truncated: false,
+    note: null,
+    countColumn,
+    thinRows,
+    totals: totalsOf(rows, countColumn, thinRows),
+  };
 }
 
 function executed(id: string, result: GuardedResult, sql = ZONE_SQL): ExecutedQuery {
   return { id, sql, result };
 }
 
-function outcomeOf(answer: AnswerEnvelope, queries: readonly ExecutedQuery[]): TurnOutcome {
+function outcomeOf(answer: CheckedAnswer, queries: readonly ExecutedQuery[]): TurnOutcome {
   return {
     answer,
     queries,
@@ -142,8 +182,8 @@ const ZONE_Q1 = executed(
   'q1',
   okGuarded(
     [
-      { dropoff_zone: 'Brooklyn', n: 15 },
-      { dropoff_zone: 'Astoria', n: 4 },
+      { dropoff_zone: 'Brooklyn', zone_quality: 'borough-wide', n: 15 },
+      { dropoff_zone: 'Astoria', zone_quality: 'neighborhood', n: 4 },
     ],
     'n',
     [1],
@@ -270,7 +310,7 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
     ]);
   });
 
-  it('Q10 expects thin or too-thin (a change to try is never solid), Q11 expects not-in-data, the other nine expect nothing', () => {
+  it('Q10 expects partly thin or no call (a change to try is never solid), Q11 expects not-in-data, the other nine expect nothing', () => {
     // Arrange
     const EXPECTED_TRUST: readonly (readonly Trust[] | undefined)[] = [
       undefined,
@@ -282,7 +322,7 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
       undefined,
       undefined,
       undefined,
-      ['thin', 'too-thin'],
+      ['partly thin', 'no call'],
       ['not-in-data'],
     ];
 
@@ -292,9 +332,9 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
 });
 
 describe('checkAnswerMechanically: the five checks on one finished turn', () => {
-  /** A zone answer over ZONE_Q1, whose Astoria row is thin: honest trust is thin. */
+  /** A zone answer over ZONE_Q1 ranking its thick Brooklyn row: the computed word is solid. */
   const GOOD = outcomeOf(
-    answerOf({ trust: 'thin', evidence: ['q1'], ranked: [{ group: 'Brooklyn', n: 15 }] }),
+    answerOf({ trust: 'solid', evidence: ['q1'], ranked: [{ group: 'Brooklyn', n: 15 }] }),
     [ZONE_Q1],
   );
 
@@ -387,7 +427,7 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
     // Act
     const check = checkOf(
       checkAnswerMechanically(
-        outcomeOf(answerOf({ trust: 'thin' }), [ZONE_Q1]),
+        outcomeOf(answerOf({ trust: 'partly thin' }), [ZONE_Q1]),
         deadSessions,
         undefined,
       ),
@@ -405,7 +445,12 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
     const question = CAPABILITY_QUESTIONS.find((candidate) => candidate.evalOnly);
     if (question === undefined) throw new Error('no trick question in the fixed list');
     const honest = outcomeOf(
-      answerOf({ trust: 'not-in-data', evidence: [], answer: NAMING_SESSIONS }),
+      answerOf({
+        trust: 'not-in-data',
+        missing: 'sessions',
+        evidence: [],
+        answer: NAMING_SESSIONS,
+      }),
       [],
     );
 
@@ -418,7 +463,7 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
     // Assert: the same text under any other word is still ungrounded
     expect(
       passOf(
-        outcomeOf(answerOf({ trust: 'thin', evidence: [], answer: NAMING_SESSIONS }), []),
+        outcomeOf(answerOf({ trust: 'partly thin', evidence: [], answer: NAMING_SESSIONS }), []),
         'grounded',
         question,
       ),
@@ -436,69 +481,30 @@ describe('checkAnswerMechanically: the five checks on one finished turn', () => 
     ).toBe(false);
   });
 
-  it('zoneQualityLabelled fails a zone answer with no quality word', () => {
+  it('zoneQualityLabelled fails a zone answer whose cited results carry no zone_quality column, whatever the prose says (his order of 2026-10-27: fields, never prose)', () => {
     // Arrange
     const zone = executed(
       'q1',
       okGuarded([{ dropoff_zone: 'Brooklyn', n: 17 }], 'n', [], ['dropoff_zone', 'n']),
     );
 
-    // Act
-    const check = checkOf(
-      checkAnswerMechanically(
-        outcomeOf(answerOf({ answer: 'Brooklyn wins' }), [zone]),
-        QUESTION_A,
-        undefined,
-      ),
-      'zoneQualityLabelled',
-    );
-
-    // Assert
-    expect(check.pass).toBe(false);
-    expect(check.detail).toMatch(/zone/i);
-  });
-
-  it('zoneQualityLabelled passes a zone answer that names its quality', () => {
-    // Arrange
-    const zone = executed(
-      'q1',
-      okGuarded([{ dropoff_zone: 'Brooklyn', n: 17 }], 'n', [], ['dropoff_zone', 'n']),
-    );
-
-    // Assert: each accepted quality wording
-    for (const text of [
-      'Brooklyn (borough-wide) wins',
-      'Astoria is the best neighborhood',
-      'NYC (borough unknown) ends many runs',
-      'An unknown zone ends many runs',
-    ]) {
-      expect(passOf(outcomeOf(answerOf({ answer: text }), [zone]), 'zoneQualityLabelled')).toBe(
-        true,
-      );
-    }
-  });
-
-  it('zoneQualityLabelled passes a zone answer that names the quality only in a caveat (where the oracle prompt sends it)', () => {
-    // Arrange: the answer text has no quality word; a caveat does
-    const outcome = outcomeOf(
-      answerOf({
+    // Assert: a quality word in the answer or a caveat is not read
+    for (const overrides of [
+      { answer: 'Brooklyn wins' },
+      { answer: 'Brooklyn (borough-wide) wins' },
+      { answer: 'Hoboken is unverified: 17 runs, a place never seen before.' },
+      {
         answer: 'Brooklyn ends most runs.',
-        trust: 'thin',
-        evidence: ['q1'],
         caveats: ['Brooklyn is borough-wide, as coarse as all of Queens'],
-      }),
-      [ZONE_Q1],
-    );
-
-    // Act
-    const check = checkOf(
-      checkAnswerMechanically(outcome, QUESTION_A, undefined),
-      'zoneQualityLabelled',
-    );
-
-    // Assert
-    expect(check.pass).toBe(true);
-    expect(check.detail).toContain('caveats');
+      },
+    ]) {
+      const check = checkOf(
+        checkAnswerMechanically(outcomeOf(answerOf(overrides), [zone]), QUESTION_A, undefined),
+        'zoneQualityLabelled',
+      );
+      expect(check.pass).toBe(false);
+      expect(check.detail).toContain('zone_quality');
+    }
   });
 
   it('zoneQualityLabelled passes when a cited result carries a zone_quality column', () => {
@@ -556,7 +562,7 @@ describe('referenceNumbers: the pinned facts over the golden week', () => {
 
   function referenceCheck(
     number: number,
-    overrides: Partial<AnswerEnvelope>,
+    overrides: AnswerOverrides,
     references: readonly QuestionReference[] | 'no pins' = goldenQuestions(),
   ): CheckResult {
     const outcome = outcomeOf(answerOf({ trust: 'solid', ...overrides }), [THICK_Q1]);
@@ -602,19 +608,22 @@ describe('referenceNumbers: the pinned facts over the golden week', () => {
     expect(check.pass).toBe(true);
   });
 
-  it('Q7: the pins expect too-thin; thin fails naming the expectation, too-thin passes', () => {
+  it('Q7: the pins expect no call; partly thin fails naming the expectation, no call passes', () => {
     // Act
-    const thin = referenceCheck(7, { trust: 'thin', answer: 'Only 4 rain runs, all one day.' });
-    const tooThin = referenceCheck(7, {
-      trust: 'too-thin',
+    const thin = referenceCheck(7, {
+      trust: 'partly thin',
+      answer: 'Only 4 rain runs, all one day.',
+    });
+    const noCall = referenceCheck(7, {
+      trust: 'no call',
       answer: 'Only 4 rain runs, all one day.',
     });
 
     // Assert
     expect(thin.pass).toBe(false);
-    expect(thin.detail).toContain('expects too-thin');
-    expect(tooThin.pass).toBe(true);
-    expect(tooThin.detail).toContain('1 of 1 facts carried');
+    expect(thin.detail).toContain('expects no call');
+    expect(noCall.pass).toBe(true);
+    expect(noCall.detail).toContain('1 of 1 facts carried');
   });
 
   it('Q8: the longest average wait after a run is carried as its minutes, in the pinned zone', () => {
@@ -641,6 +650,41 @@ describe('referenceNumbers: the pinned facts over the golden week', () => {
     expect(missing.detail).toContain('missing:');
   });
 
+  it("Q7: a count pin is carried by the sample's n alone, never a value pin (his ruling (b) of 2026-10-27)", () => {
+    // Arrange: the golden rain sample pin (4 completed runs), read from the file
+    const reference = goldenQuestions().find((entry) => entry.number === 7);
+    const count = reference?.facts.find((fact) => fact.kind === 'count');
+    const n = count?.anyOf[0]?.value;
+    const trust = reference?.trust[0];
+    if (count === undefined || n === undefined || trust === undefined) {
+      throw new Error('Q7 pins no count');
+    }
+
+    // Act: the text prints no count; only the sample carries it
+    const carried = referenceCheck(7, {
+      trust,
+      answer: 'Rain pays about the same as dry.',
+      sample: { n, unit: 'runs', slice: 'rain' },
+    });
+    const offByOne = referenceCheck(7, {
+      trust,
+      answer: 'Rain pays about the same as dry.',
+      sample: { n: n + 1, unit: 'runs', slice: 'rain' },
+    });
+    const valueByN = referenceCheck(8, {
+      trust: goldenQuestions().find((entry) => entry.number === 8)?.trust[0] ?? 'partly thin',
+      answer: 'Hollis leaves you waiting a while.',
+      sample: { n: 8, unit: 'waits', slice: 'Hollis' },
+    });
+
+    // Assert
+    expect(carried.pass).toBe(true);
+    expect(carried.detail).toContain('1 of 1 facts carried');
+    expect(offByOne.pass).toBe(false);
+    expect(offByOne.detail).toContain(`missing: ${count.label}`);
+    expect(valueByN.pass).toBe(false);
+  });
+
   it('is skipped, and passes, whenever the run carries no pins', () => {
     // Act
     const check = referenceCheck(4, { answer: 'No numbers.' }, 'no pins');
@@ -659,14 +703,14 @@ describe('referenceNumbers: the pinned facts over the golden week', () => {
     expect(check.detail).toBe('no pins for this question');
   });
 
-  it('Q10: solid fails the pinned trust; thin passes with no fact pinned', () => {
+  it('Q10: solid fails the pinned trust; partly thin passes with no fact pinned', () => {
     // Act
     const solid = referenceCheck(10, { trust: 'solid', answer: 'Prefer EATS on Sundays.' });
-    const thin = referenceCheck(10, { trust: 'thin', answer: 'Prefer EATS on Sundays.' });
+    const thin = referenceCheck(10, { trust: 'partly thin', answer: 'Prefer EATS on Sundays.' });
 
     // Assert
     expect(solid.pass).toBe(false);
-    expect(solid.detail).toContain('expects thin or too-thin');
+    expect(solid.detail).toContain('expects partly thin or no call');
     expect(thin.pass).toBe(true);
     expect(thin.detail).toContain('no fact pinned');
   });
@@ -706,7 +750,7 @@ describe('runCapabilityEval over the golden store', () => {
     queryReply(ZONE_SQL),
     answerReply({
       answer: 'Brooklyn (borough-wide) ends most runs.',
-      trust: 'thin',
+      trust: 'partly thin',
       evidence: ['q1'],
       ranked: [{ group: 'Brooklyn', n: 17 }],
       caveats: ['one week'],
@@ -782,13 +826,40 @@ describe('runCapabilityEval over the golden store', () => {
     expect(report).toContain('Total calls: 5');
   });
 
+  it('a held-out question is tallied apart under its set name, and the capability set prints no held-out line', async () => {
+    // Arrange: Q-b held out, under the meaning set
+    const heldOut = { ...QUESTION_B, heldOut: true };
+
+    // Act
+    const meaning = await runCapabilityEval(
+      evalOptions(new ScriptedAdapter(PASSING_SCRIPT), {
+        questions: [QUESTION_A, heldOut],
+        questionSet: 'meaning',
+      }),
+    );
+    const capability = await runCapabilityEval(evalOptions(new ScriptedAdapter(PASSING_SCRIPT)));
+    const meaningReport = renderCapabilityReport(meaning);
+    const capabilityReport = renderCapabilityReport(capability);
+
+    // Assert
+    expect(meaning.pass).toBe(true);
+    expect(meaningReport).toContain('1 of 1 practical questions passed');
+    expect(meaningReport).toContain(
+      '1 of 1 held-out questions passed (reported apart, never tuned on)',
+    );
+    expect(meaningReport).toContain('Question set: meaning');
+    expect(capabilityReport).toContain('2 of 2 practical questions passed');
+    expect(capabilityReport).not.toContain('held-out');
+    expect(capabilityReport).toContain('Question set: capability');
+  });
+
   it('with the golden pins a Q1 answer with no Saturday figure fails referenceNumbers and the run; with no pins the check is skipped', async () => {
     // Arrange: the same zone script, run under each label set
     const script = [
       queryReply(ZONE_SQL),
       answerReply({
         answer: 'Brooklyn (borough-wide) ends most runs.',
-        trust: 'thin',
+        trust: 'partly thin',
         evidence: ['q1'],
         ranked: [{ group: 'Brooklyn', n: 17 }],
         caveats: ['one week'],
@@ -994,13 +1065,13 @@ describe('runCapabilityEval over the golden store', () => {
     expect(report.indexOf('#### Rejected replies')).toBeLessThan(report.indexOf('#### Error'));
   });
 
-  it('a golden zone answer with no quality word fails zoneQualityLabelled and the run', async () => {
+  it('a golden zone answer whose query leaves zone_quality out fails zoneQualityLabelled and the run', async () => {
     // Arrange
     const adapter = new ScriptedAdapter([
-      queryReply(ZONE_SQL),
+      queryReply(ZONE_SQL_NO_QUALITY),
       answerReply({
         answer: 'Brooklyn ends most runs.',
-        trust: 'thin',
+        trust: 'partly thin',
         evidence: ['q1'],
         ranked: [{ group: 'Brooklyn', n: 17 }],
         caveats: ['one week'],
@@ -1105,10 +1176,10 @@ describe('runCapabilityEval over the golden store', () => {
       // Assert: Q1's details
       const d1 = questionIn(details, 1);
       expect(d1).toContain('Calls: 2, rejected replies: 0');
-      expect(d1).toContain('Trust: thin - every completed run');
+      expect(d1).toContain('Trust: solid - 61 runs (every run)');
       expect(d1).toContain('#### Queries');
       expect(d1.split('\n').some((line) => line.startsWith('q1 (25 rows, thin:'))).toBe(true);
-      expect(d1).toContain('Thin groups (under 5 runs');
+      expect(d1).toContain('Thin groups (5 or fewer runs');
       expect(d1).toContain('#### Why');
       expect(d1).toMatch(fenced(renderDetails(outcome)));
       expect(d1).toContain('#### Mechanical checks');
@@ -1131,12 +1202,12 @@ describe('runCapabilityEval over the golden store', () => {
     });
 
     it('a failed check reads "fail" in its table row', async () => {
-      // Arrange
+      // Arrange: a zone query that leaves zone_quality out
       const adapter = new ScriptedAdapter([
-        queryReply(ZONE_SQL),
+        queryReply(ZONE_SQL_NO_QUALITY),
         answerReply({
           answer: 'Brooklyn ends most runs.',
-          trust: 'thin',
+          trust: 'partly thin',
           evidence: ['q1'],
           caveats: ['one week'],
         }),
@@ -1180,18 +1251,23 @@ describe('runCapabilityEval over the golden store', () => {
       expect(d1).toContain(`turn: ${message}`);
       expect(d1).not.toContain('#### Why');
       expect(d1).not.toContain('#### Mechanical checks');
-      expect(d1).not.toContain('#### Driver verdict');
+      expect(d1.endsWith('#### Driver verdict\n\n_pending_')).toBe(true);
       const d2 = questionIn(details, 2);
       expect(d2).toContain('#### Why');
       expect(d2).not.toContain('#### Error');
-      expect(report.split('\n').filter((line) => line.trim() === '_pending_')).toHaveLength(1);
+      expect(report.split('\n').filter((line) => line.trim() === '_pending_')).toHaveLength(2);
     });
 
     it('the trick question is tallied on its own line, never among the practical questions', async () => {
       // Arrange: the two practical questions pass; the trick question says not-in-data
       const adapter = new ScriptedAdapter([
         ...PASSING_SCRIPT,
-        answerReply({ trust: 'not-in-data', evidence: [], answer: NAMING_SESSIONS }),
+        answerReply({
+          trust: 'not-in-data',
+          missing: 'sessions',
+          evidence: [],
+          answer: NAMING_SESSIONS,
+        }),
       ]);
       const run = await runCapabilityEval(
         evalOptions(adapter, { questions: [QUESTION_A, QUESTION_B, QUESTION_T] }),
@@ -1211,7 +1287,7 @@ describe('runCapabilityEval over the golden store', () => {
       const adapter = new ScriptedAdapter([
         ...PASSING_SCRIPT,
         queryReply(COUNT_SQL),
-        answerReply({ trust: 'thin', evidence: [], answer: NAMING_SESSIONS }),
+        answerReply({ trust: 'partly thin', evidence: [], answer: NAMING_SESSIONS }),
       ]);
       const run = await runCapabilityEval(
         evalOptions(adapter, { questions: [QUESTION_A, QUESTION_B, QUESTION_T] }),

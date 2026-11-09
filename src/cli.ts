@@ -2,8 +2,15 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runChatCommand, type DataDirArg } from './agent/chatCommand.js';
 import { runCapabilityCommand } from './eval/capabilityCommand.js';
-import { CAPABILITY_QUESTIONS } from './eval/capability.js';
+import {
+  DEFAULT_QUESTION_SET,
+  isQuestionSetName,
+  QUESTION_SET_NAMES,
+  questionSetOf,
+  type QuestionSetName,
+} from './eval/questionSets.js';
 import { pinReferences } from './eval/pinReferences.js';
+import { tallyVerdictsCommand } from './eval/verdictsCommand.js';
 import { loadScreenshots, resolveCaptureTarget } from './captures.js';
 import {
   GOLDEN_CACHE_DIR,
@@ -153,8 +160,9 @@ const USAGE = [
   '       node dist/cli.js ingest-web <captures-web/week-dir> [--data <data-dir>]',
   '       node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]',
   '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data; type why after an answer, exit to quit)',
-  '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>] [--question <n>]...   (same --data default as chat; --question runs only those questions)',
-  '       node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/references.json, the reference pins derived from that data)',
+  '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>] [--set capability|meaning] [--question <n>]...   (same --data default as chat; --set picks the question set, capability by default; --question runs only those questions of it)',
+  '       node dist/cli.js pin-references [--data <data-dir>] [--set capability|meaning]   (writes <data-dir>/references.json, or references-meaning.json for the meaning set: the reference pins derived from that data)',
+  '       node dist/cli.js tally-verdicts <transcript.md> <verdicts.json>   (writes his verdicts into the transcript and prints how often the checks agreed with him)',
   '     fallback path (screenshots):',
   '       node dist/cli.js ingest <captures-dir> [--data <data-dir>] [--cache <cache-dir>]',
   '       node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]',
@@ -174,6 +182,7 @@ const KNOWN_COMMANDS = [
   'chat',
   'eval-capability',
   'pin-references',
+  'tally-verdicts',
 ] as const;
 type KnownCommand = (typeof KNOWN_COMMANDS)[number];
 
@@ -193,7 +202,8 @@ export type ParsedArgs =
   | { command: 'show-cache'; capturesDir: string; cacheDir: string }
   | { command: 'extract'; targets: readonly string[]; cacheDir: string }
   | { command: 'fetch-weather'; dataDir: string; range: WeatherDateRange | null }
-  | { command: 'pin-references'; dataDir: string }
+  | { command: 'pin-references'; dataDir: string; set: QuestionSetName }
+  | { command: 'tally-verdicts'; transcriptPath: string; verdictsPath: string }
   | { command: 'capture-week'; weekStart: string; outDir: string }
   | { command: 'ingest-web'; capturesDir: string; dataDir: string }
   | {
@@ -208,6 +218,7 @@ export type ParsedArgs =
       command: 'eval-capability';
       dataDirs: readonly DataDirArg[];
       reportPath: string;
+      set: QuestionSetName;
       questionNumbers: readonly number[];
     };
 
@@ -270,24 +281,36 @@ function parseChatArgs(rest: readonly string[]): ParsedArgs {
   return { command: 'chat', dataDirs: dataDirsOf(pairs.get('--data') ?? []) };
 }
 
-/** A --question value: the number of one of the fixed questions. */
-function questionNumberOf(value: string): number {
-  const known = CAPABILITY_QUESTIONS.map((question) => question.number);
+/** A --question value: the number of one of the set's fixed questions. */
+function questionNumberOf(value: string, set: QuestionSetName): number {
+  const known = questionSetOf(set).questions.map((question) => question.number);
   const range = `${String(known[0])}-${String(known.at(-1))}`;
   if (!/^\d+$/.test(value) || !known.includes(Number(value))) {
-    throw new Error(`--question ${value}: no such question (${range})`);
+    throw new Error(`--question ${value}: no such question in the ${set} set (${range})`);
   }
   return Number(value);
 }
 
-/** eval-capability accepts repeated --data, one --report and repeated
- * --question (a subset of the fixed questions, to prove one fix on the
- * question it is for with the fewest paid calls). */
+/** The one --set value, the capability set when none is named. */
+function questionSetNameOf(values: readonly string[] | undefined): QuestionSetName {
+  if (values === undefined) return DEFAULT_QUESTION_SET;
+  const [value] = values;
+  if (values.length !== 1 || value === undefined) throw new Error(USAGE);
+  if (!isQuestionSetName(value)) {
+    throw new Error(`--set ${value}: no such question set (${QUESTION_SET_NAMES.join(', ')})`);
+  }
+  return value;
+}
+
+/** eval-capability accepts repeated --data, one --report, one --set and
+ * repeated --question (a subset of the set's fixed questions, to prove one
+ * fix on the question it is for with the fewest paid calls). */
 function parseEvalCapabilityArgs(rest: readonly string[]): ParsedArgs {
-  const pairs = pairsOf(rest, ['--data', '--report', '--question']);
+  const pairs = pairsOf(rest, ['--data', '--report', '--set', '--question']);
   const reports = pairs.get('--report') ?? [];
   if (reports.length > 1) throw new Error(USAGE);
   const [report] = reports;
+  const set = questionSetNameOf(pairs.get('--set'));
   const reportPath = report === undefined ? DEFAULT_CAPABILITY_REPORT : path.resolve(report);
   // The transcript holds the driver's real numbers: never inside the repo.
   // Anchored on the working directory like every other dir default here;
@@ -301,7 +324,8 @@ function parseEvalCapabilityArgs(rest: readonly string[]): ParsedArgs {
     command: 'eval-capability',
     dataDirs: dataDirsOf(pairs.get('--data') ?? []),
     reportPath,
-    questionNumbers: (pairs.get('--question') ?? []).map(questionNumberOf),
+    set,
+    questionNumbers: (pairs.get('--question') ?? []).map((value) => questionNumberOf(value, set)),
   };
 }
 
@@ -390,12 +414,36 @@ function parseFetchWeatherArgs(scanned: ScannedFlags): ParsedArgs {
   };
 }
 
-/** pin-references takes --data alone. */
-function parsePinReferencesArgs(scanned: ScannedFlags): ParsedArgs {
-  const { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly } = scanned;
-  if (positional.length > 0 || cacheDirFlag !== null || cacheOnly) throw new Error(USAGE);
-  if (fromFlag !== null || toFlag !== null) throw new Error(USAGE);
-  return { command: 'pin-references', dataDir: dataDirFlag ?? path.resolve('data') };
+/** pin-references takes --data and --set alone. */
+function parsePinReferencesArgs(rest: readonly string[]): ParsedArgs {
+  const pairs = pairsOf(rest, ['--data', '--set']);
+  const dataDirs = pairs.get('--data') ?? [];
+  if (dataDirs.length > 1) throw new Error(USAGE);
+  const [dataDir] = dataDirs;
+  return {
+    command: 'pin-references',
+    dataDir: dataDir === undefined ? path.resolve('data') : path.resolve(dataDir),
+    set: questionSetNameOf(pairs.get('--set')),
+  };
+}
+
+/** tally-verdicts takes exactly two positionals: the transcript, then the
+ * verdicts file. */
+function parseTallyVerdictsArgs(rest: readonly string[]): ParsedArgs {
+  const [transcriptPath, verdictsPath, ...extra] = rest;
+  if (
+    transcriptPath === undefined ||
+    verdictsPath === undefined ||
+    extra.length > 0 ||
+    rest.some((value) => value.startsWith('--'))
+  ) {
+    throw new Error(USAGE);
+  }
+  return {
+    command: 'tally-verdicts',
+    transcriptPath: path.resolve(transcriptPath),
+    verdictsPath: path.resolve(verdictsPath),
+  };
 }
 
 /** set-day-minutes takes exactly three positionals and --data; every value
@@ -462,10 +510,11 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   if (command === 'chat') return parseChatArgs(rest);
   if (command === 'eval-capability') return parseEvalCapabilityArgs(rest);
   if (command === 'capture-week') return parseCaptureWeekArgs(rest);
+  if (command === 'pin-references') return parsePinReferencesArgs(rest);
+  if (command === 'tally-verdicts') return parseTallyVerdictsArgs(rest);
   const scanned = scanFlags(rest);
   const { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly } = scanned;
   if (command === 'fetch-weather') return parseFetchWeatherArgs(scanned);
-  if (command === 'pin-references') return parsePinReferencesArgs(scanned);
   if (command === 'set-day-minutes') return parseSetDayMinutesArgs(scanned);
   if (command === 'ingest-web') return parseIngestWebArgs(scanned);
   if (fromFlag !== null || toFlag !== null) throw new Error(USAGE);
@@ -547,6 +596,7 @@ async function main(argv: readonly string[]): Promise<number> {
       const pass = await runCapabilityCommand({
         dataDirs: args.dataDirs,
         reportPath: args.reportPath,
+        set: args.set,
         questionNumbers: args.questionNumbers,
         adapter: createAdapter(LLM_MODEL, process.env),
         model: LLM_MODEL,
@@ -580,7 +630,12 @@ async function main(argv: readonly string[]): Promise<number> {
       return 0;
     }
     if (args.command === 'pin-references') {
-      const result = await pinReferences({ dataDir: args.dataDir });
+      const result = await pinReferences({ dataDir: args.dataDir, set: args.set });
+      console.log(result.report);
+      return 0;
+    }
+    if (args.command === 'tally-verdicts') {
+      const result = await tallyVerdictsCommand(args);
       console.log(result.report);
       return 0;
     }

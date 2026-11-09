@@ -91,8 +91,8 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
   The model writes one SQL query at a time against a read-only
   in-memory database; the harness runs it, marks thin groups, and prints
   each answer the way an oracle would: one to three plain sentences, then
-  its trust line (`solid`, `thin`, `too-thin` or `not-in-data`, with the
-  sample size). Type `why` to see what the last answer rests on: its
+  its trust line (`solid`, `partly thin: N of M`, `no call` or
+  `not-in-data`, naming what the answer did, with the sample size). Type `why` to see what the last answer rests on: its
   caveats, the queries it cited with the guard's verdicts, and anything it
   ranked. `exit` or end of input ends the session. Nothing is remembered
   across sessions.

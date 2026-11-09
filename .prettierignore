@@ -4,3 +4,4 @@
 
 # Machine-written reference pins (pin-references); JSON.stringify layout, not prettier's
 **/references.json
+**/references-meaning.json

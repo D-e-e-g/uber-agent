@@ -10,15 +10,17 @@ import {
 import {
   guardSampleSize,
   isAggregateQuery,
-  MIN_DAYS_PER_SLICE,
-  MIN_RUNS_PER_SLICE,
+  THIN_LIMITS,
+  isThinCount,
+  totalsOf,
   type GuardedResult,
 } from '../../src/agent/sampleSize.js';
 
 // The sample-size guard (M4 Task 6, plan D5): the model proposes, the harness
 // decides. An aggregate query must carry its own count - `n` (runs) or
-// `n_days` (days) - or it is refused back to the model. A group under the
-// minimum (5 runs, 3 days) is thin: it may be reported, never ranked, and the
+// `n_days` (days) - or it is refused back to the model. A group at or under
+// the limit (5 runs, 3 days; thin = n <= limit, one shape everywhere, his
+// ruling of 2026-10-27) is thin: it may be reported, never ranked, and the
 // result says so.
 
 const GROUP_BY_ZONE_SQL =
@@ -45,11 +47,11 @@ function passed(result: GuardedResult): GuardedOk {
   return result;
 }
 
-/** Row indices whose count column is below the minimum. */
-function thinIndicesOf(rows: readonly QueryRow[], column: string, min: number): number[] {
+/** Row indices whose count column is at or under the limit. */
+function thinIndicesOf(rows: readonly QueryRow[], column: string, limit: number): number[] {
   return rows.flatMap((row, index) => {
     const count = row[column];
-    return typeof count === 'number' && count >= min ? [] : [index];
+    return typeof count === 'number' && count > limit ? [] : [index];
   });
 }
 
@@ -104,8 +106,21 @@ describe('thin groups', () => {
   const sql =
     'SELECT dropoff_zone, COUNT(*) AS n, AVG(total_cents) AS avg_cents FROM runs GROUP BY dropoff_zone';
 
-  it('unit: a group below the minimum is marked thin and the result carries the no-ranking note', () => {
-    // Arrange: 5 equals the minimum, so it is not thin; a NULL count is thin
+  it('unit: isThinCount is the one thin test: at or under the limit is thin, one over is thick, a non-integer is thin', () => {
+    // Assert
+    expect(THIN_LIMITS).toEqual({ runs: 5, days: 3 });
+    expect(isThinCount(5, 'runs')).toBe(true);
+    expect(isThinCount(6, 'runs')).toBe(false);
+    expect(isThinCount(3, 'days')).toBe(true);
+    expect(isThinCount(4, 'days')).toBe(false);
+    expect(isThinCount(0, 'runs')).toBe(true);
+    expect(isThinCount(5.5, 'runs')).toBe(true);
+    expect(isThinCount(null, 'runs')).toBe(true);
+    expect(isThinCount('12', 'runs')).toBe(true);
+  });
+
+  it('unit: a group at or under the limit is marked thin and the result carries the no-ranking note', () => {
+    // Arrange: 5 is the limit, so it is thin (his ruling: 5 trips is thin); a NULL count is thin
     const rows: QueryRow[] = [
       { dropoff_zone: 'Brooklyn', n: 17 },
       { dropoff_zone: 'Astoria', n: 5 },
@@ -118,12 +133,11 @@ describe('thin groups', () => {
     const guarded = passed(guardSampleSize(sql, okResult(rows)));
 
     // Assert
-    expect(MIN_RUNS_PER_SLICE).toBe(5);
     expect(guarded.countColumn).toBe('n');
-    expect(guarded.thinRows).toStrictEqual([2, 3, 4]);
+    expect(guarded.thinRows).toStrictEqual([1, 2, 3, 4]);
     expect(guarded.rows).toStrictEqual(rows);
     expect(guarded.note).toMatch(/thin/i);
-    expect(guarded.note).toMatch(/5/);
+    expect(guarded.note).toContain('5 or fewer runs');
     expect(guarded.note).toMatch(/report/i);
     expect(guarded.note).toMatch(/rank/i);
   });
@@ -140,7 +154,7 @@ describe('thin groups', () => {
         sql,
         okResult([
           { dropoff_zone: 'Brooklyn', n: 17 },
-          { dropoff_zone: 'Astoria', n: 5 },
+          { dropoff_zone: 'Astoria', n: 6 },
         ]),
       ),
     );
@@ -150,11 +164,12 @@ describe('thin groups', () => {
     expect(guarded.note).toBeNull();
   });
 
-  it('unit: n_days takes the day minimum', () => {
+  it('unit: n_days takes the day limit: 3 days is thin, 4 is thick', () => {
     // Arrange
     const daySql = 'SELECT day_of_week, COUNT(*) AS n_days FROM days GROUP BY day_of_week';
     const rows: QueryRow[] = [
-      { day_of_week: 'Fri', n_days: 3 },
+      { day_of_week: 'Fri', n_days: 4 },
+      { day_of_week: 'Tue', n_days: 3 },
       { day_of_week: 'Sat', n_days: 2 },
     ];
 
@@ -162,24 +177,26 @@ describe('thin groups', () => {
     const guarded = passed(guardSampleSize(daySql, okResult(rows)));
 
     // Assert
-    expect(MIN_DAYS_PER_SLICE).toBe(3);
     expect(guarded.countColumn).toBe('n_days');
-    expect(guarded.thinRows).toStrictEqual([1]);
+    expect(guarded.thinRows).toStrictEqual([1, 2]);
     expect(guarded.note).toMatch(/thin/i);
-    expect(guarded.note).toMatch(/3/);
+    expect(guarded.note).toContain('3 or fewer days');
   });
 
-  it('unit: when both n and n_days are present, n decides', () => {
+  it('unit: when both n and n_days are present, n stays the count column and the row is thin when either is (rain on one day)', () => {
     const guarded = passed(
       guardSampleSize(
         'SELECT day_of_week, COUNT(*) AS n, COUNT(DISTINCT earnings_date) AS n_days FROM runs GROUP BY day_of_week',
-        okResult([{ day_of_week: 'Fri', n: 10, n_days: 1 }]),
+        okResult([
+          { day_of_week: 'Fri', n: 10, n_days: 1 },
+          { day_of_week: 'Sat', n: 10, n_days: 4 },
+        ]),
       ),
     );
 
     expect(guarded.countColumn).toBe('n');
-    expect(guarded.thinRows).toStrictEqual([]);
-    expect(guarded.note).toBeNull();
+    expect(guarded.thinRows).toStrictEqual([0]);
+    expect(guarded.note).toContain('5 or fewer runs or 3 or fewer days');
   });
 
   it('unit: the truncation note survives beside the no-ranking note', () => {
@@ -202,6 +219,103 @@ describe('thin groups', () => {
   });
 });
 
+describe('totals: the whole behind the groups, as cells (diagnosis step 4)', () => {
+  const sql =
+    'SELECT dropoff_zone, COUNT(*) AS n, AVG(total_cents) AS avg_cents FROM runs GROUP BY dropoff_zone';
+
+  it('unit: an aggregate result carries the sum of its counts, its group count and its thin-group count', () => {
+    // Arrange: 17 + 5 + 4 + 1 runs over four groups, three of them thin (5 is thin)
+    const rows: QueryRow[] = [
+      { dropoff_zone: 'Brooklyn', n: 17 },
+      { dropoff_zone: 'Astoria', n: 5 },
+      { dropoff_zone: 'Harlem', n: 4 },
+      { dropoff_zone: 'Midtown', n: 1 },
+    ];
+
+    // Act
+    const guarded = passed(guardSampleSize(sql, okResult(rows)));
+
+    // Assert
+    expect(guarded.totals).toStrictEqual({ n_total: 27, groups: 4, thin_groups: 3 });
+  });
+
+  it('unit: a count that is not a number adds nothing to n_total but is a group, and a thin one', () => {
+    const guarded = passed(
+      guardSampleSize(
+        sql,
+        okResult([
+          { dropoff_zone: 'Brooklyn', n: 17 },
+          { dropoff_zone: 'Queens', n: null },
+        ]),
+      ),
+    );
+
+    expect(guarded.totals).toStrictEqual({ n_total: 17, groups: 2, thin_groups: 1 });
+  });
+
+  it('unit: n_days totals the same way', () => {
+    const guarded = passed(
+      guardSampleSize(
+        'SELECT day_of_week, COUNT(*) AS n_days FROM days GROUP BY day_of_week',
+        okResult([
+          { day_of_week: 'Mon', n_days: 3 },
+          { day_of_week: 'Tue', n_days: 1 },
+        ]),
+      ),
+    );
+
+    expect(guarded.totals).toStrictEqual({ n_total: 4, groups: 2, thin_groups: 2 });
+  });
+
+  it('unit: an aggregate that matched no row totals to zero everywhere', () => {
+    const guarded = passed(guardSampleSize(sql, okResult([], false, null, ['dropoff_zone', 'n'])));
+
+    expect(guarded.totals).toStrictEqual({ n_total: 0, groups: 0, thin_groups: 0 });
+  });
+
+  it('unit: a truncated result carries no totals: its rows are not the whole', () => {
+    const guarded = passed(
+      guardSampleSize(sql, okResult([{ dropoff_zone: 'Brooklyn', n: 17 }], true, QUERY_NOTE)),
+    );
+
+    expect(guarded.totals).toBeNull();
+    expect(guarded.note).toContain(QUERY_NOTE);
+  });
+
+  it('unit: a row-level listing counted by COUNT(*) OVER () carries no totals: the same n on every row', () => {
+    const guarded = passed(
+      guardSampleSize(
+        'SELECT run_id, total_cents, COUNT(*) OVER () AS n FROM runs WHERE miles >= 15',
+        okResult([
+          { run_id: 1, total_cents: 2500, n: 3 },
+          { run_id: 2, total_cents: 3100, n: 3 },
+          { run_id: 3, total_cents: 2800, n: 3 },
+        ]),
+      ),
+    );
+
+    expect(guarded.countColumn).toBe('n');
+    expect(guarded.totals).toBeNull();
+  });
+
+  it('unit: a non-aggregate result has no totals', () => {
+    const guarded = passed(
+      guardSampleSize('SELECT run_id FROM runs', okResult([{ run_id: 1 }, { run_id: 2 }])),
+    );
+
+    expect(guarded.totals).toBeNull();
+  });
+
+  it('unit: totalsOf is the one computation, exported for fixtures: null without a count column', () => {
+    expect(totalsOf([{ run_id: 1 }], null, [])).toBeNull();
+    expect(totalsOf([{ n: 2 }, { n: 3 }], 'n', [0, 1])).toStrictEqual({
+      n_total: 5,
+      groups: 2,
+      thin_groups: 2,
+    });
+  });
+});
+
 describe('pass-through', () => {
   it('unit: a non-aggregate query passes through untouched', () => {
     // Arrange
@@ -219,6 +333,7 @@ describe('pass-through', () => {
     // Assert
     expect(guarded.countColumn).toBeNull();
     expect(guarded.thinRows).toStrictEqual([]);
+    expect(guarded.totals).toBeNull();
     expect(guarded.rows).toStrictEqual(rows);
     expect(guarded.truncated).toBe(false);
     expect(guarded.note).toBeNull();
@@ -280,12 +395,12 @@ describe('golden: the guard over real queries', () => {
     expect(thinRows).not.toContain(brooklyn);
     expect(thinRows).not.toContain(unknownZone);
     expect(thinRows.length).toBeGreaterThan(0);
-    expect(thinRows).toStrictEqual(thinIndicesOf(rows, 'n', MIN_RUNS_PER_SLICE));
-    // Only Brooklyn (17), the unknown zone (10), and Astoria (5) reach the minimum
+    expect(thinRows).toStrictEqual(thinIndicesOf(rows, 'n', THIN_LIMITS.runs));
+    // Only Brooklyn (17) and the unknown zone (10) are over the limit; Astoria (5) is thin
     const notThin = rows
       .filter((_, index) => !thinRows.includes(index))
       .map((row) => row.dropoff_zone);
-    expect(notThin).toStrictEqual(['Brooklyn', null, 'Astoria']);
+    expect(notThin).toStrictEqual(['Brooklyn', null]);
     expect(guarded.note).toMatch(/thin/i);
     expect(guarded.note).toMatch(/rank/i);
   });

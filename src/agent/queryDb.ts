@@ -1,5 +1,6 @@
 import { constants, DatabaseSync, type SQLOutputValue } from 'node:sqlite';
 import type { Dataset } from './dataset.js';
+import { MEANING_VIEWS, viewDdlOf } from './meaning.js';
 import {
   DAYS_TABLE,
   RUNS_TABLE,
@@ -10,10 +11,12 @@ import {
 } from './tables.js';
 
 // The read-only query database: the dataset's rows in an in-memory SQLite the
-// model may only read. The only module that imports node:sqlite.
+// model may only read, plus the meaning layer's views (meaning.ts), created
+// after the rows are loaded and before the lock. The only module that
+// imports node:sqlite.
 //
 // Enforcement (model proposes, harness decides)
-// - authorizer allow-list: after the rows are loaded, every statement is
+// - authorizer allow-list: after the rows and views are in, every statement is
 //   authorized action by action; SELECT, READ, FUNCTION and RECURSIVE pass,
 //   everything else (writes, DDL, ATTACH, every PRAGMA - including the one
 //   that would switch query_only back off) is refused at prepare time.
@@ -211,6 +214,7 @@ export function openQueryDb(dataset: Dataset): QueryDb {
     db.exec(ddlOf(table));
     loadTable(db, table, rows);
   }
+  for (const view of MEANING_VIEWS) db.exec(viewDdlOf(view));
   lockReadOnly(db);
   return {
     runQuery: (sql) => runQueryOn(db, sql),

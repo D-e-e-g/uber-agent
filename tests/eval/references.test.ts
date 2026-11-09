@@ -90,7 +90,7 @@ describe('golden-web/references.json: the committed pins verified against the go
     expect(referenceOf(committed, 2)?.facts[0]?.label).toContain('the 18-20 window');
     expect(referenceOf(committed, 3)?.facts[0]?.label).toContain('Brooklyn (borough-wide)');
     expect(referenceOf(committed, 7)?.facts[0]?.anyOf[0]?.value).toBe(4);
-    expect(referenceOf(committed, 7)?.trust).toEqual(['too-thin']);
+    expect(referenceOf(committed, 7)?.trust).toEqual(['no call']);
   });
 
   it('every label states its pinned values as the driver reads them: cents as dollars, a share as a percent, a count as is', () => {

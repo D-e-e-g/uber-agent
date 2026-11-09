@@ -474,6 +474,23 @@ describe('extractAndShow', () => {
   });
 });
 
+describe('parseArgs: tally-verdicts', () => {
+  it('takes the transcript then the verdicts file, both resolved, and nothing else', () => {
+    // Act
+    const parsed = parseArgs(['tally-verdicts', 'reports/run.md', 'reports/run.verdicts.json']);
+
+    // Assert
+    expect(parsed).toEqual({
+      command: 'tally-verdicts',
+      transcriptPath: path.resolve('reports/run.md'),
+      verdictsPath: path.resolve('reports/run.verdicts.json'),
+    });
+    expect(() => parseArgs(['tally-verdicts', 'reports/run.md'])).toThrow(/usage/i);
+    expect(() => parseArgs(['tally-verdicts', 'a.md', 'b.json', 'c'])).toThrow(/usage/i);
+    expect(() => parseArgs(['tally-verdicts', 'a.md', '--data', 'b'])).toThrow(/usage/i);
+  });
+});
+
 describe('parseArgs: pin-references', () => {
   it('takes --data alone and defaults it to ./data', () => {
     // Act
@@ -481,13 +498,33 @@ describe('parseArgs: pin-references', () => {
     const named = parseArgs(['pin-references', '--data', 'data-snapshots/2026-10-16']);
 
     // Assert
-    expect(defaulted).toEqual({ command: 'pin-references', dataDir: path.resolve('data') });
+    expect(defaulted).toEqual({
+      command: 'pin-references',
+      dataDir: path.resolve('data'),
+      set: 'capability',
+    });
     expect(named).toEqual({
       command: 'pin-references',
       dataDir: path.resolve('data-snapshots/2026-10-16'),
+      set: 'capability',
     });
     expect(() => parseArgs(['pin-references', 'extra'])).toThrow(/usage/i);
     expect(() => parseArgs(['pin-references', '--cache', '/tmp/c'])).toThrow(/usage/i);
+    expect(() => parseArgs(['pin-references', '--data', 'a', '--data', 'b'])).toThrow(/usage/i);
+  });
+
+  it('takes --set meaning for the meaning set, and refuses a set it does not know by name', () => {
+    expect(parseArgs(['pin-references', '--set', 'meaning'])).toEqual({
+      command: 'pin-references',
+      dataDir: path.resolve('data'),
+      set: 'meaning',
+    });
+    expect(() => parseArgs(['pin-references', '--set', 'held-out'])).toThrow(
+      /--set held-out: no such question set \(capability, meaning\)/,
+    );
+    expect(() => parseArgs(['pin-references', '--set', 'meaning', '--set', 'meaning'])).toThrow(
+      /usage/i,
+    );
   });
 });
 
@@ -538,6 +575,20 @@ describe('parseArgs: eval-capability', () => {
     expect(() =>
       parseArgs(['eval-capability', '--report', '/tmp/a.md', '--report', '/tmp/b.md']),
     ).toThrow(/usage/);
+  });
+
+  it('runs the capability set by default and the meaning set on --set meaning; --question is read against the chosen set', () => {
+    const defaulted = parseArgs(['eval-capability']);
+    const meaning = parseArgs(['eval-capability', '--set', 'meaning', '--question', '18']);
+
+    expect(defaulted).toMatchObject({ set: 'capability', questionNumbers: [] });
+    expect(meaning).toMatchObject({ set: 'meaning', questionNumbers: [18] });
+    expect(() => parseArgs(['eval-capability', '--question', '18'])).toThrow(
+      /--question 18: no such question in the capability set \(1-11\)/,
+    );
+    expect(() => parseArgs(['eval-capability', '--set', 'regression'])).toThrow(
+      /no such question set/,
+    );
   });
 });
 

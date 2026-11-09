@@ -21,8 +21,9 @@ import {
   queryToolOf,
   readToolCall,
   renderToolResult,
+  renderTrustLines,
   stripControlCharacters,
-  type AnswerEnvelope,
+  type CheckedAnswer,
   type ExecutedQuery,
 } from './protocol.js';
 import { MAX_RESULT_ROWS, type QueryDb } from './queryDb.js';
@@ -78,7 +79,11 @@ import { guardSampleSize } from './sampleSize.js';
 // - ungrounded line: the line an answer citing no query is printed under -
 //   except a not-in-data answer, the one honest ungrounded answer
 //   (protocol's isUngrounded).
-// - trust line: `Trust: <word> - <sampleSize>`, right after the answer text.
+// - trust line: `Trust: <word> - <n> <unit> (<slice>)` (the word with its
+//   share under partly thin: `partly thin: 1 of 3`), or `- nothing
+//   cited` for a null sample, rendered by code from the computed word and
+//   the sample fields, right after the answer text, then `Not in the data:
+//   <measurement>` when the answer names one.
 //   The answer and its trust line are all the chat prints for a turn (the
 //   oracle shape, M5 Task 13).
 // - details: what the answer rests on - caveats, the evidence footer with
@@ -127,7 +132,8 @@ export interface RecordedModelCall {
 }
 
 export interface TurnOutcome {
-  readonly answer: AnswerEnvelope;
+  /** The answer with the trust word the harness computed for it. */
+  readonly answer: CheckedAnswer;
   readonly queries: readonly ExecutedQuery[];
   readonly rejectedReplies: number;
   /** The rejections in order, one per rejected reply. */
@@ -238,7 +244,7 @@ export class TurnError extends Error {
 
 /** What the harness decided about one reply. */
 type Verdict =
-  | { readonly kind: 'answer'; readonly answer: AnswerEnvelope }
+  | { readonly kind: 'answer'; readonly answer: CheckedAnswer }
   | { readonly kind: 'executed'; readonly query: ExecutedQuery }
   | { readonly kind: 'rejected'; readonly problems: readonly string[] };
 
@@ -336,7 +342,7 @@ function judgeCall(call: ToolCall, state: TurnState, options: TurnOptions): Verd
   if (read.action === 'answer') {
     const check = checkAnswer(read.answer, state.queries, options.question);
     return check.ok
-      ? { kind: 'answer', answer: read.answer }
+      ? { kind: 'answer', answer: check.answer }
       : { kind: 'rejected', problems: check.problems };
   }
   const maxQueries = maxQueriesOf(options);
@@ -518,7 +524,7 @@ export function renderAnswer(outcome: TurnOutcome): string {
   return [
     ...(isUngrounded(answer) ? [UNGROUNDED_LINE] : []),
     stripControlCharacters(answer.answer, true),
-    `Trust: ${answer.trust} - ${stripControlCharacters(answer.sampleSize)}`,
+    ...renderTrustLines(answer),
   ].join('\n');
 }
 
@@ -549,10 +555,9 @@ export function renderDetails(outcome: TurnOutcome): string {
 export function carryForward(question: string, outcome: TurnOutcome): readonly AdapterMessage[] {
   const { answer } = outcome;
   const citedSql = citedQueriesOf(outcome).map((query) => `${query.id}: ${oneLine(query.sql)}`);
-  const prose = [
-    stripControlCharacters(answer.answer, true),
-    `Trust: ${answer.trust} - ${stripControlCharacters(answer.sampleSize)}`,
-  ].join('\n');
+  const prose = [stripControlCharacters(answer.answer, true), ...renderTrustLines(answer)].join(
+    '\n',
+  );
   const text = citedSql.length === 0 ? prose : `${prose}\n\n${citedSql.join('\n')}`;
   return [
     { role: 'user', text: question },

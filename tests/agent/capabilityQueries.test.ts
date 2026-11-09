@@ -10,8 +10,8 @@ import {
 } from '../../src/eval/references.js';
 import {
   guardSampleSize,
-  MIN_DAYS_PER_SLICE,
-  MIN_RUNS_PER_SLICE,
+  THIN_LIMITS,
+  isThinCount,
   type GuardedResult,
 } from '../../src/agent/sampleSize.js';
 
@@ -157,13 +157,13 @@ describe('capability questions over the golden read model', () => {
     expect(days.rows.at(-1)).toMatchObject({ day_of_week: 'Sat', dead_min: 12, n_days: 1 });
     expect(days.thinRows).toStrictEqual(days.rows.map((_, index) => index));
     // Assert: the weakest hour (5 AM, one run: 857 cents / 38 min = 1353 c/hr)
-    // is thin; only hours 0, 20, and 21 reach 5 completed runs
+    // is thin; only hours 20 and 21 pass 5 completed runs (hour 0 sits on 5, thin)
     expect(hours.countColumn).toBe('n');
     expect(hours.rows[0]).toMatchObject({ start_hour: 5, n: 1 });
     expect(hours.rows[0]?.active_cents_per_hr).toBeCloseTo(1353.16, 2);
-    const thick = hours.rows.filter((row) => Number(row.n) >= MIN_RUNS_PER_SLICE);
+    const thick = hours.rows.filter((row) => !isThinCount(Number(row.n), 'runs'));
     expect(thick.map((row) => Number(row.start_hour)).sort((a, b) => a - b)).toStrictEqual([
-      0, 20, 21,
+      20, 21,
     ]);
     expect(hours.thinRows).toHaveLength(hours.rows.length - thick.length);
     expect(hours.note).toMatch(NO_RANKING);
@@ -233,7 +233,7 @@ describe('capability questions over the golden read model', () => {
     expect(result.rows[0]).toMatchObject({ pay_band: '$10-19.99', mile_band: '3-7.99 mi', n: 16 });
     expect(result.rows[0]?.cents_per_mile).toBeCloseTo(308.75, 2);
     expect(result.rows[0]?.active_cents_per_hr).toBeCloseTo(2473.82, 2);
-    const thick = result.rows.filter((row) => Number(row.n) >= MIN_RUNS_PER_SLICE);
+    const thick = result.rows.filter((row) => !isThinCount(Number(row.n), 'runs'));
     expect(thick.map((row) => `${String(row.pay_band)} x ${String(row.mile_band)}`)).toStrictEqual([
       '$10-19.99 x 3-7.99 mi',
       '$20-29.99 x 8+ mi',
@@ -297,7 +297,7 @@ describe('capability questions over the golden read model', () => {
     expect(dry.shift_cents_per_hr).toBeCloseTo(2587.46, 2);
     expect(shifts.rows.find((row) => row.shift_weather === 'unknown')).toBeUndefined();
     expect(shifts.thinRows).toStrictEqual([shifts.rows.indexOf(rainyShift)]);
-    expect(Number(rainyShift.n_days)).toBeLessThan(MIN_DAYS_PER_SLICE);
+    expect(isThinCount(Number(rainyShift.n_days), 'days')).toBe(true);
     // Assert: the blocker itself - all four rain runs fall on ONE earnings day,
     // so no same-day/time/zone comparison exists yet
     expect(rainy.rows[0]).toMatchObject({ n_rainy_days: 1, n: 4 });
@@ -451,7 +451,7 @@ describe('capability questions over the golden read model', () => {
     expect(result.note).toMatch(NO_RANKING);
   });
 
-  it('Q10: a change to try carries evidence for and against it - "prefer EATS" has thick support on three weekdays only, "avoid Shop and pay" has no thick day at all', () => {
+  it('Q10: a change to try carries evidence for and against it - "prefer EATS" has thick support on Sunday only (Fri and Wed sit on 5, thin), "avoid Shop and pay" has no thick day at all', () => {
     // Arrange: the slice a falsifiable change is tried on next week, type by
     // weekday, with its size and rate so thick and thin support are visible
     const sql = `
@@ -463,14 +463,12 @@ describe('capability questions over the golden read model', () => {
     // Act
     const result = guarded(sql);
 
-    // Assert: the thick slices are EATS on Sun (8), Fri (5), and Wed (5); every
-    // Shop and pay weekday is thin (Thu's 4 is its largest), so the change stays
-    // a candidate with the evidence against it named, never a ranking
+    // Assert: the one thick slice is EATS on Sun (8); Fri and Wed sit on 5, thin
+    // by his ruling; every Shop and pay weekday is thin (Thu's 4 is its largest),
+    // so the change stays a candidate with the evidence against it named, never a ranking
     const thick = result.rows.filter((_, index) => !result.thinRows.includes(index));
     expect(thick.map((row) => [row.type, row.day_of_week, row.n])).toStrictEqual([
       ['EATS Delivery', 'Sun', 8],
-      ['EATS Delivery', 'Fri', 5],
-      ['EATS Delivery', 'Wed', 5],
     ]);
     const shopAndPay = result.rows.filter((row) => row.type === 'Shop and pay');
     expect(shopAndPay.length).toBeGreaterThan(0);
@@ -479,7 +477,7 @@ describe('capability questions over the golden read model', () => {
     );
     expect(Math.max(...shopAndPay.map((row) => Number(row.n)))).toBe(4);
     expect(result.note).toMatch(NO_RANKING);
-    expect(result.note).toContain(String(MIN_RUNS_PER_SLICE));
+    expect(result.note).toContain(`${String(THIN_LIMITS.runs)} or fewer runs`);
     expect(result.rows.reduce((sum, row) => sum + Number(row.n), 0)).toBe(28 + 16);
   });
 });

@@ -10,8 +10,15 @@ import {
 import { LlmError, type AdapterMessage, type LlmAdapter } from '../../src/llm/adapter.js';
 import { buildDataset, type Dataset, type DatasetSource } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb, type QueryRow } from '../../src/agent/queryDb.js';
-import type { GuardedResult } from '../../src/agent/sampleSize.js';
-import type { AnswerEnvelope, ExecutedQuery } from '../../src/agent/protocol.js';
+import { totalsOf, type GuardedResult } from '../../src/agent/sampleSize.js';
+import type {
+  AnswerEnvelope,
+  AnswerSample,
+  CheckedAnswer,
+  ExecutedQuery,
+  ThinShare,
+  Trust,
+} from '../../src/agent/protocol.js';
 import {
   carryForward,
   renderAnswer,
@@ -42,35 +49,57 @@ const ZONE_SQL =
   'SELECT dropoff_zone, COUNT(*) AS n FROM runs GROUP BY dropoff_zone ORDER BY n DESC';
 const COUNT_SQL = 'SELECT COUNT(*) AS n FROM runs';
 
-const BASE_ANSWER: AnswerEnvelope = {
+const BASE_ANSWER: CheckedAnswer = {
   action: 'answer',
   answer: 'Brooklyn is where most runs end.',
   trust: 'solid',
-  sampleSize: 'every completed run',
+  missing: null,
+  declined: false,
+  thinShare: null,
+  sample: null,
   caveats: ['most zones are thin'],
   evidence: [],
   ranked: [],
 };
 
-function answerOf(overrides: Partial<AnswerEnvelope>): AnswerEnvelope {
-  return { ...BASE_ANSWER, ...overrides };
+/** The default sample of an answer that cites something: the Zone 1 count
+ * the fixtures' zone results carry. */
+const CITED_SAMPLE: AnswerSample = { n: 10, unit: 'runs', slice: 'Zone 1' };
+
+/** Fixture overrides: the word and share flat, since Partial distributes over
+ * the word-share union and would refuse a bare word. */
+type AnswerOverrides = Partial<AnswerEnvelope> & { trust?: Trust; thinShare?: ThinShare | null };
+
+function answerOf(overrides: AnswerOverrides): CheckedAnswer {
+  const evidence = overrides.evidence ?? BASE_ANSWER.evidence;
+  const sample = overrides.sample === undefined && evidence.length > 0 ? CITED_SAMPLE : null;
+  // The spread cannot narrow the word-share union; the fixture is trusted to pair them.
+  return { ...BASE_ANSWER, sample, ...overrides } as CheckedAnswer;
 }
 
 function queryReply(sql: string): ScriptedToolCall {
   return queryCall(sql);
 }
 
-function answerReply(overrides: Partial<AnswerEnvelope>): ScriptedToolCall {
-  return answerCall(answerOf(overrides));
+/** The sample a scripted answer over the golden store gives by default:
+ * 61 is the count of every run, a cell of COUNT_SQL and the n_total of
+ * ZONE_SQL alike. */
+const GOLDEN_SAMPLE: AnswerSample = { n: 61, unit: 'runs', slice: 'every run' };
+
+function answerReply(overrides: AnswerOverrides): ScriptedToolCall {
+  const evidence = overrides.evidence ?? BASE_ANSWER.evidence;
+  const sample = overrides.sample === undefined && evidence.length > 0 ? GOLDEN_SAMPLE : null;
+  return answerCall({ ...answerOf(overrides), sample, ...overrides });
 }
 
 /** The one answer a turn accepts before any query ran: not-in-data, the
  * measurement named, nothing cited (every other first-call answer is
  * refused and sent to query first). */
-function answerFromNothing(overrides: Partial<AnswerEnvelope> = {}): ScriptedToolCall {
+function answerFromNothing(overrides: AnswerOverrides = {}): ScriptedToolCall {
   return answerReply({
     trust: 'not-in-data',
-    sampleSize: 'no rows: never captured',
+    missing: 'sessions',
+    sample: null,
     evidence: [],
     ...overrides,
   });
@@ -131,10 +160,11 @@ function okGuarded(
     note: truncated ? 'Showing the first 50 rows of more.' : null,
     countColumn,
     thinRows,
+    totals: totalsOf(rows, countColumn, thinRows),
   };
 }
 
-function outcomeOf(answer: AnswerEnvelope, queries: readonly ExecutedQuery[]): TurnOutcome {
+function outcomeOf(answer: CheckedAnswer, queries: readonly ExecutedQuery[]): TurnOutcome {
   return {
     answer,
     queries,
@@ -175,8 +205,8 @@ describe('runChat over the golden store', () => {
   }
 
   it('a scripted two-query turn over the golden store prints the answer with its evidence footer and thin-slice caveat', async () => {
-    // Arrange: in golden, 25 dropoff-zone groups; rows 1-3 (Brooklyn 17,
-    // NULL 10, Astoria 5) are thick, rows 4-25 are thin
+    // Arrange: in golden, 25 dropoff-zone groups; rows 1-2 (Brooklyn 17,
+    // NULL 10) are thick, rows 3-25 (Astoria 5 first) are thin
     const adapter = new ScriptedAdapter([
       queryReply(ZONE_SQL),
       queryReply(COUNT_SQL),
@@ -199,7 +229,7 @@ describe('runChat over the golden store', () => {
     expect(nonBlankLinesOf(output)).toEqual([
       'BANNER',
       '> Brooklyn is where most runs end.',
-      'Trust: solid - every completed run',
+      'Trust: solid - 61 runs (every run)',
       '> ',
     ]);
     expect(output).not.toContain('Caveats:');
@@ -223,13 +253,13 @@ describe('runChat over the golden store', () => {
     // Assert: `why` cost no call; the details print after the second prompt
     expect(adapter.calls).toHaveLength(4);
     const lines = linesOf(output);
-    const trustAt = lines.findIndex((line) => line === 'Trust: solid - every completed run');
+    const trustAt = lines.findIndex((line) => line === 'Trust: solid - 61 runs (every run)');
     expect(trustAt).toBeGreaterThan(-1);
     const details = lines.slice(trustAt + 1);
     expect(details[0]).toBe('> Caveats:');
     expect(details).toContain('- most zones are thin');
     expect(details).toContain('Evidence:');
-    expect(details).toContain(`q1 (25 rows, thin: ${positions(4, 25)}): ${ZONE_SQL}`);
+    expect(details).toContain(`q1 (25 rows, thin: ${positions(3, 25)}): ${ZONE_SQL}`);
     expect(details).toContain(`q2 (1 row): ${COUNT_SQL}`);
     expect(details).toContain('Ranked:');
     expect(details).toContain('- Brooklyn (n 17)');
@@ -300,7 +330,7 @@ describe('runChat over the golden store', () => {
     const lines = linesOf(output);
     const bannerLine = lines.findIndex((line) => line.endsWith(UNGROUNDED_LINE));
     expect(lines[bannerLine + 1]).toBe('Brooklyn is where most runs end.');
-    expect(lines[bannerLine + 2]).toBe('Trust: solid - every completed run');
+    expect(lines[bannerLine + 2]).toBe('Trust: no call - nothing cited');
     expect(lines[bannerLine + 3]).toBe('> ');
     expect(output).not.toMatch(/^q\d+ /m);
     expect(output).not.toContain('Evidence:');
@@ -469,25 +499,42 @@ describe('renderAnswer', () => {
     expect(nonBlankLinesOf(rendered)).toContain('[31mred[0m answer');
   });
 
-  it('prints the answer text and the trust line with the sample size, and nothing else', () => {
-    // Arrange
+  it('prints the answer text and the trust line with the thin share and the sample size, and nothing else', () => {
+    // Arrange: a cautious call off two zones, one of them thin
     const outcome = outcomeOf(
       answerOf({
         answer: 'Zone 1 leads.',
-        trust: 'thin',
-        sampleSize: '60 runs',
+        trust: 'partly thin',
+        thinShare: { thin: 1, of: 2 },
+        sample: { n: 10, unit: 'runs', slice: 'Zone 1' },
         caveats: ['one week', 'zones are coarse'],
         evidence: ['q1'],
         ranked: [{ group: 'Zone 1', n: 10 }],
       }),
-      [{ id: 'q1', sql: ZONE_SQL, result: okGuarded([{ dropoff_zone: 'Zone 1', n: 10 }], 'n') }],
+      [
+        {
+          id: 'q1',
+          sql: ZONE_SQL,
+          result: okGuarded(
+            [
+              { dropoff_zone: 'Zone 1', n: 10 },
+              { dropoff_zone: 'Zone 2', n: 3 },
+            ],
+            'n',
+            [1],
+          ),
+        },
+      ],
     );
 
     // Act
     const rendered = renderAnswer(outcome);
 
     // Assert
-    expect(nonBlankLinesOf(rendered)).toEqual(['Zone 1 leads.', 'Trust: thin - 60 runs']);
+    expect(nonBlankLinesOf(rendered)).toEqual([
+      'Zone 1 leads.',
+      'Trust: partly thin: 1 of 2 - 10 runs (Zone 1)',
+    ]);
   });
 
   it('keeps the newlines of a multi-paragraph answer', () => {
@@ -502,19 +549,20 @@ describe('renderAnswer', () => {
     expect(nonBlankLinesOf(rendered)).toEqual([
       'Line one.',
       'Line two.',
-      'Trust: solid - every completed run',
+      'Trust: solid - 10 runs (Zone 1)',
     ]);
   });
 
   it('opens an answer with no evidence with the UNGROUNDED line, then the answer text and the trust line', () => {
     // Act
-    const rendered = renderAnswer(outcomeOf(answerOf({ evidence: [] }), []));
+    // Act: nothing cited computes no call
+    const rendered = renderAnswer(outcomeOf(answerOf({ trust: 'no call', evidence: [] }), []));
 
     // Assert
     expect(nonBlankLinesOf(rendered)).toEqual([
       UNGROUNDED_LINE,
       'Brooklyn is where most runs end.',
-      'Trust: solid - every completed run',
+      'Trust: no call - nothing cited',
     ]);
     expect(rendered).not.toContain('Caveats');
     expect(rendered).not.toContain('Evidence');
@@ -522,8 +570,8 @@ describe('renderAnswer', () => {
 
   it('unit: a not-in-data answer with no evidence is the one honest ungrounded answer and gets no UNGROUNDED line; a thin one still does', () => {
     // Arrange
-    const notInData = answerOf({ trust: 'not-in-data', sampleSize: 'no rows', evidence: [] });
-    const thin = answerOf({ trust: 'thin', evidence: [] });
+    const notInData = answerOf({ trust: 'not-in-data', missing: 'sessions', evidence: [] });
+    const thin = answerOf({ trust: 'partly thin', evidence: [] });
 
     // Act
     const renderedNotInData = renderAnswer(outcomeOf(notInData, []));
@@ -532,7 +580,8 @@ describe('renderAnswer', () => {
     // Assert: not-in-data opens on the answer text, no banner anywhere
     expect(nonBlankLinesOf(renderedNotInData)).toEqual([
       'Brooklyn is where most runs end.',
-      'Trust: not-in-data - no rows',
+      'Trust: not-in-data - nothing cited',
+      'Not in the data: session boundaries within a day',
     ]);
     expect(renderedNotInData).not.toContain('UNGROUNDED');
 
@@ -570,8 +619,8 @@ describe('renderDetails', () => {
     const outcome = outcomeOf(
       answerOf({
         answer: 'Zone 1 leads.',
-        trust: 'thin',
-        sampleSize: '60 runs',
+        trust: 'partly thin',
+        sample: { n: 10, unit: 'runs', slice: 'Zone 1' },
         caveats: ['one week', 'zones are coarse'],
         evidence: ['q1', 'q2'],
         ranked: [{ group: null, n: 10 }],
@@ -657,7 +706,7 @@ describe('carryForward', () => {
     expect(carried[1]?.role).toBe('assistant');
     const text = carried[1]?.text ?? '';
     const [prose = '', ...queryLines] = text.split('\n\n');
-    expect(prose.split('\n')).toEqual([answer.answer, `Trust: solid - ${answer.sampleSize}`]);
+    expect(prose.split('\n')).toEqual([answer.answer, 'Trust: solid - 10 runs (Zone 1)']);
     expect(queryLines.join('\n\n').split('\n')).toEqual([`q1: ${ZONE_SQL}`]);
     expect(text).not.toContain('{');
     expect(text).not.toContain('"rows"');
@@ -701,6 +750,7 @@ describe('buildBanner', () => {
       'Weeks: 1',
       'Zones: 24 distinct; 10 runs with no dropoff zone (the app printed Unknown, or the address could not be read)',
       'Unreadable dropoff addresses: 0 (not Unknown, yet no zone read: an address shape the reader has not seen)',
+      'Unverified dropoff zones: 0 (a locality never seen before, reported but never recommended; add it to KNOWN_NEIGHBORHOODS once checked)',
       'Weather: 0 runs without weather',
     ]);
   });
@@ -717,6 +767,7 @@ describe('buildBanner', () => {
       'Weeks: 0',
       'Zones: 0 distinct; 0 runs with no dropoff zone (the app printed Unknown, or the address could not be read)',
       'Unreadable dropoff addresses: 0 (not Unknown, yet no zone read: an address shape the reader has not seen)',
+      'Unverified dropoff zones: 0 (a locality never seen before, reported but never recommended; add it to KNOWN_NEIGHBORHOODS once checked)',
       'Weather: 0 runs without weather',
     ]);
   });

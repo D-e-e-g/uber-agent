@@ -1,16 +1,17 @@
 {
   "schemaVersion": 1,
-  "pinnedAt": "2026-10-16T17:56:59.179Z",
+  "pinnedAt": "2026-11-08T02:59:31.870Z",
   "questions": [
     {
       "number": 1,
       "trust": [
-        "thin",
-        "too-thin"
+        "partly thin",
+        "no call"
       ],
       "facts": [
         {
           "label": "Sat's real shift $/hr ($41.98/hr, or its $284.08 total)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(total_cents) * 60.0 / SUM(online_min) AS shift_cents_per_hr FROM days WHERE online_min > 0 AND day_of_week = 'Sat'",
@@ -32,11 +33,12 @@
       "number": 2,
       "trust": [
         "solid",
-        "thin"
+        "partly thin"
       ],
       "facts": [
         {
           "label": "the 18-20 window active $/hr ($34.92/hr)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr, COUNT(*) AS n FROM runs WHERE status = 'completed' AND duration_min > 0 AND start_hour BETWEEN 18 AND 20",
@@ -51,12 +53,13 @@
     {
       "number": 3,
       "trust": [
-        "thin",
-        "too-thin"
+        "partly thin",
+        "no call"
       ],
       "facts": [
         {
           "label": "Brooklyn (borough-wide) active $/hr ($32.79/hr)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr, COUNT(*) AS n FROM runs WHERE status = 'completed' AND duration_min > 0 AND dropoff_zone = 'Brooklyn'",
@@ -72,11 +75,12 @@
       "number": 4,
       "trust": [
         "solid",
-        "thin"
+        "partly thin"
       ],
       "facts": [
         {
           "label": "EATS Delivery active $/hr ($33.74/hr)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr, COUNT(*) AS n FROM runs WHERE status = 'completed' AND duration_min > 0 AND type = 'EATS Delivery'",
@@ -88,6 +92,7 @@
         },
         {
           "label": "Shop and pay active $/hr ($24.28/hr)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr, COUNT(*) AS n FROM runs WHERE status = 'completed' AND duration_min > 0 AND type = 'Shop and pay'",
@@ -103,11 +108,12 @@
       "number": 5,
       "trust": [
         "solid",
-        "thin"
+        "partly thin"
       ],
       "facts": [
         {
           "label": "the under-$10 band active $/hr ($16.92/hr)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr, COUNT(*) AS n FROM runs WHERE status = 'completed' AND duration_min > 0 AND total_cents < 1000",
@@ -122,12 +128,13 @@
     {
       "number": 6,
       "trust": [
-        "solid",
-        "thin"
+        "partly thin",
+        "no call"
       ],
       "facts": [
         {
           "label": "the 15-and-up mile band active $/hr ($29.03/hr)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr, COUNT(*) AS n FROM runs WHERE status = 'completed' AND duration_min > 0 AND miles >= 15",
@@ -142,11 +149,12 @@
     {
       "number": 7,
       "trust": [
-        "too-thin"
+        "no call"
       ],
       "facts": [
         {
           "label": "the rain sample: 4 completed runs",
+          "kind": "count",
           "anyOf": [
             {
               "sql": "SELECT COUNT(*) AS n, COUNT(DISTINCT earnings_date) AS n_days FROM runs WHERE status = 'completed' AND duration_min > 0 AND rain_class = 'rain'",
@@ -161,12 +169,13 @@
     {
       "number": 8,
       "trust": [
-        "thin",
-        "too-thin"
+        "partly thin",
+        "no call"
       ],
       "facts": [
         {
           "label": "Brooklyn (borough-wide) average wait after a run (11.4 minutes)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT AVG(MAX(gap_to_next_min, 0)) AS wait_min FROM runs WHERE status = 'completed' AND duration_min > 0 AND gap_to_next_min IS NOT NULL AND gap_to_next_min <= 60 AND dropoff_zone = 'Brooklyn'",
@@ -182,11 +191,12 @@
       "number": 9,
       "trust": [
         "solid",
-        "thin"
+        "partly thin"
       ],
       "facts": [
         {
           "label": "tipped runs active $/hr ($31.70/hr)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr, COUNT(*) AS n FROM runs WHERE status = 'completed' AND duration_min > 0 AND tip_cents > 0",
@@ -198,6 +208,7 @@
         },
         {
           "label": "untipped runs active $/hr ($25.47/hr)",
+          "kind": "value",
           "anyOf": [
             {
               "sql": "SELECT SUM(total_cents) * 60.0 / SUM(duration_min) AS active_cents_per_hr, COUNT(*) AS n FROM runs WHERE status = 'completed' AND duration_min > 0 AND tip_cents = 0",
@@ -212,8 +223,8 @@
     {
       "number": 10,
       "trust": [
-        "thin",
-        "too-thin"
+        "partly thin",
+        "no call"
       ],
       "facts": []
     },

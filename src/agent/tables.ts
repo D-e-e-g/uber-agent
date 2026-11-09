@@ -75,7 +75,7 @@ export const RUNS_TABLE: TableSpec<RunRow> = {
       'locality where the run ended, read from dropoff_address; NULL when it could not be read',
     ),
     zone_quality: text(
-      'how fine dropoff_zone is: neighborhood, borough-wide (e.g. all of Brooklyn), or ambiguous (NYC, borough unknown); NULL exactly when dropoff_zone is NULL',
+      'how fine dropoff_zone is: neighborhood, borough-wide (e.g. all of Brooklyn), ambiguous (NYC, borough unknown), or unverified (a locality never seen before: reported, never recommended); NULL exactly when dropoff_zone is NULL',
     ),
     pickup_zone: text(
       'locality of the pickup address in merchant; NULL when merchant is a store name',
@@ -146,10 +146,10 @@ const SCHEMA_RULES = [
   'Money is in integer cents in every *_cents column.',
   'Not known is NULL in every column (an unreadable zone, missing weather, the last run of a day): test it with IS NULL / IS NOT NULL, because = and != never match NULL, so a != filter neither matches nor counts the unknown rows.',
   'gap_to_next_min is negative when the next offer was accepted before this run ended (stacked offers); dead time between runs is MAX(gap_to_next_min, 0), never the raw sum.',
-  `Two readings of that gap, never mixed: the dead time after a run is ${WAIT_MIN_SQL} over every run with a next run (what a trip type or a mileage band leaves behind it); the wait after a run (how long a dropoff left him waiting for the next offer) is ${WAIT_MIN_SQL} over the rows WHERE ${WAIT_ROWS_SQL} only: a NULL gap is the day's last run (the end of the shift, never a wait) and a gap over ${String(BREAK_GAP_MIN)} minutes is a break between stints, not a wait; both are left out and their count is stated, never averaged in.`,
+  `The wait after a run, which is also his dead time or downtime after a trip (what a dropoff, a trip type or a mileage band leaves behind it), is one reading, the waits view: ${WAIT_MIN_SQL} over the completed runs WHERE ${WAIT_ROWS_SQL}. A NULL gap is the day's last run (the end of the shift, never a wait) and a gap over ${String(BREAK_GAP_MIN)} minutes is a break between stints, not a wait; both are left out and their count is stated, never averaged in.`,
   'Keep queries bounded: no unbounded recursive CTE and no many-way cross join; a query that never finishes cannot be interrupted.',
   'String literals take single quotes (\'EATS Delivery\'); double quotes name a column, so "evening" is an unknown column, not a label.',
-  `Every aggregate or GROUP BY query returns its sample size: COUNT(*) AS ${RUN_COUNT_COLUMN} per group (runs) or COUNT(*) AS ${DAY_COUNT_COLUMN} (days); a row-level listing that uses an aggregate or window adds COUNT(*) OVER () AS ${RUN_COUNT_COLUMN}; the tool reads any MAX( or MIN( as an aggregate, the two-argument scalar form included, so a listing using MAX(gap_to_next_min, 0) needs it too. Groups under the minimum are reported, never ranked.`,
+  `Every aggregate or GROUP BY query returns its sample size: COUNT(*) AS ${RUN_COUNT_COLUMN} per group (runs) or COUNT(*) AS ${DAY_COUNT_COLUMN} (days); a row-level listing that uses an aggregate or window adds COUNT(*) OVER () AS ${RUN_COUNT_COLUMN}; the tool reads any MAX( or MIN( as an aggregate, the two-argument scalar form included, so a listing using MAX(gap_to_next_min, 0) needs it too. Groups at or under the thin limit (the sample-size rule states it; a row with both counts is thin when either is) are reported, never ranked. Every aggregate result comes back with its totals (n_total, groups, thin_groups), cells you may state as they are.`,
 ];
 
 export function columnNamesOf(table: TableSpec<unknown>): readonly string[] {
