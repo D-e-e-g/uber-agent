@@ -67,7 +67,12 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
   earnings, day rows derived from the rows with the typed minutes, and the
   same reconcile gate as the screenshot path: the week's money must equal
   the statement to the cent or nothing is written (re-pull after the tips
-  settle). Lands in `./data` by default.
+  settle). Two cases the site serves oddly land with a note in the report. A
+  paid Quest is its own `Promotion` group on the statement and two rows in
+  the feed (a marker and a payout): it is counted once, as other earnings. A
+  bundled run that took on more orders after its feed row was written is
+  taken whole from its trip card (money, duration, distance), because the
+  row still shows the first order alone. Lands in `./data` by default.
 - `fetch-weather`: hourly weather from the Open-Meteo archive for the days in
   the store, written to `weather.csv` beside the other CSVs.
 - `pin-references`: derives one data dir's reference pins from its own read

@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { SYNTHETIC_DAY, writeSyntheticWeek } from './web/syntheticWeek.js';
+import {
+  SYNTHETIC_DAY,
+  SYNTHETIC_QUEST_MARKER_UUID,
+  writeSyntheticWeek,
+} from './web/syntheticWeek.js';
 
 // The one E2E that runs the shipped artifact exactly the way the driver does:
 // `node dist/cli.js <command>` as a real subprocess - real argv, real exit
@@ -526,6 +530,7 @@ describe('ingest-web command', () => {
     '',
   ].join('\n');
   const STORE_FILES = ['days.csv', 'runs.csv', 'weeks.csv'] as const;
+  const PAID_QUEST = { cents: 1500, hasPayoutRow: true } as const;
 
   async function webDataDir(): Promise<string> {
     return mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-web-data-'));
@@ -613,6 +618,53 @@ describe('ingest-web command', () => {
     expect(result.stdout).toContain(
       '  The statement and the rows disagree - re-pull the week after the tips settle.',
     );
+    expect(result.stdout).not.toContain('CSVs updated');
+    expect(await readdir(dataDir)).toStrictEqual(['minutes.csv']);
+  });
+
+  it('lands a paid Quest once: the statement prints it as a Promotion, the feed as a marker and a payout, and the gate passes', async () => {
+    // Arrange - a $15.00 Quest on top of the $5.00 earnings guarantee.
+    const { capturesDir } = await writeSyntheticWeek({ quest: PAID_QUEST });
+    const dataDir = await webDataDir();
+    await typeMinutes(dataDir);
+
+    // Act
+    const result = await runCli(['ingest-web', capturesDir, '--data', dataDir], keylessEnv());
+
+    // Assert - other earnings 5.00 + 15.00, counted once; total 42.22 + 15.00.
+    expect(result.stderr).toBe('');
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('Week 2026-06-01 to 2026-06-08: $57.22.');
+    expect(result.stdout).toContain(
+      `  ${SYNTHETIC_QUEST_MARKER_UUID}: a QUEST row carrying $15.00 is not counted, a Quest's pay is its own MISC row`,
+    );
+    expect(result.stdout).toContain('All reconciliation checksums passed. CSVs updated.');
+    const stored = await storeFiles(dataDir);
+    expect(stored['runs.csv']).toBe(EXPECTED_RUNS_CSV);
+    expect(stored['days.csv']).toContain('2026-06-02,Tue,190,165,3,2,30.72,20.0,6.5,57.22');
+    expect(stored['weeks.csv']).toContain(
+      '2026-06-01,2026-06-08,190,165,3,30.72,20.0,6.5,57.22,10',
+    );
+  });
+
+  it('refuses a week whose Quest has no payout row: other earnings short by its cents, the hint not blaming tips, nothing written', async () => {
+    // Arrange - the statement holds the $15.00; the feed served the marker alone.
+    const { capturesDir } = await writeSyntheticWeek({
+      quest: { ...PAID_QUEST, hasPayoutRow: false },
+    });
+    const dataDir = await webDataDir();
+    await typeMinutes(dataDir);
+
+    // Act
+    const result = await runCli(['ingest-web', capturesDir, '--data', dataDir], keylessEnv());
+
+    // Assert
+    expect(result.code).toBe(1);
+    expect(result.stdout).toContain('RECONCILE GATE FAILED - nothing was written:');
+    expect(result.stdout).toContain('vs week other earnings');
+    expect(result.stdout).toContain(`${SYNTHETIC_QUEST_MARKER_UUID}: a QUEST row carrying $15.00`);
+    expect(result.stdout).toContain('money that is not a tip');
+    expect(result.stdout).not.toContain('after the tips settle');
     expect(result.stdout).not.toContain('CSVs updated');
     expect(await readdir(dataDir)).toStrictEqual(['minutes.csv']);
   });

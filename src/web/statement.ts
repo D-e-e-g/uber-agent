@@ -15,9 +15,12 @@ import type { NormalizedOtherEarning, NormalizedRun } from './normalize.js';
 // The weekly statement -> the week's money, and the day rows the web path
 // derives. Uber serves the statement as a PDF (base64 inside getStatementPDF;
 // Task 4 found getStatementNeptune unusable), so its text is read with
-// pdfjs-dist and the four anchor lines of "Breakdown of Your earnings" give
-// the week's net fare, other earnings, tip and total - Uber's own figures,
-// the independent side of the reconcile gate on this path. Day money is
+// pdfjs-dist and the anchor lines of "Breakdown of Your earnings" give the
+// week's net fare, other earnings, tip and total - Uber's own figures, the
+// independent side of the reconcile gate on this path. A week with a paid
+// Quest prints one more group, Promotion, outside Other earnings; the store
+// has one column for pay that is neither fare nor tip, so the two are added
+// (the feed agrees: a Quest's pay arrives as a MISC row). Day money is
 // DERIVED from the normalized rows (day_total, day_tips, day_net_fare are
 // consistent by construction, so the day checksums cannot fail here); the
 // gate's real check is week_* money against the statement, and the ingest
@@ -78,12 +81,13 @@ function amountLineOf(line: string): AmountLine | null {
 }
 
 const FARE_LABEL = 'Fare';
+/** Printed only in a week with a paid Quest, between Fare and Other earnings. */
+const PROMOTION_LABEL = 'Promotion';
 const OTHER_EARNINGS_LABEL = 'Other earnings';
 const TIP_LABEL = 'Tip';
 const TOTAL_LABEL = 'Your earnings';
-const ANCHOR_LINE_START_PATTERN = new RegExp(
-  `^(?:${[FARE_LABEL, OTHER_EARNINGS_LABEL, TIP_LABEL, TOTAL_LABEL].join('|')}) ${AMOUNT_TOKEN}`,
-);
+const ANCHOR_LABELS = [FARE_LABEL, PROMOTION_LABEL, OTHER_EARNINGS_LABEL, TIP_LABEL, TOTAL_LABEL];
+const ANCHOR_LINE_START_PATTERN = new RegExp(`^(?:${ANCHOR_LABELS.join('|')}) ${AMOUNT_TOKEN}`);
 
 /** The amounts printed under exactly `label`, in order. */
 function amountsUnder(lines: readonly AmountLine[], label: string): string[] {
@@ -97,14 +101,21 @@ function nonNegativeCents(label: string, amount: string): number {
   return parseDollarsToCents(amount);
 }
 
-/** The first line under `label`: the breakdown prints a group total before
- * its sub-lines (`Fare $946.60`, then `Fare $19.62` for the fare portion). */
-function firstAnchorCents(lines: readonly AmountLine[], label: string): number {
+/** The first line under `label`, or null when the statement prints none:
+ * the breakdown prints a group total before its sub-lines (`Fare $946.60`,
+ * then `Fare $19.62` for the fare portion). */
+function optionalAnchorCents(lines: readonly AmountLine[], label: string): number | null {
   const [first] = amountsUnder(lines, label);
-  if (first === undefined) {
+  return first === undefined ? null : nonNegativeCents(label, first);
+}
+
+/** The first line under a label every statement prints. */
+function firstAnchorCents(lines: readonly AmountLine[], label: string): number {
+  const cents = optionalAnchorCents(lines, label);
+  if (cents === null) {
     throw new StatementError(`statement is missing its "${label}" line`);
   }
-  return nonNegativeCents(label, first);
+  return cents;
 }
 
 /** A label printed on more than one page (`Your earnings` on the summary
@@ -130,22 +141,34 @@ export function parseStatementLines(lines: readonly string[]): StatementMoney {
     .map(normalizeStatementLine)
     .map(amountLineOf)
     .filter((line): line is AmountLine => line !== null);
-  const money: StatementMoney = {
-    netFareCents: firstAnchorCents(amountLines, FARE_LABEL),
-    otherEarningsCents: firstAnchorCents(amountLines, OTHER_EARNINGS_LABEL),
-    tipCents: firstAnchorCents(amountLines, TIP_LABEL),
-    totalCents: agreeingAnchorCents(amountLines, TOTAL_LABEL),
-  };
-  const partsCents = money.netFareCents + money.otherEarningsCents + money.tipCents;
-  if (partsCents !== money.totalCents) {
+  const netFareCents = firstAnchorCents(amountLines, FARE_LABEL);
+  const promotionCents = optionalAnchorCents(amountLines, PROMOTION_LABEL);
+  const printedOtherCents = firstAnchorCents(amountLines, OTHER_EARNINGS_LABEL);
+  const tipCents = firstAnchorCents(amountLines, TIP_LABEL);
+  const totalCents = agreeingAnchorCents(amountLines, TOTAL_LABEL);
+  // Each part as the statement prints it, so a refusal quotes Uber's lines.
+  const printedParts = [
+    { label: FARE_LABEL, cents: netFareCents },
+    ...(promotionCents === null ? [] : [{ label: PROMOTION_LABEL, cents: promotionCents }]),
+    { label: OTHER_EARNINGS_LABEL, cents: printedOtherCents },
+    { label: TIP_LABEL, cents: tipCents },
+  ];
+  const partsCents = printedParts.reduce((sum, part) => sum + part.cents, 0);
+  if (partsCents !== totalCents) {
+    const printed = printedParts
+      .map((part) => `${part.label} $${formatCentsToDisplayDollars(part.cents)}`)
+      .join(' + ');
     throw new StatementError(
-      `statement breakdown does not sum: Fare $${formatCentsToDisplayDollars(money.netFareCents)} + ` +
-        `Other earnings $${formatCentsToDisplayDollars(money.otherEarningsCents)} + ` +
-        `Tip $${formatCentsToDisplayDollars(money.tipCents)} = $${formatCentsToDisplayDollars(partsCents)}, ` +
-        `but Your earnings is $${formatCentsToDisplayDollars(money.totalCents)}`,
+      `statement breakdown does not sum: ${printed} = $${formatCentsToDisplayDollars(partsCents)}, ` +
+        `but Your earnings is $${formatCentsToDisplayDollars(totalCents)}`,
     );
   }
-  return money;
+  return {
+    netFareCents,
+    otherEarningsCents: printedOtherCents + (promotionCents ?? 0),
+    tipCents,
+    totalCents,
+  };
 }
 
 // --- the PDF text layer ---

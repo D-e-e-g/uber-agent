@@ -38,11 +38,28 @@ const RECOGNIZED_AT = [
 /** Points on the plain trip's card; the two-leg fixture card carries 6. */
 const PLAIN_TRIP_POINTS = 4;
 
+/** A paid Quest in the week: the statement prints it as its own Promotion
+ * group, the feed as a QUEST marker row and, minutes later, a MISC payout
+ * row of the same amount. */
+export interface SyntheticQuest {
+  cents: number;
+  /** False drops the MISC payout row: the statement then holds money the rows lack. */
+  hasPayoutRow: boolean;
+}
+
 export interface SyntheticWeekOptions {
   /** Cents added to the statement PDF's Tip AND Your earnings lines (the
    * breakdown still sums), so the week's money disagrees with the rows. */
   statementTipBumpCents?: number;
+  quest?: SyntheticQuest;
 }
+
+export const SYNTHETIC_QUEST_MARKER_UUID = '7c8d9e0f-5555-4666-8777-88889999aaaa';
+const SYNTHETIC_QUEST_PAYOUT_UUID = '8d9e0f1a-6666-4777-8888-9999aaaabbbb';
+const QUEST_PAYOUT_TITLE = 'Quest';
+/** Tue 2026-06-02 EDT: the marker at 8:00 PM, its payout five minutes later. */
+const QUEST_MARKER_AT = Date.UTC(2026, 5, 3, 0, 0) / 1000;
+const QUEST_PAYOUT_DELAY_SEC = 300;
 
 export interface SyntheticWeek {
   capturesDir: string;
@@ -58,12 +75,36 @@ function dollars(amountCents: number): string {
   return `$${(amountCents / 100).toFixed(2)}`;
 }
 
-async function syntheticActivities(): Promise<FeedActivity[]> {
+/** The Quest's feed rows, shaped like the fixture's MISC row: the marker, then the payout. */
+function questActivities(template: FeedActivity, quest: SyntheticQuest): FeedActivity[] {
+  const marker = FeedActivitySchema.parse({
+    ...template,
+    uuid: SYNTHETIC_QUEST_MARKER_UUID,
+    type: 'QUEST',
+    activityTitle: '25 Trip Quest',
+    formattedTotal: dollars(quest.cents),
+    recognizedAt: QUEST_MARKER_AT,
+  });
+  const payout = FeedActivitySchema.parse({
+    ...template,
+    uuid: SYNTHETIC_QUEST_PAYOUT_UUID,
+    activityTitle: QUEST_PAYOUT_TITLE,
+    formattedTotal: dollars(quest.cents),
+    recognizedAt: QUEST_MARKER_AT + QUEST_PAYOUT_DELAY_SEC,
+  });
+  return quest.hasPayoutRow ? [marker, payout] : [marker];
+}
+
+async function syntheticActivities(quest: SyntheticQuest | undefined): Promise<FeedActivity[]> {
   const page = parseFeedPage((await loadEnvelopeFixture('feed-page.json')).data);
   if (page.activities === null) throw new Error('fixture feed page has no activities');
-  return page.activities.map((activity, index) =>
+  const rows = page.activities.map((activity, index) =>
     FeedActivitySchema.parse({ ...activity, recognizedAt: RECOGNIZED_AT[index] }),
   );
+  if (quest === undefined) return rows;
+  const misc = rows.find((row) => row.type === 'MISC');
+  if (misc === undefined) throw new Error('fixture feed page has no MISC row');
+  return [...rows, ...questActivities(misc, quest)];
 }
 
 function statListItem(label: string, iconType: string) {
@@ -174,22 +215,38 @@ function labelAndValue(y: number, label: string, value: string): PdfTextLine {
   };
 }
 
-/** The statement's four anchors from the rows: Fare = run totals - run tips,
- * Other earnings = the MISC rows, Tip = run tips, Your earnings = all of it. */
-function statementPdfBase64(activities: readonly FeedActivity[], tipBumpCents: number): string {
+/** The statement's anchors from the rows: Fare = run totals - run tips,
+ * Other earnings = the MISC rows that are not a Quest's payout, Tip = run
+ * tips, Your earnings = all of it. A Quest is printed as the statement
+ * prints it, whatever the feed holds: its own Promotion group between Fare
+ * and Other earnings. */
+function statementPdfBase64(
+  activities: readonly FeedActivity[],
+  tipBumpCents: number,
+  quest: SyntheticQuest | undefined,
+): string {
   const runs = activities.filter((row) => row.type === 'TRIP' || row.type === 'CT');
   const runTotalCents = runs.reduce((sum, row) => sum + cents(row.formattedTotal), 0);
   const tipCents = runs.reduce((sum, row) => sum + cents(row.breakdownDetails?.formattedTip), 0);
   const otherCents = activities
-    .filter((row) => row.type === 'MISC')
+    .filter((row) => row.type === 'MISC' && row.uuid !== SYNTHETIC_QUEST_PAYOUT_UUID)
     .reduce((sum, row) => sum + cents(row.formattedTotal), 0);
-  const totalCents = runTotalCents + otherCents + tipBumpCents;
+  const questCents = quest?.cents ?? 0;
+  const totalCents = runTotalCents + otherCents + questCents + tipBumpCents;
+  const promotionLines =
+    quest === undefined
+      ? []
+      : [
+          labelAndValue(610, 'Promotion', dollars(questCents)),
+          labelAndValue(605, 'Quest', dollars(questCents)),
+        ];
   const pdf = minimalPdf([
     { y: 740, parts: [{ x: 72, text: 'Weekly Statement' }] },
     { y: 720, parts: [{ x: 72, text: 'Jun 1, 2026 4:00 AM - Jun 8, 2026 4:00 AM' }] },
     labelAndValue(680, 'Your earnings', dollars(totalCents)),
     { y: 640, parts: [{ x: 72, text: 'Breakdown of Your earnings' }] },
     labelAndValue(620, 'Fare', dollars(runTotalCents - tipCents)),
+    ...promotionLines,
     labelAndValue(600, 'Other earnings', dollars(otherCents)),
     labelAndValue(580, 'Tip', dollars(tipCents + tipBumpCents)),
     labelAndValue(560, 'Your earnings', dollars(totalCents)),
@@ -215,7 +272,7 @@ export async function writeSyntheticWeek(
   const root = await mkdtemp(path.join(tmpdir(), 'uber-agent-synthetic-week-'));
   const capturesDir = path.join(root, SYNTHETIC_WEEK_START);
   await mkdir(path.join(capturesDir, 'trips'), { recursive: true });
-  const activities = await syntheticActivities();
+  const activities = await syntheticActivities(options.quest);
   const summary = await statementSummary();
   await writeFile(
     path.join(capturesDir, 'feed.json'),
@@ -236,7 +293,11 @@ export async function writeSyntheticWeek(
     path.join(capturesDir, 'statement.json'),
     json({
       summary,
-      statementPdfBase64: statementPdfBase64(activities, options.statementTipBumpCents ?? 0),
+      statementPdfBase64: statementPdfBase64(
+        activities,
+        options.statementTipBumpCents ?? 0,
+        options.quest,
+      ),
     }),
   );
   return { capturesDir, activities, summary };

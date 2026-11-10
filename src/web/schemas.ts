@@ -67,7 +67,9 @@ const uuidText = z
   .regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i, 'expected a uuid');
 
 /** One feed row. `breakdownDetails` is null on every cancel and on untipped
- * rows; `tripMetaData` is null on MISC rows; `status` is null on MISC. */
+ * rows; `tripMetaData` and `status` are null on MISC and QUEST rows. A QUEST
+ * row is a Quest's marker (its progress, or its amount once earned); the
+ * Quest's pay is a MISC row of its own. */
 export const FeedActivitySchema = z.looseObject({
   uuid: uuidText,
   recognizedAt: epochSeconds,
