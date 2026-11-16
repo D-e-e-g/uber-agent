@@ -47,6 +47,7 @@ import {
   type ReferenceFact,
   type ReferenceSet,
 } from './references.js';
+import { numberWordsLineOf, numberWordsTallyLineOf } from './numberWords.js';
 import { trustDetailOf, trustProblems } from './trustCheck.js';
 
 // The capability eval (M4 Task 11, D8; checks reworked in M5 Task 2, the
@@ -688,6 +689,7 @@ function outcomeDetailsOf(run: QuestionRun, outcome: TurnOutcome): string[] {
     callsLineOf(run, outcome),
     queriesLineOf(outcome.queries.length),
     ...renderTrustLines(outcome.answer),
+    numberWordsLineOf(outcome.answer.answer),
     '',
     '#### Queries',
     '',
@@ -754,6 +756,11 @@ export function renderCapabilityReport(run: CapabilityRun): string {
     `Started: ${run.startedAt}`,
     `Total calls: ${String(calls)}`,
     `Most queries in one question: ${String(Math.max(0, ...run.questions.map(queriesUsedOf)))} of ${String(MAX_QUERIES_PER_TURN)}`,
+    numberWordsTallyLineOf(
+      run.questions.flatMap((question) =>
+        question.outcome === null ? [] : [question.outcome.answer.answer],
+      ),
+    ),
   ];
   return [
     ...header,
