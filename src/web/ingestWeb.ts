@@ -35,8 +35,10 @@ import {
 // the screenshot path runs -> day-level merge into the CSVs. On this path the
 // day checksums hold by construction (the days are derived from the rows);
 // the independent check is the week's money against the statement, Uber's
-// own figure. A disagreement means the feed lagged a tip the statement has:
-// nothing is written and the week is re-pulled after the tips settle.
+// own figure. On a disagreement nothing is written. Tips off means the feed
+// lagged a tip the statement has: the week is re-pulled after the tips
+// settle. Any other money off is a row the feed never served or whose money
+// a rule left out (a Quest with no payout row); a re-pull does not settle it.
 
 export interface IngestWebOptions {
   capturesDir: string;
@@ -154,12 +156,25 @@ interface ReplayOutcome {
   storeLine: string | null;
 }
 
+const TIPS_CHECK = 'week_tips';
 const STATEMENT_CHECKS = new Set([
-  'week_tips',
+  TIPS_CHECK,
   'week_total',
   'week_net_fare',
   'week_other_earnings',
 ]);
+const TIPS_LAG_HINT =
+  '  The statement and the rows disagree - re-pull the week after the tips settle.';
+const OTHER_MONEY_HINT =
+  '  The statement and the rows disagree on money that is not a tip - a re-pull will not settle it; the notes above, if any, name a row whose money was left out.';
+
+/** What to do about a failed statement check, null when none failed: a tip
+ * the feed lags settles with time, any other money does not. */
+function statementHintOf(gate: ReconcileReport): string | null {
+  const failed = gate.failures.map((failure) => failure.check);
+  if (failed.includes(TIPS_CHECK)) return TIPS_LAG_HINT;
+  return failed.some((check) => STATEMENT_CHECKS.has(check)) ? OTHER_MONEY_HINT : null;
+}
 
 function formatReport(outcome: ReplayOutcome): string {
   const { captured, normalized, days, week, gate } = outcome;
@@ -184,9 +199,8 @@ function formatReport(outcome: ReplayOutcome): string {
       'RECONCILE GATE FAILED - nothing was written:',
       ...gate.failures.map((failure) => `  ${failure.message}`),
     );
-    if (gate.failures.some((failure) => STATEMENT_CHECKS.has(failure.check))) {
-      lines.push('  The statement and the rows disagree - re-pull the week after the tips settle.');
-    }
+    const hint = statementHintOf(gate);
+    if (hint !== null) lines.push(hint);
   }
   return lines.join('\n');
 }

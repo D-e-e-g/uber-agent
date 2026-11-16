@@ -13,17 +13,22 @@ import type {
 
 // Feed rows and trip cards -> the store's Run rows and the day's other
 // earnings, pure. The app's own day boundary dates every row (4 AM on the
-// market clock, dayBoundary.ts's DAY_START_MIN, D10). Money comes from the trip card's settled breakdown, cross-checked
-// against the feed row; text is normalized here so the store never sees the
+// market clock, dayBoundary.ts's DAY_START_MIN, D10). Money comes from the
+// trip card's settled breakdown, cross-checked against the feed row; duration
+// and distance come from the feed row. One exception, with a note: a bundled
+// run that took on more orders after its feed row was written is taken whole
+// from its card (money, duration, distance), because the row still describes
+// the first order alone. Text is normalized here so the store never sees the
 // site's double spaces or ", USA" suffixes. A completed run with a fact
 // missing (no trip metadata, no breakdown card, no total line) is refused by
 // uuid, never landed as a zero; only cancels, which the site renders with a
-// summary card alone, fall back to the feed row's figures, with a note.
-// Whether the normalized numbers are TRUE is the reconcile gate's job
-// against the weekly statement.
+// summary card alone, fall back to the feed row's figures, with a note. A
+// QUEST row is a Quest's marker and carries no money into the store: its pay
+// is a MISC row. Whether the normalized numbers are TRUE is the reconcile
+// gate's job against the weekly statement.
 
 /** Raised when a week's rows cannot be turned into trusted runs: a card
- * missing, settled money disagreeing, a row kind this code has no rule for. */
+ * missing, settled money disagreeing, a figure that cannot be read. */
 export class NormalizeError extends Error {
   constructor(message: string) {
     super(message);
@@ -35,7 +40,7 @@ export class NormalizeError extends Error {
  * the day and week derivations need (D6 columns, the card's points). */
 export type NormalizedRun = Run & { runUuid: string; tripsInRun: number; points: number };
 
-/** A MISC feed row (earnings guarantee, regulatory earnings), dated to its day. */
+/** A MISC feed row (earnings guarantee, regulatory earnings, a Quest's pay), dated to its day. */
 export interface NormalizedOtherEarning {
   date: string;
   label: string;
@@ -46,7 +51,9 @@ export interface NormalizedOtherEarning {
 export interface NormalizedWeek {
   runs: readonly NormalizedRun[];
   otherEarnings: readonly NormalizedOtherEarning[];
-  /** Where a rule fell back (a cancel's card with no breakdown), one line each. */
+  /** Where a rule fell back (a cancel's card with no breakdown), took the
+   * card over the row (a run that grew) or left a row's money out (a paid
+   * QUEST row), one line each. */
   notes: readonly string[];
 }
 
@@ -85,18 +92,23 @@ export function clockLabelOf(recognizedAt: number, timeZone = MARKET_TIMEZONE): 
 
 const DURATION_PATTERN = /^(?:(\d+) hr)?\s*(?:(\d+) min)?\s*(?:(\d+) sec)?$/;
 
-/** "43 min 58 sec" -> 44, "2 hr 20 min" -> 140: whole minutes, half up, the
- * rounding the app's own daily figures use. */
-export function durationMinutesOf(formattedDuration: string): number {
+/** "43 min 58 sec" -> 2638, "2 hr 20 min" -> 8400: the duration in seconds. */
+function durationSecondsOf(formattedDuration: string): number {
   const trimmed = formattedDuration.trim();
   const match = DURATION_PATTERN.exec(trimmed);
   if (trimmed === '' || match === null) {
     throw new NormalizeError(`unreadable duration ${JSON.stringify(formattedDuration)}`);
   }
   const [, hours = '0', minutes = '0', seconds = '0'] = match;
-  return Math.round(
-    Number(hours) * MINUTES_PER_HOUR + Number(minutes) + Number(seconds) / SECONDS_PER_MINUTE,
+  return (
+    (Number(hours) * MINUTES_PER_HOUR + Number(minutes)) * SECONDS_PER_MINUTE + Number(seconds)
   );
+}
+
+/** "43 min 58 sec" -> 44, "2 hr 20 min" -> 140: whole minutes, half up, the
+ * rounding the app's own daily figures use. */
+export function durationMinutesOf(formattedDuration: string): number {
+  return Math.round(durationSecondsOf(formattedDuration) / SECONDS_PER_MINUTE);
 }
 
 const DISTANCE_PATTERN = /^(\d+(?:\.\d+)?) mi$/;
@@ -130,6 +142,8 @@ const TOTAL_LABEL = 'Your earnings';
 const TIP_LABEL = 'Tip';
 const TOLL_LABEL_PATTERN = /^Toll/;
 const POINTS_PATTERN = /^(\d+) points? earned$/;
+const DURATION_LABEL = 'Duration';
+const DISTANCE_LABEL = 'Distance';
 
 function componentsOf(card: TripCard): TripComponent[] {
   return card.cards.flatMap((entry) => entry.components);
@@ -209,50 +223,149 @@ const STATUS_MAP: Readonly<Record<FeedActivityStatus, RunStatus>> = {
   UNFULFILLED: 'unfulfilled',
 };
 
-interface SettledMoney {
+type Effort = Pick<Run, 'durationMin' | 'miles'>;
+
+/** A run's money and effort as the store takes them, with the fallback or
+ * exception that produced them, if any. */
+interface SettledRun extends Effort {
   totalCents: number;
   tipCents: number;
   tollCents: number;
   note: string | null;
 }
 
+/** A completed run's duration and distance: the feed row's trip metadata,
+ * required (a card alone would leave them as zeros); cancels have none. */
+function feedEffortOf(activity: FeedActivity, status: RunStatus): Effort {
+  if (status !== 'completed') return { durationMin: 0, miles: 0 };
+  if (activity.tripMetaData === null) {
+    throw new NormalizeError(
+      `${activity.uuid}: a completed run with no trip metadata on its feed row - duration and distance are missing, re-pull the week`,
+    );
+  }
+  return {
+    durationMin: durationMinutesOf(activity.tripMetaData.formattedDuration),
+    miles: milesOf(activity.tripMetaData.formattedDistance),
+  };
+}
+
+/** The value the trip card prints under one stat label: null for none; more
+ * than one is a card this code cannot read (never the first of two). */
+function cardStatOf(card: TripCard, label: string, uuid: string): string | null {
+  const found = componentsOf(card)
+    .flatMap((component) => component.statTable?.stats ?? [])
+    .filter((stat) => stat.label === label);
+  if (found.length > 1) {
+    throw new NormalizeError(
+      `${uuid}: the trip card prints "${label}" ${String(found.length)} times, expected at most once`,
+    );
+  }
+  return found[0]?.value ?? null;
+}
+
+/** A card figure read by a text rule, its refusal naming the run and the card. */
+function cardFigureOf(uuid: string, read: () => number): number {
+  try {
+    return read();
+  } catch (error: unknown) {
+    if (error instanceof NormalizeError) {
+      throw new NormalizeError(`${uuid}: on the trip card, ${error.message}`);
+    }
+    throw error;
+  }
+}
+
+/** A bundled run carries at least this many orders. */
+const MIN_BUNDLED_ORDERS = 2;
+
+/** The card's whole-run effort when the run took on more orders after its
+ * feed row was written, else null. The row then still describes the first
+ * order alone while the card of the same run counts every order, and a
+ * re-pull serves the same row. Every sign must agree: a completed, bundled
+ * run whose card says more money over a longer duration (in seconds, not
+ * rounded minutes) and a longer distance. Anything less is not this - the
+ * same effort with different money is settled money moving between the two
+ * calls - and stays a refusal. Duration and distance have no gate behind
+ * them, which is why the card must corroborate itself on all three. */
+function grownRunEffortOf(
+  activity: FeedActivity,
+  card: TripCard,
+  status: RunStatus,
+  cardTotalCents: number,
+): Effort | null {
+  const feed = activity.tripMetaData;
+  if (status !== 'completed' || feed === null) return null;
+  if (card.metadata.tripLegCount < MIN_BUNDLED_ORDERS) return null;
+  if (cardTotalCents <= parseDollarsToCents(activity.formattedTotal)) return null;
+  const duration = cardStatOf(card, DURATION_LABEL, activity.uuid);
+  const distance = cardStatOf(card, DISTANCE_LABEL, activity.uuid);
+  if (duration === null || distance === null) return null;
+  const cardSeconds = cardFigureOf(activity.uuid, () => durationSecondsOf(duration));
+  const cardMiles = cardFigureOf(activity.uuid, () => milesOf(distance));
+  const isLonger = cardSeconds > durationSecondsOf(feed.formattedDuration);
+  const isFarther = cardMiles > milesOf(feed.formattedDistance);
+  if (!isLonger || !isFarther) return null;
+  return { durationMin: Math.round(cardSeconds / SECONDS_PER_MINUTE), miles: cardMiles };
+}
+
+/** The card's settled breakdown, held against the feed row's total: equal,
+ * or the card of a run that grew after its row (the statement gate then
+ * holds the week's money to the cent), or a refusal. */
+function cardSettledRunOf(
+  activity: FeedActivity,
+  card: TripCard,
+  lines: readonly BreakdownLine[],
+  status: RunStatus,
+  feedEffort: Effort,
+): SettledRun {
+  const totalCents = totalLineCents(lines, activity.uuid);
+  const money = {
+    totalCents,
+    tipCents: optionalLineCents(lines, (label) => label === TIP_LABEL, activity.uuid),
+    tollCents: optionalLineCents(lines, (label) => TOLL_LABEL_PATTERN.test(label), activity.uuid),
+  };
+  if (totalCents === parseDollarsToCents(activity.formattedTotal)) {
+    return { ...money, ...feedEffort, note: null };
+  }
+  const cardTotal = `$${formatCentsToDisplayDollars(totalCents)}`;
+  const grownEffort = grownRunEffortOf(activity, card, status, totalCents);
+  if (grownEffort === null) {
+    throw new NormalizeError(
+      `${activity.uuid}: the feed row says ${activity.formattedTotal} but the trip card's "${TOTAL_LABEL}" says ${cardTotal} - settled money disagrees, re-pull the week`,
+    );
+  }
+  return {
+    ...money,
+    ...grownEffort,
+    note:
+      `${activity.uuid}: the feed row says ${activity.formattedTotal} over ${String(feedEffort.durationMin)} min but the trip card says ` +
+      `${cardTotal} over ${String(grownEffort.durationMin)} min across ${String(card.metadata.tripLegCount)} orders - ` +
+      `the run grew after its feed row, the card's money, duration and distance were used`,
+  };
+}
+
 /** A cancel's card has no breakdown card: the feed row's own total and tip. */
-function feedMoneyOf(activity: FeedActivity): SettledMoney {
+function feedSettledRunOf(activity: FeedActivity, feedEffort: Effort): SettledRun {
   const formattedTip = activity.breakdownDetails?.formattedTip ?? null;
   return {
     totalCents: parseDollarsToCents(activity.formattedTotal),
     tipCents: formattedTip === null ? 0 : parseDollarsToCents(formattedTip),
     tollCents: 0,
+    ...feedEffort,
     note: `${activity.uuid}: the trip card has no breakdown card, the feed row's total and tip were used`,
   };
 }
 
-/** The card's settled breakdown, cross-checked against the feed row's total. */
-function cardMoneyOf(activity: FeedActivity, lines: readonly BreakdownLine[]): SettledMoney {
-  const totalCents = totalLineCents(lines, activity.uuid);
-  const feedTotalCents = parseDollarsToCents(activity.formattedTotal);
-  if (totalCents !== feedTotalCents) {
-    throw new NormalizeError(
-      `${activity.uuid}: the feed row says ${activity.formattedTotal} but the trip card's "${TOTAL_LABEL}" says $${formatCentsToDisplayDollars(totalCents)} - settled money disagrees, re-pull the week`,
-    );
-  }
-  return {
-    totalCents,
-    tipCents: optionalLineCents(lines, (label) => label === TIP_LABEL, activity.uuid),
-    tollCents: optionalLineCents(lines, (label) => TOLL_LABEL_PATTERN.test(label), activity.uuid),
-    note: null,
-  };
-}
-
-function settledMoneyOf(activity: FeedActivity, card: TripCard, status: RunStatus): SettledMoney {
+function settledRunOf(activity: FeedActivity, card: TripCard, status: RunStatus): SettledRun {
+  const feedEffort = feedEffortOf(activity, status);
   const lines = breakdownLinesOf(card);
-  if (lines !== null) return cardMoneyOf(activity, lines);
+  if (lines !== null) return cardSettledRunOf(activity, card, lines, status, feedEffort);
   if (status === 'completed') {
     throw new NormalizeError(
       `${activity.uuid}: a completed run whose trip card has no ${BREAKDOWN_CARD_TYPE} card - the settled breakdown is missing, re-pull the week`,
     );
   }
-  return feedMoneyOf(activity);
+  return feedSettledRunOf(activity, feedEffort);
 }
 
 function addressesOf(activity: FeedActivity, card: TripCard): Addresses {
@@ -284,21 +397,6 @@ function statusOf(activity: FeedActivity): RunStatus {
   return STATUS_MAP[activity.status];
 }
 
-/** A completed run's duration and distance: the feed row's trip metadata,
- * required (a card alone would leave them as zeros); cancels have none. */
-function effortOf(activity: FeedActivity, status: RunStatus): Pick<Run, 'durationMin' | 'miles'> {
-  if (status !== 'completed') return { durationMin: 0, miles: 0 };
-  if (activity.tripMetaData === null) {
-    throw new NormalizeError(
-      `${activity.uuid}: a completed run with no trip metadata on its feed row - duration and distance are missing, re-pull the week`,
-    );
-  }
-  return {
-    durationMin: durationMinutesOf(activity.tripMetaData.formattedDuration),
-    miles: milesOf(activity.tripMetaData.formattedDistance),
-  };
-}
-
 function cardOf(activity: FeedActivity, cards: NormalizeInput['cards']): TripCard {
   const card = cards.get(activity.uuid);
   if (card === undefined) {
@@ -321,7 +419,7 @@ interface NormalizedRunEntry {
 
 function toRun(activity: FeedActivity, card: TripCard): NormalizedRunEntry {
   const status = statusOf(activity);
-  const money = settledMoneyOf(activity, card, status);
+  const settled = settledRunOf(activity, card, status);
   const addresses = addressesOf(activity, card);
   const tripsInRun = tripsInRunOf(status, card);
   const run = RunSchema.parse({
@@ -329,10 +427,11 @@ function toRun(activity: FeedActivity, card: TripCard): NormalizedRunEntry {
     startTime: clockLabelOf(activity.recognizedAt),
     merchant: normalizeAddress(addresses.pickup),
     type: activity.activityTitle,
-    ...effortOf(activity, status),
-    totalCents: money.totalCents,
-    tipCents: money.tipCents,
-    tollCents: money.tollCents,
+    durationMin: settled.durationMin,
+    miles: settled.miles,
+    totalCents: settled.totalCents,
+    tipCents: settled.tipCents,
+    tollCents: settled.tollCents,
     status,
     dropoffArea: normalizeAddress(addresses.dropoff),
     runUuid: activity.uuid,
@@ -340,7 +439,7 @@ function toRun(activity: FeedActivity, card: TripCard): NormalizedRunEntry {
   });
   return {
     run: { ...run, runUuid: activity.uuid, tripsInRun, points: pointsOf(card) },
-    note: money.note,
+    note: settled.note,
   };
 }
 
@@ -393,13 +492,18 @@ function sortedByDay<T>(entries: readonly { date: string; recognizedAt: number; 
  * inputs stay untouched; refusals throw NormalizeError. */
 export function normalizeWeek(input: NormalizeInput): NormalizedWeek {
   const activities = dedupe(input.activities);
-  const quests = activities.filter((activity) => activity.type === 'QUEST');
-  const paidQuest = quests.find((quest) => parseDollarsToCents(quest.formattedTotal) !== 0);
-  if (paidQuest !== undefined) {
-    throw new NormalizeError(
-      `${paidQuest.uuid}: a QUEST row carrying ${paidQuest.formattedTotal} - unknown money, no rule places it`,
+  // A QUEST row is the Quest's marker, never its money: the pay arrives as a
+  // MISC row of its own, so counting the marker would count the Quest twice.
+  // A week whose payout row is missing comes up short against the statement
+  // and the gate refuses it; the note puts the reason beside that refusal.
+  const questNotes = activities
+    .filter(
+      (activity) => activity.type === 'QUEST' && parseDollarsToCents(activity.formattedTotal) !== 0,
+    )
+    .map(
+      (quest) =>
+        `${quest.uuid}: a QUEST row carrying ${quest.formattedTotal} is not counted, a Quest's pay is its own MISC row`,
     );
-  }
   const runEntries = activities
     .filter((activity) => activity.type === 'TRIP' || activity.type === 'CT')
     .map((activity) => ({
@@ -418,6 +522,6 @@ export function normalizeWeek(input: NormalizeInput): NormalizedWeek {
   return {
     runs: runs.map((entry) => entry.run),
     otherEarnings: sortedByDay(otherEarnings),
-    notes: runs.flatMap((entry) => (entry.note === null ? [] : [entry.note])),
+    notes: [...runs.flatMap((entry) => (entry.note === null ? [] : [entry.note])), ...questNotes],
   };
 }

@@ -68,6 +68,21 @@ const GOLDEN_WEEK_MONEY: StatementMoney = {
   totalCents: 115088,
 };
 
+/** A week with a paid Quest: the statement prints it as its own group,
+ * Promotion, between Fare and Other earnings. */
+const QUEST_WEEK_BREAKDOWN: readonly string[] = [
+  'Breakdown of Your earnings',
+  'Fare $700.00',
+  'Fare $90.00',
+  'Base $610.00',
+  'Promotion $15.00',
+  'Quest $15.00',
+  'Other earnings $20.00',
+  'Earnings guarantee $20.00',
+  'Tip $140.00',
+  'Your earnings $875.00',
+];
+
 /** The statement with every line printing `from` printing `to` instead. */
 function replacing(from: string, to: string): string[] {
   return STATEMENT_LINES.map((line) => (line === from ? to : line));
@@ -142,6 +157,61 @@ describe('parseStatementLines', () => {
       tipCents: 23456,
       totalCents: 123456,
     });
+  });
+
+  it('adds a Promotion group (a paid Quest) to other earnings: Fare + Promotion + Other earnings + Tip = Your earnings', () => {
+    // Act
+    const money = parseStatementLines(QUEST_WEEK_BREAKDOWN);
+
+    // Assert - the store's other earnings is every pay that is neither fare nor tip.
+    expect(money).toStrictEqual({
+      netFareCents: 70000,
+      otherEarningsCents: 3500,
+      tipCents: 14000,
+      totalCents: 87500,
+    });
+  });
+
+  it('names the Promotion beside the other parts when a Quest week does not sum', () => {
+    // Arrange
+    const lines = QUEST_WEEK_BREAKDOWN.map((line) =>
+      line === 'Your earnings $875.00' ? 'Your earnings $875.01' : line,
+    );
+
+    // Act
+    const refusal = refusalOf(() => parseStatementLines(lines));
+
+    // Assert - each figure as the statement prints it, never the folded sum.
+    expect(refusal.message).toContain('Promotion $15.00');
+    expect(refusal.message).toContain('Other earnings $20.00');
+    expect(refusal.message).toContain('875.01');
+  });
+
+  it('refuses a negative Promotion', () => {
+    // Arrange
+    const lines = QUEST_WEEK_BREAKDOWN.map((line) =>
+      line === 'Promotion $15.00' ? 'Promotion -$15.00' : line,
+    );
+
+    // Act
+    const refusal = refusalOf(() => parseStatementLines(lines));
+
+    // Assert
+    expect(refusal.message).toContain('Promotion');
+    expect(refusal.message).toMatch(/negative/i);
+  });
+
+  it('refuses a Promotion row that holds two amounts', () => {
+    // Arrange
+    const lines = QUEST_WEEK_BREAKDOWN.map((line) =>
+      line === 'Promotion $15.00' ? 'Promotion $15.00 Other earnings $20.00' : line,
+    );
+
+    // Act
+    const refusal = refusalOf(() => parseStatementLines(lines));
+
+    // Assert
+    expect(refusal.message).toContain('two amounts');
   });
 
   it('refuses parts that do not sum to Your earnings, naming all four figures', () => {
@@ -227,9 +297,14 @@ describe('parseStatementLines', () => {
     expect(refusal.message).toContain('Tip');
   });
 
-  it('matches the whole label: "Your earnings guarantee" and "Tips" are not anchors', () => {
+  it('matches the whole label: "Your earnings guarantee", "Tips" and "Promotions" are not anchors', () => {
     // Arrange
-    const lines = [...STATEMENT_LINES, 'Your earnings guarantee $5.00', 'Tips $1.00'];
+    const lines = [
+      ...STATEMENT_LINES,
+      'Your earnings guarantee $5.00',
+      'Tips $1.00',
+      'Promotions $2.00',
+    ];
 
     // Act
     const money = parseStatementLines(lines);
