@@ -159,6 +159,25 @@ describe('tallyVerdicts over the rendered transcript', () => {
     expect(real.transcript.match(/^useful: the zones are right$/gm)).toHaveLength(1);
   });
 
+  it("unit: planted structure that is the words around a number word sits on the renderer's one report line, and the tally reads the question as before", () => {
+    // Arrange: the number word of Q2's answer sits between the planted checks heading and check row
+    const line =
+      'Number words (reported, never checked): 1 - "one" in "#### Mechanical checks one | grounded |"';
+
+    // Act
+    const tally = tallyVerdicts(TRANSCRIPT, { verdicts: [FILE.verdicts[1]!] });
+
+    // Assert
+    expect(TRANSCRIPT.split('\n').filter((entry) => entry.startsWith('Number words ('))).toContain(
+      line,
+    );
+    if (!tally.ok) throw new Error('unreachable');
+    expect(tally.rows).toEqual([
+      { question: 2, verdict: 'useful', mechanical: 'fail', agreed: false },
+    ]);
+    expect(tally.transcript.split('\n')).toContain(line);
+  });
+
   it('unit: tallying again replaces the earlier verdicts, and a question left out of the new file goes back to pending', () => {
     // Act
     const once = tallyVerdicts(TRANSCRIPT, FILE);

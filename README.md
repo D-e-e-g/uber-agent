@@ -114,7 +114,11 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
   must contain and the honest trust words), after reading every pin back
   against the data: a stale file refuses the run before the first paid
   call. With two dirs, or a dir without the file, the check is skipped and
-  says so. The transcript defaults to the agent workspace
+  says so. The numbers check reads digits, so the transcript also lists,
+  per answered question, every cardinal number written as a word in the
+  answer ("Two of those days") with the words around it, and the run's
+  total in the header: reported for the driver's eye, never a check, never
+  a reason to send a reply back. The transcript defaults to the agent workspace
   (`../uber-agent-workspace/reports/capability-run.md`) because it holds
   real earnings numbers; it never belongs in this repo. This is a paid run:
   about one model call per query plus one per answer.
