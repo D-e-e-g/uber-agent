@@ -46,9 +46,9 @@ export interface GroupFigures {
 }
 
 export interface RankedGroup {
-  /** The zone, type or band; null is a dropoff the app did not print. */
+  /** The zone, type or band; null is a dropoff no zone was read from. */
   readonly name: string | null;
-  /** How fine a zone is; null for a type, a band or an unprinted dropoff. */
+  /** How fine a zone is; null for a type, a band or a dropoff with no zone. */
   readonly quality: string | null;
   readonly record: GroupFigures;
   /** The week's own figures; null when the group had no trip that week. */
@@ -90,7 +90,7 @@ function isChoosable(dimension: RankingDimension, group: RankedGroup): boolean {
   return (CHOOSABLE_ZONE_QUALITIES as readonly (string | null)[]).includes(group.quality);
 }
 
-/** Most trips first, then by name, an unprinted dropoff last: the order of
+/** Most trips first, then by name, a dropoff with no zone last: the order of
  * the groups that are reported and never put in rate order. */
 function byTripsThenName(a: RankedGroup, b: RankedGroup): number {
   if (a.record.trips !== b.record.trips) return b.record.trips - a.record.trips;

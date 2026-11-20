@@ -37,6 +37,8 @@ import { fetchWeather, type WeatherDateRange } from './weather/fetchWeather.js';
 import { createBridgeRunner, createEarningsRpc, readPageUrl } from './web/bridge.js';
 import { captureWeek, weekOfMonday } from './web/captureWeek.js';
 import { ingestWeb } from './web/ingestWeb.js';
+import { errorMessageOf } from './errors.js';
+import { weeklySummaryCommand } from './summary/summaryCommand.js';
 import { setDayMinutes } from './web/setDayMinutes.js';
 
 // Command-line surface: argument parsing and dispatch.
@@ -158,6 +160,7 @@ const USAGE = [
   'usage: node dist/cli.js capture-week --week <YYYY-MM-DD, a Monday> [--out <dir>]   (attaches to your signed-in Chrome)',
   '       node dist/cli.js set-day-minutes <YYYY-MM-DD> <online-min> <active-min> [--data <data-dir>]',
   '       node dist/cli.js ingest-web <captures-web/week-dir> [--data <data-dir>]',
+  "       node dist/cli.js weekly-summary [--week <YYYY-MM-DD, a Monday>] [--data <data-dir>]   (one week's summary, the latest stored week when none is named; ingest-web prints it for the week it lands)",
   '       node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]',
   '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data; type why after an answer, exit to quit)',
   '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>] [--set capability|meaning] [--question <n>]...   (same --data default as chat; --set picks the question set, capability by default; --question runs only those questions of it)',
@@ -179,6 +182,7 @@ const KNOWN_COMMANDS = [
   'set-day-minutes',
   'capture-week',
   'ingest-web',
+  'weekly-summary',
   'chat',
   'eval-capability',
   'pin-references',
@@ -206,6 +210,7 @@ export type ParsedArgs =
   | { command: 'tally-verdicts'; transcriptPath: string; verdictsPath: string }
   | { command: 'capture-week'; weekStart: string; outDir: string }
   | { command: 'ingest-web'; capturesDir: string; dataDir: string }
+  | { command: 'weekly-summary'; dataDir: DataDirArg; weekStart: string | null }
   | {
       command: 'set-day-minutes';
       dataDir: string;
@@ -489,6 +494,22 @@ function parseCaptureWeekArgs(rest: readonly string[]): ParsedArgs {
   return { command: 'capture-week', weekStart: weekOfMonday(week).weekStart, outDir };
 }
 
+/** weekly-summary takes at most one --week (a Monday) and one --data. */
+function parseWeeklySummaryArgs(rest: readonly string[]): ParsedArgs {
+  const pairs = pairsOf(rest, ['--week', '--data']);
+  const weeks = pairs.get('--week') ?? [];
+  const dataDirs = pairs.get('--data') ?? [];
+  if (weeks.length > 1 || dataDirs.length > 1) throw new Error(USAGE);
+  const [week] = weeks;
+  const [dataDir] = dataDirsOf(dataDirs);
+  if (dataDir === undefined) throw new Error(USAGE);
+  return {
+    command: 'weekly-summary',
+    dataDir,
+    weekStart: week === undefined ? null : weekOfMonday(week).weekStart,
+  };
+}
+
 /** ingest-web takes one captured week dir and --data. */
 function parseIngestWebArgs(scanned: ScannedFlags): ParsedArgs {
   const { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly } = scanned;
@@ -510,6 +531,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   if (command === 'chat') return parseChatArgs(rest);
   if (command === 'eval-capability') return parseEvalCapabilityArgs(rest);
   if (command === 'capture-week') return parseCaptureWeekArgs(rest);
+  if (command === 'weekly-summary') return parseWeeklySummaryArgs(rest);
   if (command === 'pin-references') return parsePinReferencesArgs(rest);
   if (command === 'tally-verdicts') return parseTallyVerdictsArgs(rest);
   const scanned = scanFlags(rest);
@@ -583,10 +605,26 @@ async function runCaptureWeek(weekStart: string, outDir: string): Promise<number
   return 0;
 }
 
+/** A passing replay prints the landed week's summary under its report (his
+ * D5 of 2026-11-19). The week is in the store by then: a summary that
+ * cannot be printed is said on stderr and never turns a landed week into a
+ * failed command. */
 async function runIngestWeb(capturesDir: string, dataDir: string): Promise<number> {
   const result = await ingestWeb({ capturesDir, dataDir });
   console.log(result.report);
-  return result.ok ? 0 : 1;
+  if (!result.ok) return 1;
+  try {
+    const summary = await weeklySummaryCommand({
+      dataDir: { label: labelOf(dataDir), dir: dataDir },
+      weekStart: result.weekStart,
+    });
+    console.log(`\n${summary.report}`);
+  } catch (error: unknown) {
+    console.error(
+      `The week landed, but its summary could not be printed: ${errorMessageOf(error)}`,
+    );
+  }
+  return 0;
 }
 
 async function main(argv: readonly string[]): Promise<number> {
@@ -631,6 +669,11 @@ async function main(argv: readonly string[]): Promise<number> {
     }
     if (args.command === 'pin-references') {
       const result = await pinReferences({ dataDir: args.dataDir, set: args.set });
+      console.log(result.report);
+      return 0;
+    }
+    if (args.command === 'weekly-summary') {
+      const result = await weeklySummaryCommand(args);
       console.log(result.report);
       return 0;
     }

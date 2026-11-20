@@ -1,9 +1,8 @@
-import { execFile } from 'node:child_process';
 import { access, mkdtemp, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { buildCli, keylessEnv, REPO_ROOT, runCli } from './cliProcess.js';
 import {
   SYNTHETIC_DAY,
   SYNTHETIC_QUEST_MARKER_UUID,
@@ -20,9 +19,6 @@ import {
 // read or written - contracts that otherwise exist only as statement
 // ordering inside main().
 
-const execFileAsync = promisify(execFile);
-const REPO_ROOT = path.resolve('.');
-const CLI_PATH = path.join(REPO_ROOT, 'dist', 'cli.js');
 const BUILD_TIMEOUT_MS = 120_000;
 /** A subprocess that loads a store and opens the read model takes seconds
  * when the whole suite runs beside it; the default 5 s flaked once
@@ -30,52 +26,10 @@ const BUILD_TIMEOUT_MS = 120_000;
 const SUBPROCESS_TEST_TIMEOUT_MS = 30_000;
 vi.setConfig({ testTimeout: SUBPROCESS_TEST_TIMEOUT_MS });
 
-interface CliResult {
-  code: number;
-  stdout: string;
-  stderr: string;
-}
-
-/** Spawn the built CLI and capture its exit code instead of throwing on it.
- * stdin receives stdinText and is then closed, so a command that reads it
- * (chat) sees EOF instead of waiting forever. */
-async function runCli(
-  args: readonly string[],
-  env: NodeJS.ProcessEnv,
-  stdinText = '',
-): Promise<CliResult> {
-  try {
-    const running = execFileAsync('node', [CLI_PATH, ...args], { cwd: REPO_ROOT, env });
-    running.child.stdin?.end(stdinText);
-    const { stdout, stderr } = await running;
-    return { code: 0, stdout, stderr };
-  } catch (error: unknown) {
-    const failure = error as { code?: number | string; stdout?: string; stderr?: string };
-    return {
-      code: typeof failure.code === 'number' ? failure.code : -1,
-      stdout: failure.stdout ?? '',
-      // A genuine spawn failure (node ENOENT/EPERM) has no captured stderr;
-      // surface its cause so an assertion failure names the real problem
-      // instead of an opaque "expected -1 to be 1".
-      stderr: failure.stderr ?? String(error),
-    };
-  }
-}
-
-/** process.env minus every LLM credential and model override - the keyless
- * terminal of a fresh machine. */
-function keylessEnv(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  delete env.ANTHROPIC_API_KEY;
-  delete env.XAI_API_KEY;
-  delete env.UBER_AGENT_LLM_MODEL;
-  return env;
-}
-
 // Build the real artifact under test once for every describe below; dist/
 // may be stale or absent.
 beforeAll(async () => {
-  await execFileAsync('npx', ['tsc', '-p', 'tsconfig.build.json'], { cwd: REPO_ROOT });
+  await buildCli();
 }, BUILD_TIMEOUT_MS);
 
 describe('cli subprocess E2E', () => {
@@ -531,6 +485,8 @@ describe('ingest-web command', () => {
   ].join('\n');
   const STORE_FILES = ['days.csv', 'runs.csv', 'weeks.csv'] as const;
   const PAID_QUEST = { cents: 1500, hasPayoutRow: true } as const;
+  /** The first words of the summary a passing replay prints under its report. */
+  const SUMMARY_HEADING = 'Weekly summary: ';
 
   async function webDataDir(): Promise<string> {
     return mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-web-data-'));
@@ -563,7 +519,8 @@ describe('ingest-web command', () => {
     // Assert
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
-    expect(result.stdout.trimEnd()).toBe(
+    const [report, summary] = result.stdout.trimEnd().split(`\n\n${SUMMARY_HEADING}`);
+    expect(report).toBe(
       [
         `Replayed ${capturesDir}: 4 activities, 3 trip cards, statement Jun 1, 4:00 AM - Jun 8, 4:00 AM.`,
         'Days landed:',
@@ -580,6 +537,47 @@ describe('ingest-web command', () => {
       'days.csv': EXPECTED_DAYS_CSV,
       'weeks.csv': EXPECTED_WEEKS_CSV,
     });
+    // Under the report, the landed week's summary: the text weekly-summary
+    // prints for that week of that store, its money the week row's.
+    const reprinted = await runCli(
+      ['weekly-summary', '--week', '2026-06-01', '--data', dataDir],
+      keylessEnv(),
+    );
+    expect(reprinted.stderr).toBe('');
+    expect(reprinted.code).toBe(0);
+    expect(`${SUMMARY_HEADING}${String(summary)}`).toBe(reprinted.stdout.trimEnd());
+    expect(reprinted.stdout).toContain(
+      [
+        'Weekly summary: week 2026-06-01 to 2026-06-08, 1 day worked',
+        '',
+        '1. The week',
+        '   $42.22: fare $30.72, promotions $5.00, tips $6.50.',
+        '   3 h 10 m online, $13.33 for each hour online ($11.75 without promotions).',
+        '   25 minutes online with no trip.',
+        '   2 trips, $21.07 for each hour on a trip.',
+      ].join('\n'),
+    );
+  });
+
+  it('weekly-summary without --week prints the latest stored week, keyless; a week the store does not hold is refused by name', async () => {
+    // Act
+    const latest = await runCli(['weekly-summary', '--data', 'golden-web'], keylessEnv());
+    const unknown = await runCli(
+      ['weekly-summary', '--week', '2026-01-05', '--data', 'golden-web'],
+      keylessEnv(),
+    );
+    const notMonday = await runCli(['weekly-summary', '--week', '2026-06-02'], keylessEnv());
+
+    // Assert
+    expect(latest.code).toBe(0);
+    expect(latest.stdout).toContain('Weekly summary: week 2026-06-01 to 2026-06-08, 6 days worked');
+    expect(unknown.code).toBe(1);
+    expect(unknown.stdout).toBe('');
+    expect(unknown.stderr).toContain(
+      'no week starting 2026-01-05 in the store; its weeks start 2026-06-01',
+    );
+    expect(notMonday.code).toBe(1);
+    expect(notMonday.stderr).toContain('2026-06-02');
   });
 
   it('replays the same week again as a merge that leaves the store byte-identical', async () => {
@@ -619,6 +617,7 @@ describe('ingest-web command', () => {
       '  The statement and the rows disagree - re-pull the week after the tips settle.',
     );
     expect(result.stdout).not.toContain('CSVs updated');
+    expect(result.stdout).not.toContain(SUMMARY_HEADING);
     expect(await readdir(dataDir)).toStrictEqual(['minutes.csv']);
   });
 
@@ -756,7 +755,7 @@ describe('ingest-web command', () => {
     expect(await readdir(dataDir)).toStrictEqual(['minutes.csv']);
   });
 
-  it('usage names both web commands', async () => {
+  it('usage names the web commands and weekly-summary', async () => {
     // Act
     const unknown = await runCli(['frobnicate'], keylessEnv());
 
@@ -767,6 +766,9 @@ describe('ingest-web command', () => {
     );
     expect(unknown.stderr).toContain(
       'node dist/cli.js ingest-web <captures-web/week-dir> [--data <data-dir>]',
+    );
+    expect(unknown.stderr).toContain(
+      'node dist/cli.js weekly-summary [--week <YYYY-MM-DD, a Monday>] [--data <data-dir>]',
     );
   });
 });

@@ -1,0 +1,290 @@
+import { TIME_OF_DAY_BANDS } from '../agent/meaning.js';
+import { sampleTextOf, trustTextOf, type SampleUnit, type TrustLabel } from '../agent/protocol.js';
+import { isThinCount, THIN_LIMITS } from '../agent/sampleSize.js';
+import { MINUTES_PER_HOUR } from '../dayBoundary.js';
+import { formatCentsToDisplayDollars } from '../money.js';
+import type { GroupFigures, RankedGroup, Ranking } from './rankings.js';
+import { MIN_TREND_WEEKS, type Trend, type WeekNumbers } from './weekFacts.js';
+import type { WeeklySummary } from './weeklySummary.js';
+
+// The weekly summary as he reads it: five short sections in the order he
+// asked for them, plain lines, every section closed by a trust line in the
+// chat's own words (solid, partly thin: N of M, no call), computed from the
+// counts the section rests on. Nothing here computes a figure: the facts
+// arrive whole (weeklySummary.ts) and are only put into words.
+//
+// The rules the lines keep
+// - a group thin in the week is shown with its trips and no rate: a rate on
+//   5 or fewer trips is never printed beside a ranked one.
+// - a thin group on the record, and a zone he cannot choose, are listed
+//   with their trips only, never in rate order.
+// - fewer than two thick groups is no ranking, and the section says so.
+// - a zone always carries how fine it is; Brooklyn is one zone the size of
+//   a borough.
+
+const INDENT = '   ';
+/** How many ranked groups a section lists (his record has 11 thick zones
+ * after 9 weeks, and the zone he drove to most this week is not always in
+ * the first five), and how many of the groups it only reports it names;
+ * the rest are counted. */
+const MAX_RANKED_SHOWN = 12;
+const MAX_REPORTED_NAMED = 5;
+const PERCENT = 100;
+
+function money(cents: number): string {
+  return `$${formatCentsToDisplayDollars(Math.round(cents))}`;
+}
+
+function rate(cents: number | null): string {
+  return cents === null ? 'no rate' : money(cents);
+}
+
+function counted(count: number, singular: string): string {
+  return `${String(count)} ${singular}${count === 1 ? '' : 's'}`;
+}
+
+/** A trust label from the groups a section rests on: no call when none is
+ * thick, solid when all are, partly thin with the share otherwise (the
+ * chat's rule, protocol.ts trustLabelOf). */
+function trustOf(thin: number, of: number): TrustLabel {
+  if (of === 0 || thin === of) return { trust: 'no call', thinShare: null };
+  if (thin === 0) return { trust: 'solid', thinShare: null };
+  return { trust: 'partly thin', thinShare: { thin, of } };
+}
+
+function trustLine(label: TrustLabel, n: number, unit: SampleUnit, slice: string): string {
+  return `${INDENT}Trust: ${trustTextOf(label)} - ${sampleTextOf({ n, unit, slice })}`;
+}
+
+// --- section 1: the week ---
+
+function weekSection(numbers: WeekNumbers): string[] {
+  const hours = Math.floor(numbers.onlineMin / MINUTES_PER_HOUR);
+  const minutes = numbers.onlineMin % MINUTES_PER_HOUR;
+  const isThin = isThinCount(numbers.daysWorked, 'days');
+  return [
+    '1. The week',
+    `${INDENT}${money(numbers.totalCents)}: fare ${money(numbers.fareCents)}, promotions ${money(numbers.promotionsCents)}, tips ${money(numbers.tipCents)}.`,
+    `${INDENT}${String(hours)} h ${String(minutes)} m online, ${rate(numbers.perHrOnlineCents)} for each hour online (${rate(numbers.perHrOnlineNoPromoCents)} without promotions).`,
+    `${INDENT}${counted(numbers.deadMin, 'minute')} online with no trip.`,
+    `${INDENT}${counted(numbers.trips, 'trip')}, ${rate(numbers.perHrOnTripCents)} for each hour on a trip.`,
+    ...(isThin
+      ? [
+          `${INDENT}${counted(numbers.daysWorked, 'day')} is too few to read the hourly rate as a pattern; the money is exact.`,
+        ]
+      : []),
+    trustLine(trustOf(isThin ? 1 : 0, 1), numbers.daysWorked, 'days', 'the week'),
+  ];
+}
+
+// --- section 2: trending ---
+
+/** The week against the weeks before in words: "down 6%", "up 12%", or
+ * "level" when the change rounds to no percent. */
+function changeOf(week: number, before: number): string {
+  const percent = Math.round(((week - before) / before) * PERCENT);
+  if (percent === 0) return 'level';
+  return `${percent > 0 ? 'up' : 'down'} ${String(Math.abs(percent))}%`;
+}
+
+function againstLine(
+  label: string,
+  week: number | null,
+  before: number | null,
+  per: string,
+): string {
+  if (week === null || before === null || before <= 0) {
+    return `${INDENT}${label}: ${rate(week)} against ${rate(before)}${per}.`;
+  }
+  return `${INDENT}${label}: ${changeOf(week, before)} (${money(week)} against ${money(before)}${per}).`;
+}
+
+function trendSection(numbers: WeekNumbers, trend: Trend): string[] {
+  if (trend.kind === 'first-week') {
+    return [
+      '2. Trending',
+      `${INDENT}This is the first week in your record, so there is nothing to hold it against yet.`,
+      trustLine(trustOf(0, 0), 0, 'weeks', 'before this one'),
+    ];
+  }
+  if (trend.kind === 'too-few') {
+    const before = trend.weeksBefore;
+    return [
+      '2. Trending',
+      `${INDENT}Too few weeks for a trend: ${counted(before.length, 'worked week')} before this one (${before.join(', ')}), and it takes ${String(MIN_TREND_WEEKS)}.`,
+      trustLine(trustOf(0, 0), before.length, 'weeks', 'before this one'),
+    ];
+  }
+  const weeks = `${String(trend.weeksBefore.length)} worked weeks before`;
+  const missing =
+    trend.missingWeeks.length === 0
+      ? ''
+      : `; no week of ${trend.missingWeeks.join(', ')} in your record`;
+  const thin = [numbers.daysWorked, trend.daysBefore].filter((days) =>
+    isThinCount(days, 'days'),
+  ).length;
+  return [
+    `2. Trending (against the ${weeks}: ${trend.weeksBefore.join(', ')}${missing})`,
+    againstLine('Pay for the week', numbers.totalCents, trend.payCents, ' a week'),
+    againstLine('For each hour online', numbers.perHrOnlineCents, trend.perHrOnlineCents, ''),
+    `${INDENT}Online with no trip: ${counted(numbers.deadMin, 'minute')} against ${String(Math.round(trend.deadMin))} a week.`,
+    trustLine(
+      trustOf(thin, 2),
+      numbers.daysWorked + trend.daysBefore,
+      'days',
+      `the week and the ${String(trend.weeksBefore.length)} weeks before`,
+    ),
+  ];
+}
+
+// --- sections 3 to 5: the rankings ---
+
+interface RankingWords {
+  readonly number: number;
+  readonly title: string;
+  /** What follows "over your N weeks" in the heading. */
+  readonly how: string;
+  /** The groups in the plural, for the lines that count them. */
+  readonly plural: string;
+  /** The trust line's slice. */
+  readonly slice: string;
+  readonly showsBeforeTips: boolean;
+  readonly apartLabel: string | null;
+}
+
+const ZONE_WORDS: RankingWords = {
+  number: 3,
+  title: 'Where you make the most',
+  how: 'by pay for each hour on a trip; a zone is where a trip ended',
+  plural: 'zones',
+  slice: 'the zones you can choose',
+  showsBeforeTips: false,
+  apartLabel: 'Reported, never ranked (not a place you can choose)',
+};
+const TYPE_WORDS: RankingWords = {
+  number: 4,
+  title: 'Delivery types',
+  how: 'by pay for each hour on a trip, before tips beside it',
+  plural: 'trip types',
+  slice: 'every trip type',
+  showsBeforeTips: true,
+  apartLabel: null,
+};
+const BAND_WORDS: RankingWords = {
+  number: 5,
+  title: 'Time of day',
+  how: 'by pay for each hour on a trip; a band is the hours a trip started in',
+  plural: 'bands',
+  slice: 'every time of day',
+  showsBeforeTips: false,
+  apartLabel: null,
+};
+
+const QUALITY_WORDS: Readonly<Record<string, string>> = {
+  neighborhood: 'neighborhood',
+  'borough-wide': 'borough-wide: the whole borough as one zone',
+  unverified: 'a locality not seen before',
+};
+
+/** A group's name as he reads it: a zone with how fine it is, a band with
+ * its hours, a dropoff with no zone said as such (the app printed none, or
+ * the address could not be read). */
+function nameOf(group: RankedGroup): string {
+  if (group.name === null) return 'no dropoff zone read';
+  const band = TIME_OF_DAY_BANDS.find((candidate) => candidate.name === group.name);
+  if (group.quality === null && band !== undefined) {
+    return `${band.name} (${String(band.fromHour)}-${String(band.toHour)})`;
+  }
+  const quality = group.quality === null ? undefined : QUALITY_WORDS[group.quality];
+  return quality === undefined ? group.name : `${group.name} (${quality})`;
+}
+
+function weekBesideOf(week: GroupFigures | null): string {
+  if (week === null) return ' This week: none.';
+  if (isThinCount(week.trips, 'runs')) {
+    return ` This week: ${counted(week.trips, 'trip')}, too few to rate.`;
+  }
+  return ` This week: ${rate(week.perHrOnTripCents)}/hr over ${counted(week.trips, 'trip')}.`;
+}
+
+function groupLine(group: RankedGroup, words: RankingWords, showsWeek: boolean): string {
+  const { record } = group;
+  const beforeTips = words.showsBeforeTips
+    ? ` (${rate(record.perHrOnTripNoTipCents)} before tips)`
+    : '';
+  const beside = showsWeek ? weekBesideOf(group.week) : '';
+  return `${nameOf(group)}: ${rate(record.perHrOnTripCents)}/hr${beforeTips}, ${money(record.totalCents)} over ${counted(record.trips, 'trip')}.${beside}`;
+}
+
+/** The groups a section only reports: the first few by name with their
+ * trips, the rest counted. */
+function reportedLine(label: string, groups: readonly RankedGroup[], plural: string): string[] {
+  if (groups.length === 0) return [];
+  const named = groups
+    .slice(0, MAX_REPORTED_NAMED)
+    .map((group) => `${nameOf(group)}, ${counted(group.record.trips, 'trip')}`);
+  const rest = groups.slice(MAX_REPORTED_NAMED);
+  const restTrips = rest.reduce((sum, group) => sum + group.record.trips, 0);
+  const more =
+    rest.length === 0
+      ? []
+      : [`and ${String(rest.length)} more ${plural}, ${counted(restTrips, 'trip')}`];
+  return [`${INDENT}${label}: ${[...named, ...more].join('; ')}.`];
+}
+
+function rankedLines(ranking: Ranking, words: RankingWords, showsWeek: boolean): string[] {
+  const thick = `more than ${counted(THIN_LIMITS.runs, 'trip')}`;
+  if (ranking.ranked.length < 2) {
+    return [
+      `${INDENT}No ranking yet: fewer than two ${words.plural} have ${thick}.`,
+      ...ranking.ranked.map((group) => `${INDENT}${groupLine(group, words, showsWeek)}`),
+    ];
+  }
+  const rest = ranking.ranked.length - MAX_RANKED_SHOWN;
+  return [
+    ...ranking.ranked
+      .slice(0, MAX_RANKED_SHOWN)
+      .map(
+        (group, index) => `${INDENT}${String(index + 1)}. ${groupLine(group, words, showsWeek)}`,
+      ),
+    ...(rest > 0 ? [`${INDENT}and ${String(rest)} more ${words.plural} with ${thick}.`] : []),
+  ];
+}
+
+function rankingSection(ranking: Ranking, words: RankingWords, weeksOnRecord: number): string[] {
+  const isFirstWeek = weeksOnRecord === 1;
+  const over = isFirstWeek
+    ? 'over this week alone, the first in your record'
+    : `over your ${String(weeksOnRecord)} weeks`;
+  const subject = words.number === ZONE_WORDS.number ? 'dropoff zones ' : '';
+  const considered = [...ranking.ranked, ...ranking.thin];
+  const trips = considered.reduce((sum, group) => sum + group.record.trips, 0);
+  return [
+    `${String(words.number)}. ${words.title} (${subject}${over}, ${words.how})`,
+    ...rankedLines(ranking, words, !isFirstWeek),
+    ...reportedLine('Too few trips to rank', ranking.thin, words.plural),
+    ...(words.apartLabel === null
+      ? []
+      : reportedLine(words.apartLabel, ranking.apart, words.plural)),
+    trustLine(trustOf(ranking.thin.length, considered.length), trips, 'trips', words.slice),
+  ];
+}
+
+// --- the whole ---
+
+/** The summary as text: a heading line, then the five sections, a blank
+ * line between them. */
+export function renderWeeklySummary(summary: WeeklySummary): string {
+  const { numbers, trend, weeksOnRecord } = summary;
+  const heading = `Weekly summary: week ${numbers.weekStart} to ${numbers.weekEnd}, ${counted(numbers.daysWorked, 'day')} worked`;
+  return [
+    [heading],
+    weekSection(numbers),
+    trendSection(numbers, trend),
+    rankingSection(summary.zones, ZONE_WORDS, weeksOnRecord),
+    rankingSection(summary.types, TYPE_WORDS, weeksOnRecord),
+    rankingSection(summary.bands, BAND_WORDS, weeksOnRecord),
+  ]
+    .map((section) => section.join('\n'))
+    .join('\n\n');
+}

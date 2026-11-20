@@ -42,7 +42,7 @@ describe('rankings (unit: ranking)', () => {
     expect(zones.ranked.map((group) => group.name)).not.toContain('Forest Hills');
   });
 
-  it('a zone he cannot choose is reported apart, thick or not: borough unknown, a locality never seen, no dropoff printed', () => {
+  it('a zone he cannot choose is reported apart, thick or not: borough unknown, a locality never seen, a dropoff no zone was read from', () => {
     const zones = rankingOf(db, 'zone', FIXTURE_WEEK);
 
     expect(

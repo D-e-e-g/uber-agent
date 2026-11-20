@@ -26,7 +26,7 @@ import type { DaySummary, Run, WeekSummary } from '../../src/schemas.js';
 //   Forest Hills (neigh.)    Order and pay  afternoon  3 before, 30 min $30.00 (thin: the best rate, never ranked)
 //   NYC (borough unknown)    EATS Delivery  lunch      7 before, 30 min $10.00 (thick, never ranked: not a place he can choose)
 //   Newtown Test (unverified) EATS Delivery lunch      1 in the week, 30 min $10.00
-//   no dropoff printed       EATS Delivery  lunch      1 before, 30 min $10.00
+//   no dropoff zone read     EATS Delivery  lunch      1 before, 30 min $10.00
 // plus one driver cancel in the week, which is not a trip.
 
 export const FIXTURE_WEEK = '2026-04-06';
