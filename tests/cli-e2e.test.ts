@@ -554,7 +554,7 @@ describe('ingest-web command', () => {
         '   $42.22: fare $30.72, promotions $5.00, tips $6.50.',
         '   3 h 10 m online, $13.33 for each hour online ($11.75 without promotions).',
         '   25 minutes online with no trip.',
-        '   2 trips, $21.07 for each hour on a trip.',
+        '   2 trips, too few to rate for each hour on a trip.',
       ].join('\n'),
     );
   });
@@ -566,7 +566,10 @@ describe('ingest-web command', () => {
       ['weekly-summary', '--week', '2026-01-05', '--data', 'golden-web'],
       keylessEnv(),
     );
-    const notMonday = await runCli(['weekly-summary', '--week', '2026-06-02'], keylessEnv());
+    const notMonday = await runCli(
+      ['weekly-summary', '--week', '2026-06-02', '--data', 'golden-web'],
+      keylessEnv(),
+    );
 
     // Assert
     expect(latest.code).toBe(0);
@@ -577,7 +580,8 @@ describe('ingest-web command', () => {
       'no week starting 2026-01-05 in the store; its weeks start 2026-06-01',
     );
     expect(notMonday.code).toBe(1);
-    expect(notMonday.stderr).toContain('2026-06-02');
+    expect(notMonday.stdout).toBe('');
+    expect(notMonday.stderr).toContain('2026-06-02 is not a Monday');
   });
 
   it('replays the same week again as a merge that leaves the store byte-identical', async () => {

@@ -104,10 +104,5 @@ describe('rankings (unit: ranking)', () => {
       ['Hollis', 2700, 4, 4],
       ['Astoria', 4800, 2, null],
     ]);
-    expect(zones.recordTrips).toBe(17);
-  });
-
-  it('counts the trips of the record behind the ranking', () => {
-    expect(rankingOf(db, 'type', FIXTURE_WEEK).recordTrips).toBe(32);
   });
 });

@@ -241,8 +241,8 @@ function runsOf(): Run[] {
   return [...trips, CANCEL_IN_THE_WEEK];
 }
 
-/** The store, cut to the weeks before `untilExclusive` when given (a
- * record as it stood on an earlier Monday). */
+/** The store, cut to the weeks named when any are (a record as it stood
+ * on an earlier Monday). */
 export function fixtureSource(weekStarts: readonly string[] = FIXTURE_WEEK_STARTS): DatasetSource {
   const shapes = WEEK_SHAPES.filter((shape) => weekStarts.includes(shape.start));
   const inWeeks = (date: string): boolean =>

@@ -108,12 +108,12 @@ describe('the weekly summary as he reads it', () => {
         '   Brooklyn (borough-wide: the whole borough as one zone): $20.00/hr, $120.00 over 6 trips. This week: none.',
         '   Too few trips to rank: Hollis (neighborhood), 4 trips; Astoria (neighborhood), 2 trips.',
         '   Reported, never ranked (not a place you can choose): NYC (borough unknown), 4 trips; no dropoff zone read, 1 trip.',
-        '   Trust: partly thin: 2 of 3 - 12 trips (the zones you can choose)',
+        '   Trust: no call - 12 trips (the zones you can choose)',
       ].join('\n'),
     );
   });
 
-  it('a week of 3 or fewer days is no call: the money is exact, the hourly rate too thin to read as a pattern', () => {
+  it('a week of 3 or fewer days is thin: the money is exact, the hourly rate too thin to read as a pattern', () => {
     const summary = weeklySummaryOf(db, FIXTURE_WEEK);
 
     const text = renderWeeklySummary({
@@ -123,14 +123,14 @@ describe('the weekly summary as he reads it', () => {
 
     expect(sectionOf(text, 1).split('\n').slice(-2)).toStrictEqual([
       '   3 days is too few to read the hourly rate as a pattern; the money is exact.',
-      '   Trust: no call - 3 days (the week)',
+      '   Trust: partly thin: 1 of 2 - 3 days (the week)',
     ]);
     expect(sectionOf(text, 2).split('\n').at(-1)).toBe(
       '   Trust: partly thin: 1 of 2 - 19 days (the week and the 4 weeks before)',
     );
   });
 
-  it('a pay or rate within half a percent of the weeks before reads level, and a rise reads up', () => {
+  it('a pay or rate under half a percent from the weeks before reads level, a rise reads up, and half a percent rounds the same way up or down', () => {
     const summary = weeklySummaryOf(db, FIXTURE_WEEK);
 
     const text = renderWeeklySummary({
@@ -143,6 +143,45 @@ describe('the weekly summary as he reads it', () => {
     );
     expect(sectionOf(text, 2)).toContain(
       '   For each hour online: up 25% ($25.00 against $20.00).',
+    );
+    const half = (totalCents: number): string =>
+      sectionOf(
+        renderWeeklySummary({ ...summary, numbers: { ...summary.numbers, totalCents } }),
+        2,
+      );
+    expect(half(50250)).toContain('   Pay for the week: up 1% ($502.50 against $500.00 a week).');
+    expect(half(49750)).toContain('   Pay for the week: down 1% ($497.50 against $500.00 a week).');
+  });
+
+  it('a week of 5 or fewer trips prints its trips and no rate for each hour on a trip, and the trust line counts it thin', () => {
+    const summary = weeklySummaryOf(db, FIXTURE_WEEK);
+
+    const text = renderWeeklySummary({
+      ...summary,
+      numbers: { ...summary.numbers, trips: 2, perHrOnTripCents: 2000 },
+    });
+
+    expect(sectionOf(text, 1).split('\n').slice(-2)).toStrictEqual([
+      '   2 trips, too few to rate for each hour on a trip.',
+      '   Trust: partly thin: 1 of 2 - 5 days (the week)',
+    ]);
+  });
+
+  it('one thick group and no thin one is still no ranking, so no call', () => {
+    const summary = weeklySummaryOf(db, FIXTURE_WEEK);
+    const [only] = summary.types.ranked;
+    if (only === undefined) throw new Error('the fixture ranks trip types');
+
+    const text = renderWeeklySummary({
+      ...summary,
+      types: { ranked: [only], thin: [], apart: [] },
+    });
+
+    expect(sectionOf(text, 4).split('\n').slice(1, 2)).toStrictEqual([
+      '   No ranking yet: fewer than two trip types have more than 5 trips.',
+    ]);
+    expect(sectionOf(text, 4).split('\n').at(-1)).toBe(
+      '   Trust: no call - 6 trips (every trip type)',
     );
   });
 
@@ -163,7 +202,6 @@ describe('the weekly summary as he reads it', () => {
         ranked: many.map((name) => group(name, 10)),
         thin: names.map((name) => group(`thin ${name}`, 2)),
         apart: [],
-        recordTrips: 154,
       },
     });
 

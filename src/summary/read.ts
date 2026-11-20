@@ -1,4 +1,5 @@
 import { MAX_RESULT_ROWS, type QueryDb, type QueryRow } from '../agent/queryDb.js';
+import { shiftIsoDate } from '../weather/localTime.js';
 
 // Reading the read model for the weekly summary: the same read-only
 // database and the same views the chat queries, read by fixed SQL. The
@@ -6,7 +7,7 @@ import { MAX_RESULT_ROWS, type QueryDb, type QueryRow } from '../agent/queryDb.j
 // it is let in only as a date.
 
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-export const DAYS_PER_WEEK = 7;
+const DAYS_PER_WEEK = 7;
 
 /** A date as a SQL literal; anything that is not YYYY-MM-DD is a bug. */
 export function dateLiteral(date: string): string {
@@ -14,22 +15,23 @@ export function dateLiteral(date: string): string {
   return `'${date}'`;
 }
 
-export function addDays(date: string, days: number): string {
-  const [year = 0, month = 1, day = 1] = date.split('-').map(Number);
-  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+/** The Monday after `weekStart`: the first day that is not in that pay
+ * week. A week is the seven days from its Monday, whatever end date its
+ * week row carries, so the heading and every figure cut it the same way. */
+export function weekEndOf(weekStart: string): string {
+  return shiftIsoDate(weekStart, DAYS_PER_WEEK);
 }
 
-/** The earnings days of the pay week that starts on `weekStart`: seven
- * days from it, whatever end date the week row carries. */
+/** The earnings days of the pay week that starts on `weekStart`. */
 export function inWeekSql(column: string, weekStart: string): string {
-  const end = addDays(weekStart, DAYS_PER_WEEK);
+  const end = weekEndOf(weekStart);
   return `${column} >= ${dateLiteral(weekStart)} AND ${column} < ${dateLiteral(end)}`;
 }
 
 /** Every earnings day up to the end of that week: the record as it stood
  * when the week closed, so an older week's summary never reads a later one. */
 export function throughWeekSql(column: string, weekStart: string): string {
-  return `${column} < ${dateLiteral(addDays(weekStart, DAYS_PER_WEEK))}`;
+  return `${column} < ${dateLiteral(weekEndOf(weekStart))}`;
 }
 
 function pageOf(db: QueryDb, sql: string): readonly QueryRow[] {

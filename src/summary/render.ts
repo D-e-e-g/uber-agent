@@ -10,8 +10,9 @@ import type { WeeklySummary } from './weeklySummary.js';
 // The weekly summary as he reads it: five short sections in the order he
 // asked for them, plain lines, every section closed by a trust line in the
 // chat's own words (solid, partly thin: N of M, no call), computed from the
-// counts the section rests on. Nothing here computes a figure: the facts
-// arrive whole (weeklySummary.ts) and are only put into words.
+// counts the section rests on. No money or rate is computed here: the facts
+// arrive whole (weeklySummary.ts) and are put into words, with the percent
+// change of the trend and the trust counts worked out from them.
 //
 // The rules the lines keep
 // - a group thin in the week is shown with its trips and no rate: a rate on
@@ -30,6 +31,8 @@ const INDENT = '   ';
 const MAX_RANKED_SHOWN = 12;
 const MAX_REPORTED_NAMED = 5;
 const PERCENT = 100;
+/** A ranking takes two thick groups; one alone has nothing to lead. */
+const MIN_RANKED = 2;
 
 function money(cents: number): string {
   return `$${formatCentsToDisplayDollars(Math.round(cents))}`;
@@ -43,10 +46,10 @@ function counted(count: number, singular: string): string {
   return `${String(count)} ${singular}${count === 1 ? '' : 's'}`;
 }
 
-/** A trust label from the groups a section rests on: no call when none is
- * thick, solid when all are, partly thin with the share otherwise (the
- * chat's rule, protocol.ts trustLabelOf). */
-function trustOf(thin: number, of: number): TrustLabel {
+/** A trust label from the counts a section rests on, in the chat's words
+ * (protocol.ts TRUST_WORDS): no call when none is thick, solid when all
+ * are, partly thin with the share otherwise. */
+function trustFromCounts(thin: number, of: number): TrustLabel {
   if (of === 0 || thin === of) return { trust: 'no call', thinShare: null };
   if (thin === 0) return { trust: 'solid', thinShare: null };
   return { trust: 'partly thin', thinShare: { thin, of } };
@@ -62,29 +65,42 @@ function weekSection(numbers: WeekNumbers): string[] {
   const hours = Math.floor(numbers.onlineMin / MINUTES_PER_HOUR);
   const minutes = numbers.onlineMin % MINUTES_PER_HOUR;
   const isThin = isThinCount(numbers.daysWorked, 'days');
+  // The same rule the rankings keep: 5 or fewer trips carry no rate.
+  const isThinOnTrips = isThinCount(numbers.trips, 'runs');
+  const onTrip = isThinOnTrips
+    ? 'too few to rate for each hour on a trip'
+    : `${rate(numbers.perHrOnTripCents)} for each hour on a trip`;
   return [
     '1. The week',
     `${INDENT}${money(numbers.totalCents)}: fare ${money(numbers.fareCents)}, promotions ${money(numbers.promotionsCents)}, tips ${money(numbers.tipCents)}.`,
     `${INDENT}${String(hours)} h ${String(minutes)} m online, ${rate(numbers.perHrOnlineCents)} for each hour online (${rate(numbers.perHrOnlineNoPromoCents)} without promotions).`,
     `${INDENT}${counted(numbers.deadMin, 'minute')} online with no trip.`,
-    `${INDENT}${counted(numbers.trips, 'trip')}, ${rate(numbers.perHrOnTripCents)} for each hour on a trip.`,
+    `${INDENT}${counted(numbers.trips, 'trip')}, ${onTrip}.`,
     ...(isThin
       ? [
           `${INDENT}${counted(numbers.daysWorked, 'day')} is too few to read the hourly rate as a pattern; the money is exact.`,
         ]
       : []),
-    trustLine(trustOf(isThin ? 1 : 0, 1), numbers.daysWorked, 'days', 'the week'),
+    // Two counts carry the section: the days behind the rate for each hour
+    // online, the trips behind the rate for each hour on a trip.
+    trustLine(
+      trustFromCounts([isThin, isThinOnTrips].filter(Boolean).length, 2),
+      numbers.daysWorked,
+      'days',
+      'the week',
+    ),
   ];
 }
 
 // --- section 2: trending ---
 
 /** The week against the weeks before in words: "down 6%", "up 12%", or
- * "level" when the change rounds to no percent. */
+ * "level" when the change rounds to no percent. The size is rounded, then
+ * the direction named, so a rise and a fall of the same size read alike. */
 function changeOf(week: number, before: number): string {
-  const percent = Math.round(((week - before) / before) * PERCENT);
+  const percent = Math.round((Math.abs(week - before) / before) * PERCENT);
   if (percent === 0) return 'level';
-  return `${percent > 0 ? 'up' : 'down'} ${String(Math.abs(percent))}%`;
+  return `${week > before ? 'up' : 'down'} ${String(percent)}%`;
 }
 
 function againstLine(
@@ -104,7 +120,7 @@ function trendSection(numbers: WeekNumbers, trend: Trend): string[] {
     return [
       '2. Trending',
       `${INDENT}This is the first week in your record, so there is nothing to hold it against yet.`,
-      trustLine(trustOf(0, 0), 0, 'weeks', 'before this one'),
+      trustLine(trustFromCounts(0, 0), 0, 'weeks', 'before this one'),
     ];
   }
   if (trend.kind === 'too-few') {
@@ -112,7 +128,7 @@ function trendSection(numbers: WeekNumbers, trend: Trend): string[] {
     return [
       '2. Trending',
       `${INDENT}Too few weeks for a trend: ${counted(before.length, 'worked week')} before this one (${before.join(', ')}), and it takes ${String(MIN_TREND_WEEKS)}.`,
-      trustLine(trustOf(0, 0), before.length, 'weeks', 'before this one'),
+      trustLine(trustFromCounts(0, 0), before.length, 'weeks', 'before this one'),
     ];
   }
   const weeks = `${String(trend.weeksBefore.length)} worked weeks before`;
@@ -129,7 +145,7 @@ function trendSection(numbers: WeekNumbers, trend: Trend): string[] {
     againstLine('For each hour online', numbers.perHrOnlineCents, trend.perHrOnlineCents, ''),
     `${INDENT}Online with no trip: ${counted(numbers.deadMin, 'minute')} against ${String(Math.round(trend.deadMin))} a week.`,
     trustLine(
-      trustOf(thin, 2),
+      trustFromCounts(thin, 2),
       numbers.daysWorked + trend.daysBefore,
       'days',
       `the week and the ${String(trend.weeksBefore.length)} weeks before`,
@@ -142,6 +158,9 @@ function trendSection(numbers: WeekNumbers, trend: Trend): string[] {
 interface RankingWords {
   readonly number: number;
   readonly title: string;
+  /** What the groups are, said before the record in the heading; empty
+   * when the title already says it. */
+  readonly subject: string;
   /** What follows "over your N weeks" in the heading. */
   readonly how: string;
   /** The groups in the plural, for the lines that count them. */
@@ -155,6 +174,7 @@ interface RankingWords {
 const ZONE_WORDS: RankingWords = {
   number: 3,
   title: 'Where you make the most',
+  subject: 'dropoff zones ',
   how: 'by pay for each hour on a trip; a zone is where a trip ended',
   plural: 'zones',
   slice: 'the zones you can choose',
@@ -164,6 +184,7 @@ const ZONE_WORDS: RankingWords = {
 const TYPE_WORDS: RankingWords = {
   number: 4,
   title: 'Delivery types',
+  subject: '',
   how: 'by pay for each hour on a trip, before tips beside it',
   plural: 'trip types',
   slice: 'every trip type',
@@ -173,6 +194,7 @@ const TYPE_WORDS: RankingWords = {
 const BAND_WORDS: RankingWords = {
   number: 5,
   title: 'Time of day',
+  subject: '',
   how: 'by pay for each hour on a trip; a band is the hours a trip started in',
   plural: 'bands',
   slice: 'every time of day',
@@ -234,7 +256,7 @@ function reportedLine(label: string, groups: readonly RankedGroup[], plural: str
 
 function rankedLines(ranking: Ranking, words: RankingWords, showsWeek: boolean): string[] {
   const thick = `more than ${counted(THIN_LIMITS.runs, 'trip')}`;
-  if (ranking.ranked.length < 2) {
+  if (ranking.ranked.length < MIN_RANKED) {
     return [
       `${INDENT}No ranking yet: fewer than two ${words.plural} have ${thick}.`,
       ...ranking.ranked.map((group) => `${INDENT}${groupLine(group, words, showsWeek)}`),
@@ -256,17 +278,24 @@ function rankingSection(ranking: Ranking, words: RankingWords, weeksOnRecord: nu
   const over = isFirstWeek
     ? 'over this week alone, the first in your record'
     : `over your ${String(weeksOnRecord)} weeks`;
-  const subject = words.number === ZONE_WORDS.number ? 'dropoff zones ' : '';
   const considered = [...ranking.ranked, ...ranking.thin];
   const trips = considered.reduce((sum, group) => sum + group.record.trips, 0);
   return [
-    `${String(words.number)}. ${words.title} (${subject}${over}, ${words.how})`,
+    `${String(words.number)}. ${words.title} (${words.subject}${over}, ${words.how})`,
     ...rankedLines(ranking, words, !isFirstWeek),
     ...reportedLine('Too few trips to rank', ranking.thin, words.plural),
     ...(words.apartLabel === null
       ? []
       : reportedLine(words.apartLabel, ranking.apart, words.plural)),
-    trustLine(trustOf(ranking.thin.length, considered.length), trips, 'trips', words.slice),
+    // No ranking is no call, whatever the one thick group shows.
+    trustLine(
+      ranking.ranked.length < MIN_RANKED
+        ? trustFromCounts(0, 0)
+        : trustFromCounts(ranking.thin.length, considered.length),
+      trips,
+      'trips',
+      words.slice,
+    ),
   ];
 }
 

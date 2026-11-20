@@ -1,14 +1,13 @@
 import { measureExpressionOf } from '../agent/meaning.js';
 import type { QueryDb } from '../agent/queryDb.js';
 import {
-  addDays,
   allRowsOf,
   dateLiteral,
-  DAYS_PER_WEEK,
   inWeekSql,
   numberOf,
   rowOf,
   textOf,
+  weekEndOf,
   wholeOf,
 } from './read.js';
 
@@ -38,10 +37,11 @@ export const MIN_TREND_WEEKS = 3;
 
 /** A week row in the words of day_rates, so the per-hour-online measures
  * read it as written. */
-const WEEK_ROWS = `(SELECT week_start, week_end, online_min, online_min - active_min AS dead_min, net_fare_cents, tip_cents, other_earnings_cents AS promotions_cents, total_cents FROM weeks)`;
+const WEEK_ROWS = `(SELECT week_start, online_min, online_min - active_min AS dead_min, net_fare_cents, tip_cents, other_earnings_cents AS promotions_cents, total_cents FROM weeks)`;
 
 export interface WeekNumbers {
   readonly weekStart: string;
+  /** The Monday after it: the first day not in the week. */
   readonly weekEnd: string;
   /** Days with online time in the week. */
   readonly daysWorked: number;
@@ -145,7 +145,7 @@ export function weekNumbersOf(db: QueryDb, weekStart: string): WeekNumbers {
   );
   return {
     weekStart,
-    weekEnd: textOf(week, 'week_end') ?? addDays(weekStart, DAYS_PER_WEEK),
+    weekEnd: weekEndOf(weekStart),
     daysWorked: daysWorkedOf(db, [weekStart]),
     totalCents: wholeOf(week, 'total_cents'),
     fareCents: wholeOf(week, 'net_fare_cents'),
@@ -163,7 +163,7 @@ export function weekNumbersOf(db: QueryDb, weekStart: string): WeekNumbers {
 /** The Mondays from `first` up to `weekStart` that no week row starts on. */
 function missingWeeksOf(first: string, weekStart: string, known: readonly string[]): string[] {
   const missing: string[] = [];
-  for (let monday = first; monday < weekStart; monday = addDays(monday, DAYS_PER_WEEK)) {
+  for (let monday = first; monday < weekStart; monday = weekEndOf(monday)) {
     if (!known.includes(monday)) missing.push(monday);
   }
   return missing;

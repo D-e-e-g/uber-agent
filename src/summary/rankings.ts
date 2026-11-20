@@ -62,8 +62,6 @@ export interface Ranking {
   readonly thin: readonly RankedGroup[];
   /** Zones he cannot choose: reported, most trips first, never ranked. */
   readonly apart: readonly RankedGroup[];
-  /** Every trip of the record. */
-  readonly recordTrips: number;
 }
 
 function groupsSql(dimension: RankingDimension, where: string): string {
@@ -118,6 +116,5 @@ export function rankingOf(db: QueryDb, dimension: RankingDimension, weekStart: s
     ranked: choosable.filter((group) => !isThin(group)),
     thin: choosable.filter(isThin).sort(byTripsThenName),
     apart: groups.filter((group) => !isChoosable(dimension, group)).sort(byTripsThenName),
-    recordTrips: groups.reduce((sum, group) => sum + group.record.trips, 0),
   };
 }
