@@ -6,6 +6,7 @@ import { TRUST_WORDS, type Trust } from '../agent/protocol.js';
 import type { QueryDb, QueryRow, SqlValue } from '../agent/queryDb.js';
 import { isThinCount, type ThinUnit } from '../agent/sampleSize.js';
 import { WAIT_MIN_SQL, WAIT_ROWS_SQL } from '../agent/waitRule.js';
+import { CHOOSABLE_ZONE_QUALITIES } from '../agent/zoneLabels.js';
 import { describeZodIssues } from '../schemas.js';
 
 // The reference pins (M5 Task 15, D1; per dataset from his order of
@@ -272,17 +273,16 @@ function hourWindow(db: QueryDb): QuestionReference {
   };
 }
 
-/** The zone leader is a place he can choose to take orders to: a
- * neighborhood or a borough, never the ambiguous "NYC (borough unknown)"
- * group or an unreadable dropoff, which an answer reports but cannot
- * recommend. */
-const CHOOSABLE_ZONE_QUALITIES = "'neighborhood', 'borough-wide'";
+/** The zone leader is a place he can choose to take orders to
+ * (zoneLabels.ts), never the ambiguous "NYC (borough unknown)" group or an
+ * unreadable dropoff, which an answer reports but cannot recommend. */
+const CHOOSABLE_ZONES_SQL = CHOOSABLE_ZONE_QUALITIES.map(sqlLiteral).join(', ');
 
 function dropoffZone(db: QueryDb): QuestionReference {
   const number = 3;
   const leader = leaderOf(
     db,
-    `SELECT dropoff_zone, zone_quality, COUNT(*) AS n, ${ACTIVE_RATE} FROM runs WHERE ${COMPLETED} AND zone_quality IN (${CHOOSABLE_ZONE_QUALITIES}) GROUP BY dropoff_zone, zone_quality ORDER BY active_cents_per_hr DESC, n DESC, dropoff_zone ASC`,
+    `SELECT dropoff_zone, zone_quality, COUNT(*) AS n, ${ACTIVE_RATE} FROM runs WHERE ${COMPLETED} AND zone_quality IN (${CHOOSABLE_ZONES_SQL}) GROUP BY dropoff_zone, zone_quality ORDER BY active_cents_per_hr DESC, n DESC, dropoff_zone ASC`,
     'n',
     'runs',
   );
@@ -349,7 +349,7 @@ function dropoffWait(db: QueryDb): QuestionReference {
   const number = 8;
   const leader = leaderOf(
     db,
-    `SELECT dropoff_zone, zone_quality, COUNT(*) AS n, AVG(${WAIT_MIN_SQL}) AS wait_min FROM runs WHERE ${COMPLETED} AND ${WAIT_ROWS_SQL} AND zone_quality IN (${CHOOSABLE_ZONE_QUALITIES}) GROUP BY dropoff_zone, zone_quality ORDER BY wait_min DESC, n DESC, dropoff_zone ASC`,
+    `SELECT dropoff_zone, zone_quality, COUNT(*) AS n, AVG(${WAIT_MIN_SQL}) AS wait_min FROM runs WHERE ${COMPLETED} AND ${WAIT_ROWS_SQL} AND zone_quality IN (${CHOOSABLE_ZONES_SQL}) GROUP BY dropoff_zone, zone_quality ORDER BY wait_min DESC, n DESC, dropoff_zone ASC`,
     'n',
     'runs',
   );
