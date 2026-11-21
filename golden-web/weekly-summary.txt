@@ -1,0 +1,31 @@
+Weekly summary: week 2026-06-01 to 2026-06-08, 6 days worked
+
+1. The week
+   $1150.88: fare $946.60, promotions $35.23, tips $169.05.
+   40 h 16 m online, $28.58 for each hour online ($27.71 without promotions).
+   183 minutes online with no trip.
+   48 trips, $29.28 for each hour on a trip.
+   Trust: solid - 6 days (the week)
+
+2. Trending
+   This is the first week in your record, so there is nothing to hold it against yet.
+   Trust: no call - 0 weeks (before this one)
+
+3. Where you make the most (dropoff zones over this week alone, the first in your record, by pay for each hour on a trip; a zone is where a trip ended)
+   No ranking yet: fewer than two zones have more than 5 trips.
+   Brooklyn (borough-wide: the whole borough as one zone): $32.79/hr, $388.02 over 15 trips.
+   Too few trips to rank: Astoria (neighborhood), 4 trips; Flushing (neighborhood), 4 trips; Woodside (neighborhood), 3 trips; South Richmond Hill (neighborhood), 2 trips; Whitestone (neighborhood), 2 trips; and 17 more zones, 17 trips.
+   Reported, never ranked (not a place you can choose): NYC (borough unknown), 1 trip.
+   Trust: no call - 47 trips (the zones you can choose)
+
+4. Delivery types (over this week alone, the first in your record, by pay for each hour on a trip, before tips beside it)
+   1. EATS Delivery: $33.74/hr ($28.21 before tips), $659.59 over 28 trips.
+   2. Shop and pay: $24.28/hr ($21.10 before tips), $381.58 over 16 trips.
+   Too few trips to rank: Order and pay, 2 trips; Courier, 1 trip; Courier Saver, 1 trip.
+   Trust: partly thin: 3 of 5 - 48 trips (every trip type)
+
+5. Time of day (over this week alone, the first in your record, by pay for each hour on a trip; a band is the hours a trip started in)
+   1. dinner (17-20): $33.56/hr, $423.40 over 15 trips.
+   2. late (21-3): $29.96/hr, $474.89 over 25 trips.
+   Too few trips to rank: afternoon (14-16), 4 trips; lunch (11-13), 2 trips; morning (4-10), 2 trips.
+   Trust: partly thin: 3 of 5 - 48 trips (every time of day)
