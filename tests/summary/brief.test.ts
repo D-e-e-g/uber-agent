@@ -3,6 +3,7 @@ import type { QueryDb } from '../../src/agent/queryDb.js';
 import { BRIEF_ITEMS, checkBrief, type BriefInput } from '../../src/summary/brief.js';
 import { factSheetOf, type FactSheet } from '../../src/summary/factSheet.js';
 import { weeklySummaryOf } from '../../src/summary/weeklySummary.js';
+import { factIdOf, groupIdOf, PAY_GAP, validBriefInput } from './briefFixture.js';
 import { FIXTURE_WEEK, openFixtureDb } from './weeksFixture.js';
 
 // The checks every reply of the model must pass before a word of it is
@@ -22,68 +23,9 @@ describe('the plain summary checks (unit: brief checks)', () => {
     db.close();
   });
 
-  function groupId(name: string): string {
-    const group = sheet.groups.find((candidate) => candidate.name === name);
-    if (group === undefined) throw new Error(`no group ${name}`);
-    return group.id;
-  }
-
-  function factId(says: string, groupName?: string): string {
-    const group = groupName === undefined ? null : groupId(groupName);
-    const fact = sheet.facts.find(
-      (candidate) => candidate.says === says && candidate.groupId === group,
-    );
-    if (fact === undefined) throw new Error(`no fact ${says}`);
-    return fact.id;
-  }
-
-  const RECORD_RATE = 'pay for each hour on a trip, on your record';
-  const PAY_GAP = 'how far pay for the week is from a usual week';
-
-  /** A reply that passes every check. */
-  function valid(): BriefInput {
-    return {
-      answers: [
-        {
-          item: 'made',
-          text: 'You made $450 this week, about $18 for each hour online.',
-          facts: [factId('pay for the week'), factId('pay for each hour online')],
-          directions: [],
-        },
-        {
-          item: 'trending',
-          text: 'Pay is down 10% on a usual week.',
-          facts: [factId(PAY_GAP)],
-          directions: [{ fact: factId(PAY_GAP), direction: 'down' }],
-        },
-        {
-          item: 'where',
-          text: 'Astoria leads your record at $30 an hour on a trip.',
-          facts: [factId(RECORD_RATE, 'Astoria (neighborhood)')],
-          directions: [],
-        },
-        {
-          item: 'types',
-          text: 'Courier ranks highest at $27 an hour on a trip.',
-          facts: [factId(RECORD_RATE, 'Courier')],
-          directions: [],
-        },
-        {
-          item: 'time',
-          text: 'Mornings rank highest at $27 an hour on a trip.',
-          facts: [factId(RECORD_RATE, 'morning (4-10)')],
-          directions: [],
-        },
-        {
-          item: 'standout',
-          text: 'The time online with no trip stands out: 300 minutes. Keep taking EATS Delivery trips.',
-          facts: [factId('minutes online with no trip')],
-          directions: [],
-        },
-      ],
-      keep: [groupId('EATS Delivery')],
-    };
-  }
+  const groupId = (name: string): string => groupIdOf(sheet, name);
+  const factId = (says: string, groupName?: string): string => factIdOf(sheet, says, groupName);
+  const valid = (): BriefInput => validBriefInput(sheet);
 
   /** The valid reply with one answer changed. */
   function withAnswer(item: string, change: Partial<BriefInput['answers'][number]>): BriefInput {
@@ -125,6 +67,17 @@ describe('the plain summary checks (unit: brief checks)', () => {
     expect(problemsOf(withAnswer('trending', { facts: [], directions: [] }))).toStrictEqual([
       '"trending" prints 10%, which is not the value of a fact it cites: cite the fact it comes from, or leave the number out',
     ]);
+  });
+
+  it("reads a group's own name as a name: the hours in a time of day are not figures to ground", () => {
+    expect(
+      problemsOf(
+        withAnswer('time', { text: 'Your best time is morning (4-10), at $27 an hour on a trip.' }),
+      ),
+    ).toStrictEqual([]);
+    expect(
+      problemsOf(withAnswer('time', { text: 'Mornings, 4 to 10, rank highest at $27 an hour.' })),
+    ).toHaveLength(2);
   });
 
   it("refuses a direction that is not the fact's own, and a gap cited with no direction declared", () => {

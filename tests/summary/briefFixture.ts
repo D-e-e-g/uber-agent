@@ -1,0 +1,68 @@
+import type { BriefInput } from '../../src/summary/brief.js';
+import type { FactSheet } from '../../src/summary/factSheet.js';
+
+// A reply of the model that passes every check on the fixture week's sheet
+// (weeksFixture.ts, the week of 2026-04-06), for the tests of the checks,
+// the writing loop and the command.
+
+export function groupIdOf(sheet: FactSheet, name: string): string {
+  const group = sheet.groups.find((candidate) => candidate.name === name);
+  if (group === undefined) throw new Error(`no group ${name}`);
+  return group.id;
+}
+
+export function factIdOf(sheet: FactSheet, says: string, groupName?: string): string {
+  const group = groupName === undefined ? null : groupIdOf(sheet, groupName);
+  const fact = sheet.facts.find(
+    (candidate) => candidate.says === says && candidate.groupId === group,
+  );
+  if (fact === undefined) throw new Error(`no fact ${says}`);
+  return fact.id;
+}
+
+export const RECORD_RATE = 'pay for each hour on a trip, on your record';
+export const PAY_GAP = 'how far pay for the week is from a usual week';
+
+export function validBriefInput(sheet: FactSheet): BriefInput {
+  return {
+    answers: [
+      {
+        item: 'made',
+        text: 'You made $450 this week, about $18 for each hour online.',
+        facts: [factIdOf(sheet, 'pay for the week'), factIdOf(sheet, 'pay for each hour online')],
+        directions: [],
+      },
+      {
+        item: 'trending',
+        text: 'Pay is down 10% on a usual week.',
+        facts: [factIdOf(sheet, PAY_GAP)],
+        directions: [{ fact: factIdOf(sheet, PAY_GAP), direction: 'down' }],
+      },
+      {
+        item: 'where',
+        text: 'Astoria leads your record at $30 an hour on a trip.',
+        facts: [factIdOf(sheet, RECORD_RATE, 'Astoria (neighborhood)')],
+        directions: [],
+      },
+      {
+        item: 'types',
+        text: 'Courier ranks highest at $27 an hour on a trip.',
+        facts: [factIdOf(sheet, RECORD_RATE, 'Courier')],
+        directions: [],
+      },
+      {
+        item: 'time',
+        text: 'Mornings rank highest at $27 an hour on a trip.',
+        facts: [factIdOf(sheet, RECORD_RATE, 'morning (4-10)')],
+        directions: [],
+      },
+      {
+        item: 'standout',
+        text: 'The time online with no trip stands out: 300 minutes. Keep taking EATS Delivery trips.',
+        facts: [factIdOf(sheet, 'minutes online with no trip')],
+        directions: [],
+      },
+    ],
+    keep: [groupIdOf(sheet, 'EATS Delivery')],
+  };
+}

@@ -20,6 +20,7 @@ import type { Fact, FactSheet, SheetGroup } from './factSheet.js';
 //   (agent/numbersInText.ts): at the precision printed, cents shown as
 //   dollars. Money and percent facts ground money and percents; counts
 //   (trips, days, minutes, hours) ground bare numbers only.
+//   A group's name printed whole is a name, not a figure.
 // - the direction check: the numbers checker reads numbers, not words, so
 //   "up" over a figure that fell would pass it. A gap therefore carries its
 //   direction on the sheet, and an answer that cites a gap must declare
@@ -106,13 +107,17 @@ function textProblems(answer: AnswerInput): string[] {
     : [];
 }
 
-function numberProblems(answer: AnswerInput, cited: readonly Fact[]): string[] {
+function numberProblems(answer: AnswerInput, cited: readonly Fact[], sheet: FactSheet): string[] {
   const valuesOf = (kinds: readonly Fact['kind'][]): number[] =>
     cited.filter((fact) => kinds.includes(fact.kind)).map((fact) => fact.value);
+  // A group's name printed as the sheet prints it is a name, whatever digits
+  // it holds ("morning (4-10)"): the checker sets a string cell aside as the
+  // data's own label.
+  const names = sheet.groups.map((group) => group.name);
   const ungrounded = ungroundedNumbers(
     stripControlCharacters(answer.text),
     '',
-    valuesOf(['money', 'percent']),
+    [...valuesOf(['money', 'percent']), ...names],
     valuesOf(['count']),
     [],
     valuesOf(['money']),
@@ -153,7 +158,7 @@ function answerProblems(answer: AnswerInput, sheet: FactSheet): string[] {
   return [
     ...textProblems(answer),
     ...unknown.map((id) => `"${answer.item}" cites ${id}, which is not on the sheet`),
-    ...numberProblems(answer, cited),
+    ...numberProblems(answer, cited, sheet),
     ...directionProblems(answer, cited),
   ];
 }
