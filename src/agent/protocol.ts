@@ -215,7 +215,7 @@ function withoutUnsupportedKeywords(value: unknown): unknown {
 /** A JSON Schema for a strict tool input, from the zod schema that
  * validates the same input on the way back (one declaration, two sides):
  * the draft header and the keywords strict mode refuses are left out. */
-function toolInputSchemaOf(schema: z.ZodType): Readonly<Record<string, unknown>> {
+export function toolInputSchemaOf(schema: z.ZodType): Readonly<Record<string, unknown>> {
   const { $schema: _draft, ...rest } = z.toJSONSchema(schema) as Record<string, unknown>;
   return withoutUnsupportedKeywords(rest) as Record<string, unknown>;
 }
