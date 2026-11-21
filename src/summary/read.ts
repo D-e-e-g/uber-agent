@@ -34,6 +34,11 @@ export function throughWeekSql(column: string, weekStart: string): string {
   return `${column} < ${dateLiteral(weekEndOf(weekStart))}`;
 }
 
+/** Every earnings day before that week: what was usual when it began. */
+export function beforeWeekSql(column: string, weekStart: string): string {
+  return `${column} < ${dateLiteral(weekStart)}`;
+}
+
 function pageOf(db: QueryDb, sql: string): readonly QueryRow[] {
   const result = db.runQuery(sql);
   if (!result.ok) throw new Error(`summary SQL failed (${result.kind}): ${result.message}`);

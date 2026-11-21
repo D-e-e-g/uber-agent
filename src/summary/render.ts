@@ -1,11 +1,11 @@
-import { TIME_OF_DAY_BANDS } from '../agent/meaning.js';
 import { sampleTextOf, trustTextOf, type SampleUnit, type TrustLabel } from '../agent/protocol.js';
 import { isThinCount, THIN_LIMITS } from '../agent/sampleSize.js';
 import { MINUTES_PER_HOUR } from '../dayBoundary.js';
-import { formatCentsToDisplayDollars } from '../money.js';
+import { changeOf, type Change } from './change.js';
 import type { GroupFigures, RankedGroup, Ranking } from './rankings.js';
 import { MIN_TREND_WEEKS, type Trend, type WeekNumbers } from './weekFacts.js';
 import type { WeeklySummary } from './weeklySummary.js';
+import { counted, groupNameOf, money } from './words.js';
 
 // The weekly summary as he reads it: five short sections in the order he
 // asked for them, plain lines, every section closed by a trust line in the
@@ -30,20 +30,11 @@ const INDENT = '   ';
  * the rest are counted. */
 const MAX_RANKED_SHOWN = 12;
 const MAX_REPORTED_NAMED = 5;
-const PERCENT = 100;
 /** A ranking takes two thick groups; one alone has nothing to lead. */
 const MIN_RANKED = 2;
 
-function money(cents: number): string {
-  return `$${formatCentsToDisplayDollars(Math.round(cents))}`;
-}
-
 function rate(cents: number | null): string {
   return cents === null ? 'no rate' : money(cents);
-}
-
-function counted(count: number, singular: string): string {
-  return `${String(count)} ${singular}${count === 1 ? '' : 's'}`;
 }
 
 /** A trust label from the counts a section rests on, in the chat's words
@@ -94,13 +85,11 @@ function weekSection(numbers: WeekNumbers): string[] {
 
 // --- section 2: trending ---
 
-/** The week against the weeks before in words: "down 6%", "up 12%", or
- * "level" when the change rounds to no percent. The size is rounded, then
- * the direction named, so a rise and a fall of the same size read alike. */
-function changeOf(week: number, before: number): string {
-  const percent = Math.round((Math.abs(week - before) / before) * PERCENT);
-  if (percent === 0) return 'level';
-  return `${week > before ? 'up' : 'down'} ${String(percent)}%`;
+/** A change in words: "down 6%", "up 12%", or "level" when it rounds to no
+ * percent (change.ts). */
+function changeWordsOf(change: Change): string {
+  if (change.direction === 'level') return 'level';
+  return `${change.direction} ${String(Math.round(change.percent))}%`;
 }
 
 function againstLine(
@@ -109,10 +98,11 @@ function againstLine(
   before: number | null,
   per: string,
 ): string {
-  if (week === null || before === null || before <= 0) {
+  const change = changeOf(week, before);
+  if (week === null || before === null || change === null) {
     return `${INDENT}${label}: ${rate(week)} against ${rate(before)}${per}.`;
   }
-  return `${INDENT}${label}: ${changeOf(week, before)} (${money(week)} against ${money(before)}${per}).`;
+  return `${INDENT}${label}: ${changeWordsOf(change)} (${money(week)} against ${money(before)}${per}).`;
 }
 
 function trendSection(numbers: WeekNumbers, trend: Trend): string[] {
@@ -202,25 +192,6 @@ const BAND_WORDS: RankingWords = {
   apartLabel: null,
 };
 
-const QUALITY_WORDS: Readonly<Record<string, string>> = {
-  neighborhood: 'neighborhood',
-  'borough-wide': 'borough-wide: the whole borough as one zone',
-  unverified: 'a locality not seen before',
-};
-
-/** A group's name as he reads it: a zone with how fine it is, a band with
- * its hours, a dropoff with no zone said as such (the app printed none, or
- * the address could not be read). */
-function nameOf(group: RankedGroup): string {
-  if (group.name === null) return 'no dropoff zone read';
-  const band = TIME_OF_DAY_BANDS.find((candidate) => candidate.name === group.name);
-  if (group.quality === null && band !== undefined) {
-    return `${band.name} (${String(band.fromHour)}-${String(band.toHour)})`;
-  }
-  const quality = group.quality === null ? undefined : QUALITY_WORDS[group.quality];
-  return quality === undefined ? group.name : `${group.name} (${quality})`;
-}
-
 function weekBesideOf(week: GroupFigures | null): string {
   if (week === null) return ' This week: none.';
   if (isThinCount(week.trips, 'runs')) {
@@ -235,7 +206,7 @@ function groupLine(group: RankedGroup, words: RankingWords, showsWeek: boolean):
     ? ` (${rate(record.perHrOnTripNoTipCents)} before tips)`
     : '';
   const beside = showsWeek ? weekBesideOf(group.week) : '';
-  return `${nameOf(group)}: ${rate(record.perHrOnTripCents)}/hr${beforeTips}, ${money(record.totalCents)} over ${counted(record.trips, 'trip')}.${beside}`;
+  return `${groupNameOf(group)}: ${rate(record.perHrOnTripCents)}/hr${beforeTips}, ${money(record.totalCents)} over ${counted(record.trips, 'trip')}.${beside}`;
 }
 
 /** The groups a section only reports: the first few by name with their
@@ -244,7 +215,7 @@ function reportedLine(label: string, groups: readonly RankedGroup[], plural: str
   if (groups.length === 0) return [];
   const named = groups
     .slice(0, MAX_REPORTED_NAMED)
-    .map((group) => `${nameOf(group)}, ${counted(group.record.trips, 'trip')}`);
+    .map((group) => `${groupNameOf(group)}, ${counted(group.record.trips, 'trip')}`);
   const rest = groups.slice(MAX_REPORTED_NAMED);
   const restTrips = rest.reduce((sum, group) => sum + group.record.trips, 0);
   const more =
