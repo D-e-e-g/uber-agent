@@ -295,12 +295,15 @@ export type AnswerCheck =
 type OkResult = Extract<GuardedResult, { ok: true }>;
 
 const MAX_QUOTED_MODEL_TEXT = 80;
-// eslint-disable-next-line no-control-regex -- the point is to strip control characters
-const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001f\u007f]/g;
+const CONTROL_CHARACTER_PATTERN =
+  // eslint-disable-next-line no-control-regex -- the point is to strip control characters
+  /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 
 /** Model-written text made safe to print: control characters stripped
- * (ANSI escapes included), newlines kept only when asked, so a hostile
- * value cannot restyle the terminal. */
+ * (the C0 and C1 sets, so ANSI escapes in either form; the line and
+ * paragraph separators; the bidi marks and overrides), newlines kept only
+ * when asked, so a hostile value cannot restyle the terminal, reorder a
+ * line or start a new one. */
 export function stripControlCharacters(text: string, keepNewlines = false): string {
   const kept = keepNewlines ? text.split('\n') : [text];
   return kept.map((part) => part.replace(CONTROL_CHARACTER_PATTERN, '')).join('\n');

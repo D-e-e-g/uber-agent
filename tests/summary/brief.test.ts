@@ -38,6 +38,10 @@ describe('the plain summary checks (unit: brief checks)', () => {
     };
   }
 
+  /** The problem a printed number gets when no cited fact of its kind holds it. */
+  const notCited = (item: string, raw: string): string =>
+    `"${item}" prints ${raw}, which is not the value of a fact of that kind it cites: cite the fact it comes from, or leave the number out`;
+
   function problemsOf(input: unknown): readonly string[] {
     const check = checkBrief(input, sheet);
     return check.ok ? [] : check.problems;
@@ -58,14 +62,12 @@ describe('the plain summary checks (unit: brief checks)', () => {
       problemsOf(
         withAnswer('made', { text: 'You made $999 this week, about $18 an hour online.' }),
       ),
-    ).toStrictEqual([
-      '"made" prints $999, which is not the value of a fact it cites: cite the fact it comes from, or leave the number out',
-    ]);
+    ).toStrictEqual([notCited('made', '$999')]);
   });
 
   it('refuses a number that is on the sheet when the answer does not cite its fact', () => {
     expect(problemsOf(withAnswer('trending', { facts: [], directions: [] }))).toStrictEqual([
-      '"trending" prints 10%, which is not the value of a fact it cites: cite the fact it comes from, or leave the number out',
+      notCited('trending', '10%'),
     ]);
   });
 
@@ -77,7 +79,90 @@ describe('the plain summary checks (unit: brief checks)', () => {
     ).toStrictEqual([]);
     expect(
       problemsOf(withAnswer('time', { text: 'Mornings, 4 to 10, rank highest at $27 an hour.' })),
-    ).toHaveLength(2);
+    ).toStrictEqual([notCited('time', '4'), notCited('time', '10')]);
+  });
+
+  it('holds a number to a fact of its own kind: money to money, a percent to a gap, a bare number to a count', () => {
+    const pay = factId('pay for the week');
+    const gap = {
+      facts: [factId(PAY_GAP)],
+      directions: [{ fact: factId(PAY_GAP), direction: 'down' as const }],
+    };
+    const noTrip = factId('minutes online with no trip');
+
+    // The 10% gap is not $10 and not 10 trips.
+    expect(
+      problemsOf(withAnswer('trending', { ...gap, text: 'You made about $10 an hour.' })),
+    ).toStrictEqual([notCited('trending', '$10')]);
+    expect(
+      problemsOf(withAnswer('trending', { ...gap, text: 'You took 10 trips to Astoria.' })),
+    ).toStrictEqual([notCited('trending', '10')]);
+    // $450.00 is not $45,000 (its cents), not 45000% and not a bare 450.
+    expect(
+      problemsOf(withAnswer('made', { facts: [pay], text: 'You made $45,000 this week.' })),
+    ).toStrictEqual([notCited('made', '$45,000')]);
+    expect(
+      problemsOf(withAnswer('made', { facts: [pay], text: 'Pay rose 45000% this week.' })),
+    ).toStrictEqual([notCited('made', '45000%')]);
+    expect(
+      problemsOf(withAnswer('made', { facts: [pay], text: 'You made 450 this week.' })),
+    ).toStrictEqual([notCited('made', '450')]);
+    // 300 minutes is not 3.0 hours.
+    expect(
+      problemsOf(
+        withAnswer('standout', { facts: [noTrip], text: 'You sat 3.0 hours with no trip.' }),
+      ),
+    ).toStrictEqual([notCited('standout', '3.0')]);
+    // As shown or rounded to the dollar, each of its kind, passes.
+    expect(
+      problemsOf(withAnswer('made', { facts: [pay], text: 'You made $450.00, call it $450.' })),
+    ).toStrictEqual([]);
+  });
+
+  it('reads a clock time, an hour window, a slash, an ordinal and a word like "amid" as numbers to ground: only a date is set aside', () => {
+    const made = (text: string): readonly string[] =>
+      problemsOf(withAnswer('made', { text, facts: [] }));
+
+    expect(made('You made about $99 amid a slow week.')).toStrictEqual([notCited('made', '$99')]);
+    expect(made('Astoria was 3/5 of your trips.')).toStrictEqual([
+      notCited('made', '3'),
+      notCited('made', '5'),
+    ]);
+    expect(made('You were online between 30 and 40 hours.')).toStrictEqual([
+      notCited('made', '30'),
+      notCited('made', '40'),
+    ]);
+    expect(made('Dinner, 6 to 9 PM, ranks highest.')).toStrictEqual([
+      notCited('made', '6'),
+      notCited('made', '9'),
+    ]);
+    expect(made('Astoria is only your 3rd best zone.')).toStrictEqual([notCited('made', '3')]);
+    expect(made('The week of Apr 6 (2026-04-06) was a slow one.')).toStrictEqual([]);
+  });
+
+  it('refuses an answer that cites more facts than one or two sentences rest on', () => {
+    const many = sheet.facts.slice(0, 9).map((fact) => fact.id);
+
+    expect(
+      problemsOf(withAnswer('where', { text: 'Astoria leads your record.', facts: many })),
+    ).toContain('"where" cites 9 facts: at most 8 an answer, only the ones its text rests on');
+  });
+
+  it('bounds what a degenerate reply is sent back with: no number is read out of a runaway text, a long id is cut, the list is capped', () => {
+    const runaway = '$999 '.repeat(100);
+    expect(problemsOf(withAnswer('time', { text: runaway, facts: [] }))).toStrictEqual([
+      '"time" is 499 characters long: one or two short sentences, at most 400 characters',
+    ]);
+
+    const [longId] = problemsOf(
+      withAnswer('where', { text: 'Astoria leads your record.', facts: ['f'.repeat(5000)] }),
+    );
+    expect(longId?.length).toBeLessThan(120);
+
+    const figures = Array.from({ length: 30 }, (_, index) => String(1000 + index)).join(' ');
+    const flood = problemsOf(withAnswer('time', { text: figures, facts: [] }));
+    expect(flood).toHaveLength(21);
+    expect(flood.at(-1)).toBe('and 10 more problems of the same kinds');
   });
 
   it("refuses a direction that is not the fact's own, and a gap cited with no direction declared", () => {

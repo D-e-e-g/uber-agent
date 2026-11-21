@@ -1,4 +1,5 @@
 import { withDatasetDb } from '../agent/chatCommand.js';
+import { boundedModelText } from '../agent/protocol.js';
 import { errorMessageOf } from '../errors.js';
 import type { LlmAdapter } from '../llm/adapter.js';
 import { factSheetOf } from './factSheet.js';
@@ -12,9 +13,12 @@ import { writeBrief, type WriteOutcome } from './writeBrief.js';
 // when a week lands; the numbers report stays its own command).
 //
 // His K1: with no key, or when the model step fails, the numbers report
-// prints with one line saying why. Nothing the model wrote reaches the
+// prints with one line saying why. No answer the model wrote reaches the
 // screen unless it passed every check. A week the store does not hold is
-// still refused: there is no report to fall back to.
+// still refused: there is no report to fall back to. A failure that is not
+// the provider's (a bug) is thrown, never dressed as a fallback.
+
+const MAX_REASON_CHARACTERS = 240;
 
 export interface WeeklyBriefOptions extends WeeklySummaryOptions {
   /** Makes the model adapter, asked for only once the week is found; throws
@@ -41,8 +45,11 @@ function adapterOrReason(adapterOf: () => LlmAdapter): AdapterOrReason {
   }
 }
 
+/** The reason is one line of bounded text, control characters dropped,
+ * wherever it came from (the adapter factory, the writing loop). */
 function fallbackOf(reason: string, numbersReport: string): string {
-  return `No plain summary this time: ${reason}. The numbers report is below.\n\n${numbersReport}`;
+  const why = boundedModelText(reason, MAX_REASON_CHARACTERS);
+  return `No plain summary this time: ${why}. The numbers report is below.\n\n${numbersReport}`;
 }
 
 export function weeklyBriefCommand(options: WeeklyBriefOptions): Promise<WeeklyBriefResult> {

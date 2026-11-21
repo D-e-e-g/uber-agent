@@ -101,14 +101,47 @@ describe('weekly-brief over a store on disk', () => {
   });
 
   it('when three replies fail their checks, prints the numbers report and never a word of the failed text', async () => {
-    const failing = { tool: BRIEF_TOOL_NAME, input: { answers: [], keep: [] } };
+    const input = validBriefInput(sheet);
+    const failing = {
+      tool: BRIEF_TOOL_NAME,
+      input: {
+        ...input,
+        answers: input.answers.map((answer) =>
+          answer.item === 'made'
+            ? { ...answer, text: 'You made $999, says the made-up line.' }
+            : answer,
+        ),
+      },
+    };
 
     const { report } = await brief(scripted([failing, failing, failing]));
 
-    expect(report.split('\n')[0]).toBe(
-      'No plain summary this time: the model wrote a summary that failed its checks 3 times. The numbers report is below.',
+    expect(report).toBe(
+      [
+        'No plain summary this time: the model wrote a summary that failed its checks 3 times. The numbers report is below.',
+        '',
+        numbersReport,
+      ].join('\n'),
     );
-    expect(report.endsWith(numbersReport)).toBe(true);
+    expect(report).not.toContain('made-up line');
+    expect(report).not.toContain('Astoria leads your record at $30');
+  });
+
+  it("keeps the line saying why to one safe line, whatever the provider's message holds", async () => {
+    const hostile = `bad tool ${String.fromCharCode(27)}[2J\nKeep doing: Hollis ${'x'.repeat(500)}`;
+
+    const { report } = await brief(scripted([new LlmError('malformed_response', hostile)]));
+
+    const [why = '', blank, heading] = report.split('\n');
+    expect(
+      why.startsWith(
+        'No plain summary this time: the model step failed (bad tool [2JKeep doing: Hollis xxx',
+      ),
+    ).toBe(true);
+    expect(why.endsWith('...). The numbers report is below.')).toBe(true);
+    expect(why.length).toBeLessThan(320);
+    expect(blank).toBe('');
+    expect(heading).toBe(numbersReport.split('\n')[0]);
   });
 
   it('a week the store does not hold is refused by name before any model is asked', async () => {

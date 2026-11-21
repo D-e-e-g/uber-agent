@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { QueryDb } from '../../src/agent/queryDb.js';
-import { LlmError } from '../../src/llm/adapter.js';
+import { LlmError, type LlmAdapter, type ModelCallRecord } from '../../src/llm/adapter.js';
 import { BRIEF_TOOL_NAME } from '../../src/summary/brief.js';
 import { factSheetOf, sheetTextOf, type FactSheet } from '../../src/summary/factSheet.js';
 import { weeklySummaryOf } from '../../src/summary/weeklySummary.js';
@@ -69,7 +69,7 @@ describe('the writing loop (unit: the loop)', () => {
     if (outcome.kind !== 'written') throw new Error(outcome.reason);
     expect(outcome.rejections).toStrictEqual([
       [
-        '"made" prints $999, which is not the value of a fact it cites: cite the fact it comes from, or leave the number out',
+        '"made" prints $999, which is not the value of a fact of that kind it cites: cite the fact it comes from, or leave the number out',
         `"trending" declares ${gap} as up, the sheet says down`,
       ],
     ]);
@@ -118,6 +118,44 @@ describe('the writing loop (unit: the loop)', () => {
       kind: 'failed',
       reason: 'the model step failed (Anthropic authentication failed: 401 invalid x-api-key)',
     });
+  });
+
+  it('keeps the record of every call the provider reported, a failed one included, for the cost of a run', async () => {
+    const record = (inputTokens: number): ModelCallRecord => ({
+      stopReason: 'tool_use',
+      stopDetails: null,
+      inputTokens,
+      outputTokens: 50,
+      thinkingTokens: null,
+      thinking: '',
+    });
+    const replies = [bad(), good()];
+    let asked = 0;
+    const adapter: LlmAdapter = {
+      complete: () => Promise.reject(new Error('the loop makes no text call')),
+      completeWithTools: () => {
+        const reply = replies[asked];
+        asked += 1;
+        if (reply === undefined) return Promise.reject(new Error('no reply left'));
+        const call = { id: `call-${String(asked)}`, name: reply.tool, input: reply.input };
+        return Promise.resolve({
+          kind: 'tool_call',
+          call,
+          message: { role: 'assistant', text: '', toolCall: call },
+          record: record(1000 * asked),
+        });
+      },
+    };
+
+    const written = await writeBrief({ adapter, sheet });
+    const cut = await writeBrief({
+      adapter: new ScriptedAdapter([new LlmError('truncated', 'cut at the cap', record(3000))]),
+      sheet,
+    });
+
+    expect(written.calls.map((call) => call.inputTokens)).toStrictEqual([1000, 2000]);
+    expect(cut.kind).toBe('failed');
+    expect(cut.calls.map((call) => call.inputTokens)).toStrictEqual([3000]);
   });
 
   it("lets a failure that is not the provider's through: a bug is not a reason to fall back", async () => {

@@ -2,10 +2,10 @@ import { sampleTextOf, trustTextOf, type SampleUnit, type TrustLabel } from '../
 import { isThinCount, THIN_LIMITS } from '../agent/sampleSize.js';
 import { MINUTES_PER_HOUR } from '../dayBoundary.js';
 import { changeOf, type Change } from './change.js';
-import type { GroupFigures, RankedGroup, Ranking } from './rankings.js';
+import { MIN_RANKED, type GroupFigures, type RankedGroup, type Ranking } from './rankings.js';
 import { MIN_TREND_WEEKS, type Trend, type WeekNumbers } from './weekFacts.js';
 import type { WeeklySummary } from './weeklySummary.js';
-import { counted, groupNameOf, money } from './words.js';
+import { counted, groupNameOf, MAX_REPORTED_NAMED, money } from './words.js';
 
 // The weekly summary as he reads it: five short sections in the order he
 // asked for them, plain lines, every section closed by a trust line in the
@@ -26,12 +26,8 @@ import { counted, groupNameOf, money } from './words.js';
 const INDENT = '   ';
 /** How many ranked groups a section lists (his record has 11 thick zones
  * after 9 weeks, and the zone he drove to most this week is not always in
- * the first five), and how many of the groups it only reports it names;
- * the rest are counted. */
+ * the first five). */
 const MAX_RANKED_SHOWN = 12;
-const MAX_REPORTED_NAMED = 5;
-/** A ranking takes two thick groups; one alone has nothing to lead. */
-const MIN_RANKED = 2;
 
 function rate(cents: number | null): string {
   return cents === null ? 'no rate' : money(cents);

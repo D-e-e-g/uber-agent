@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SqlValue } from '../../src/agent/queryDb.js';
 import {
+  DATE_PATTERNS,
   matchesCell,
   numbersInText,
   ungroundedNumbers,
@@ -173,6 +174,25 @@ describe('numbersInText: every number printed in a text', () => {
       expect(valuesOf('Over Jun 1–8 you logged 61 runs.')).toEqual([61]);
       expect(valuesOf('Between 5–9 PM and Hours 17—19 nothing.')).toEqual([]);
       expect(valuesOf('The gap was −14 min (-14 min).')).toEqual([-14, -14]);
+    });
+
+    it('regression (code review 2026-11-21): a word that only starts like AM, PM or a month does not make the number before or after it a time or a date', () => {
+      // Assert
+      expect(valuesOf('You made about $99 amid a slow week.')).toEqual([99]);
+      expect(valuesOf('You took 12 amazing trips, 7 pm sharp.')).toEqual([12]);
+      expect(valuesOf('Maybe 20 more trips, or 30 by Mar 3.')).toEqual([20, 30]);
+      expect(valuesOf('Since June 4 and Sept. 12, 8 a.m. starts.')).toEqual([]);
+    });
+
+    it('unit: a caller may keep fewer exemptions: with the date patterns alone, a clock time, a slash date and an ordinal are numbers again', () => {
+      // Act
+      const found = numbersInText(
+        'On Sep 28 (2026-09-28) the 3rd zone took 3/5 of 8 PM.',
+        DATE_PATTERNS,
+      );
+
+      // Assert
+      expect(found.map((number) => number.value)).toEqual([3, 3, 5, 8]);
     });
 
     it('unit: a comma between two small numbers separates them, it is not a thousands mark', () => {

@@ -5,6 +5,10 @@ import type { RankedGroup } from './rankings.js';
 // The words the numbers report and the fact sheet share: money, counts and
 // a group's name, so a zone, a type or a band reads the same in both.
 
+/** How many of the groups a section only reports are named; the rest are
+ * counted. */
+export const MAX_REPORTED_NAMED = 5;
+
 export function money(cents: number): string {
   return `$${formatCentsToDisplayDollars(Math.round(cents))}`;
 }

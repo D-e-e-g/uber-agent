@@ -44,6 +44,9 @@ const GROUP_BY: Readonly<Record<RankingDimension, string>> = {
   band: 'time_of_day',
 };
 
+/** A ranking takes two thick groups; one alone has nothing to lead. */
+export const MIN_RANKED = 2;
+
 export interface GroupFigures {
   readonly trips: number;
   /** Cents for each hour on a trip, unrounded. */

@@ -1,10 +1,16 @@
 import { isThinCount, THIN_LIMITS } from '../agent/sampleSize.js';
 import { MINUTES_PER_HOUR } from '../dayBoundary.js';
-import { changeOf, differenceOf, type Direction } from './change.js';
-import type { GroupFigures, RankedGroup, Ranking, RankingDimension } from './rankings.js';
+import { changeOf, differenceOf, type Change, type Direction } from './change.js';
+import {
+  MIN_RANKED,
+  type GroupFigures,
+  type RankedGroup,
+  type Ranking,
+  type RankingDimension,
+} from './rankings.js';
 import { MIN_TREND_WEEKS, type Trend, type WeekNumbers } from './weekFacts.js';
 import type { WeeklySummary } from './weeklySummary.js';
-import { counted, groupNameOf, money } from './words.js';
+import { counted, groupNameOf, MAX_REPORTED_NAMED, money } from './words.js';
 
 // The fact sheet (M6 PR 2, his choices of 2026-11-21): one week as the
 // model is handed it. The code works out every figure and every gap; the
@@ -37,10 +43,9 @@ export const STANDS_OUT_PERCENT = 15;
 /** His N3: minutes online with no trip are judged in minutes; this far off
  * a usual week is worth a sentence. */
 export const NO_TRIP_MINUTES_BAR = MINUTES_PER_HOUR;
-/** How many of the groups that are only reported the sheet names. */
-const MAX_REPORTED_NAMED = 5;
-/** A ranking takes two thick groups. */
-const MIN_RANKED = 2;
+
+/** Hours are shown to a tenth. */
+const TENTHS = 10;
 
 const STANDS_OUT_HINT = `${String(STANDS_OUT_PERCENT)}% or more from its usual: worth pointing out`;
 const NO_TRIP_HINT = 'an hour or more off your usual: worth a sentence';
@@ -64,7 +69,7 @@ export interface Fact {
   readonly groupId: string | null;
 }
 
-export type GroupStatus = 'ranked' | 'too few trips' | 'reported, never recommend';
+export type GroupStatus = 'ranked' | 'no ranking' | 'too few trips' | 'reported, never recommend';
 
 export interface SheetGroup {
   readonly id: string;
@@ -108,67 +113,76 @@ type Draft =
   | { readonly kind: 'fact'; readonly fact: FactDraft }
   | { readonly kind: 'group'; readonly group: GroupDraft; readonly facts: readonly FactDraft[] };
 
-function moneyFact(says: string, cents: number): Draft {
+function moneyFact(says: string, cents: number): FactDraft {
+  return { says, value: cents, kind: 'money', shown: money(cents), direction: null, hint: null };
+}
+
+/** A rate that may be missing (no time to divide by): its fact, or none. */
+function rateFacts(says: string, cents: number | null): FactDraft[] {
+  return cents === null ? [] : [moneyFact(says, cents)];
+}
+
+function countFact(says: string, value: number, singular: string): FactDraft {
   return {
-    kind: 'fact',
-    fact: { says, value: cents, kind: 'money', shown: money(cents), direction: null, hint: null },
+    says,
+    value,
+    kind: 'count',
+    shown: counted(value, singular),
+    direction: null,
+    hint: null,
   };
 }
 
-function countFact(says: string, value: number, shown: string): Draft {
-  return {
-    kind: 'fact',
-    fact: { says, value, kind: 'count', shown, direction: null, hint: null },
-  };
-}
-
-function gapFact(says: string, week: number | null, before: number | null, hint: string): Draft[] {
+/** How far the week is from what it is held to, in percent, or no fact
+ * when there is nothing to hold it to. `hint` is what a gap of
+ * STANDS_OUT_PERCENT or more is marked with; null for a gap that carries
+ * no bar. */
+function gapFacts(
+  says: string,
+  week: number | null,
+  before: number | null,
+  hint: string | null,
+): FactDraft[] {
   const change = changeOf(week, before);
   if (change === null) return [];
   return [
     {
-      kind: 'fact',
-      fact: {
-        says,
-        value: change.percent,
-        kind: 'percent',
-        shown: `${String(Math.round(change.percent))}%`,
-        direction: change.direction,
-        hint: Math.round(change.percent) >= STANDS_OUT_PERCENT && hint !== '' ? hint : null,
-      },
+      says,
+      value: change.percent,
+      kind: 'percent',
+      shown: `${String(Math.round(change.percent))}%`,
+      direction: change.direction,
+      hint: Math.round(change.percent) >= STANDS_OUT_PERCENT ? hint : null,
     },
   ];
 }
 
 const note = (text: string): Draft => ({ kind: 'note', text });
 const heading = (text: string): Draft => ({ kind: 'heading', text });
-
-function draftFactOf(draft: Draft): FactDraft {
-  if (draft.kind !== 'fact') throw new Error('not a fact');
-  return draft.fact;
-}
+const entry = (fact: FactDraft): Draft => ({ kind: 'fact', fact });
 
 // --- the week and the trend ---
 
 function weekDrafts(numbers: WeekNumbers): Draft[] {
-  const hours = Math.round((numbers.onlineMin / MINUTES_PER_HOUR) * 10) / 10;
-  const rateFact = (says: string, cents: number | null): Draft[] =>
-    cents === null ? [] : [moneyFact(says, cents)];
+  const hours = Math.round((numbers.onlineMin / MINUTES_PER_HOUR) * TENTHS) / TENTHS;
   return [
     heading(`THE WEEK (${numbers.weekStart} to ${numbers.weekEnd})`),
-    moneyFact('pay for the week', numbers.totalCents),
-    moneyFact('fare', numbers.fareCents),
-    moneyFact('promotions', numbers.promotionsCents),
-    moneyFact('tips', numbers.tipCents),
-    countFact('days worked', numbers.daysWorked, counted(numbers.daysWorked, 'day')),
-    countFact('hours online', hours, `${String(hours)} hours`),
-    ...rateFact('pay for each hour online', numbers.perHrOnlineCents),
-    ...rateFact('pay for each hour online without promotions', numbers.perHrOnlineNoPromoCents),
-    countFact('minutes online with no trip', numbers.deadMin, counted(numbers.deadMin, 'minute')),
-    countFact('trips', numbers.trips, counted(numbers.trips, 'trip')),
+    entry(moneyFact('pay for the week', numbers.totalCents)),
+    entry(moneyFact('fare', numbers.fareCents)),
+    entry(moneyFact('promotions', numbers.promotionsCents)),
+    entry(moneyFact('tips', numbers.tipCents)),
+    entry(countFact('days worked', numbers.daysWorked, 'day')),
+    entry(countFact('hours online', hours, 'hour')),
+    ...rateFacts('pay for each hour online', numbers.perHrOnlineCents).map(entry),
+    ...rateFacts(
+      'pay for each hour online without promotions',
+      numbers.perHrOnlineNoPromoCents,
+    ).map(entry),
+    entry(countFact('minutes online with no trip', numbers.deadMin, 'minute')),
+    entry(countFact('trips', numbers.trips, 'trip')),
     ...(isThinCount(numbers.trips, 'runs')
       ? [note('Too few trips this week to rate pay for each hour on a trip.')]
-      : rateFact('pay for each hour on a trip', numbers.perHrOnTripCents)),
+      : rateFacts('pay for each hour on a trip', numbers.perHrOnTripCents).map(entry)),
     ...(isThinCount(numbers.daysWorked, 'days')
       ? [
           note(
@@ -179,18 +193,16 @@ function weekDrafts(numbers: WeekNumbers): Draft[] {
   ];
 }
 
-function noTripGap(numbers: WeekNumbers, usualMin: number): Draft {
+function noTripGap(numbers: WeekNumbers, usualMin: number): FactDraft {
   const difference = differenceOf(numbers.deadMin, usualMin);
   return {
-    kind: 'fact',
-    fact: {
-      says: 'how far the minutes online with no trip are from a usual week',
-      value: difference.size,
-      kind: 'count',
-      shown: counted(difference.size, 'minute'),
-      direction: difference.direction,
-      hint: difference.size >= NO_TRIP_MINUTES_BAR ? NO_TRIP_HINT : null,
-    },
+    ...countFact(
+      'how far the minutes online with no trip are from a usual week',
+      difference.size,
+      'minute',
+    ),
+    direction: difference.direction,
+    hint: difference.size >= NO_TRIP_MINUTES_BAR ? NO_TRIP_HINT : null,
   };
 }
 
@@ -215,28 +227,28 @@ function trendDrafts(numbers: WeekNumbers, trend: Trend): Draft[] {
   const usualMin = Math.round(trend.deadMin);
   return [
     heading(`TRENDING (a usual week is the ${String(weeks)} worked weeks before this one)`),
-    countFact('worked weeks it is held against', weeks, counted(weeks, 'week')),
+    entry(countFact('worked weeks it is held against', weeks, 'week')),
     ...(trend.missingWeeks.length === 0
       ? []
       : [note(`No week of ${trend.missingWeeks.join(', ')} in your record between them.`)]),
-    moneyFact('pay in a usual week', trend.payCents),
-    ...gapFact(
-      'how far pay for the week is from a usual week',
-      numbers.totalCents,
-      trend.payCents,
-      '',
-    ),
-    ...(trend.perHrOnlineCents === null
-      ? []
-      : [moneyFact('pay for each hour online in a usual week', trend.perHrOnlineCents)]),
-    ...gapFact(
-      'how far pay for each hour online is from usual',
-      numbers.perHrOnlineCents,
-      trend.perHrOnlineCents,
-      '',
-    ),
-    countFact('minutes online with no trip in a usual week', usualMin, counted(usualMin, 'minute')),
-    noTripGap(numbers, usualMin),
+    ...[
+      moneyFact('pay in a usual week', trend.payCents),
+      ...gapFacts(
+        'how far pay for the week is from a usual week',
+        numbers.totalCents,
+        trend.payCents,
+        null,
+      ),
+      ...rateFacts('pay for each hour online in a usual week', trend.perHrOnlineCents),
+      ...gapFacts(
+        'how far pay for each hour online is from usual',
+        numbers.perHrOnlineCents,
+        trend.perHrOnlineCents,
+        null,
+      ),
+      countFact('minutes online with no trip in a usual week', usualMin, 'minute'),
+      noTripGap(numbers, usualMin),
+    ].map(entry),
   ];
 }
 
@@ -287,11 +299,16 @@ function isThick(figures: GroupFigures | null): boolean {
 }
 
 function tripsFact(says: string, trips: number): FactDraft {
-  return draftFactOf(countFact(says, trips, counted(trips, 'trip')));
+  return countFact(says, trips, 'trip');
 }
 
-function rateDrafts(says: string, cents: number | null): FactDraft[] {
-  return cents === null ? [] : [draftFactOf(moneyFact(says, cents))];
+/** How far a group's week rate is from its usual; null when either rests
+ * on too few trips to be a rate. */
+function usualGapOf(group: RankedGroup): Change | null {
+  return changeOf(
+    thickOf(group.week)?.perHrOnTripCents ?? null,
+    thickOf(group.before)?.perHrOnTripCents ?? null,
+  );
 }
 
 /** A ranked group's own week and how far it is from its usual. */
@@ -301,15 +318,15 @@ function weekFactsOf(group: RankedGroup): FactDraft[] {
   if (!isThick(week)) return [tripsFact('trips this week', week.trips)];
   const usual = thickOf(before)?.perHrOnTripCents ?? null;
   return [
-    ...rateDrafts('pay for each hour on a trip, this week', week.perHrOnTripCents),
+    ...rateFacts('pay for each hour on a trip, this week', week.perHrOnTripCents),
     tripsFact('trips this week', week.trips),
-    ...rateDrafts('pay for each hour on a trip, usual before this week', usual),
-    ...gapFact(
+    ...rateFacts('pay for each hour on a trip, usual before this week', usual),
+    ...gapFacts(
       'how far this week is from its usual',
       week.perHrOnTripCents,
       usual,
       STANDS_OUT_HINT,
-    ).map(draftFactOf),
+    ),
   ];
 }
 
@@ -318,35 +335,38 @@ function weekWordsOf(group: RankedGroup): string | null {
   return isThick(group.week) ? null : 'too few trips this week to rate';
 }
 
-/** His N4: thick in the week and before it, and at or above its usual. */
+/** His N4: thick in the week and before it, and at or above its usual.
+ * Read off the gap's own direction, so a week the sheet calls level is
+ * held up whichever side of its usual the unrounded rate fell. */
 function heldUp(group: RankedGroup): boolean {
-  const weekRate = thickOf(group.week)?.perHrOnTripCents ?? null;
-  const usual = thickOf(group.before)?.perHrOnTripCents ?? null;
-  return weekRate !== null && usual !== null && weekRate >= usual;
+  const gap = usualGapOf(group);
+  return gap !== null && gap.direction !== 'down';
 }
 
-function rankedDraft(group: RankedGroup, rank: number, words: DimensionWords): Draft {
+/** A thick group he can choose. `rank` is its place among them, null when
+ * it stands alone: one group is no ranking (the numbers report's rule). */
+function rankedDraft(group: RankedGroup, rank: number | null, words: DimensionWords): Draft {
   const { record } = group;
   return {
     kind: 'group',
     group: {
       dimension: words.dimension,
       name: groupNameOf(group),
-      status: 'ranked',
+      status: rank === null ? 'no ranking' : 'ranked',
       rank,
       weekWords: weekWordsOf(group),
       canKeep: isThick(group.week),
       hint: heldUp(group) ? HELD_UP_HINT : null,
     },
     facts: [
-      ...rateDrafts('pay for each hour on a trip, on your record', record.perHrOnTripCents),
+      ...rateFacts('pay for each hour on a trip, on your record', record.perHrOnTripCents),
       ...(words.showsBeforeTips
-        ? rateDrafts(
+        ? rateFacts(
             'pay for each hour on a trip before tips, on your record',
             record.perHrOnTripNoTipCents,
           )
         : []),
-      draftFactOf(moneyFact('dollars on your record', record.totalCents)),
+      moneyFact('dollars on your record', record.totalCents),
       tripsFact('trips on your record', record.trips),
       ...weekFactsOf(group),
     ],
@@ -397,7 +417,9 @@ function dimensionDrafts(ranking: Ranking, words: DimensionWords): Draft[] {
             `No ranking of ${words.plural}: fewer than two have more than ${counted(THIN_LIMITS.runs, 'trip')}.`,
           ),
         ]),
-    ...ranking.ranked.map((group, index) => rankedDraft(group, index + 1, words)),
+    ...ranking.ranked.map((group, index) =>
+      rankedDraft(group, hasRanking ? index + 1 : null, words),
+    ),
     ...(hasRanking && best !== undefined && best.week === null
       ? [
           note(

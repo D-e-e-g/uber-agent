@@ -1,4 +1,4 @@
-import { MAX_REPLY_ATTEMPTS } from '../agent/protocol.js';
+import { boundedModelText, MAX_REPLY_ATTEMPTS } from '../agent/protocol.js';
 import {
   LlmError,
   type AdapterMessage,
@@ -17,6 +17,11 @@ import { sheetTextOf, type FactSheet } from './factSheet.js';
 // provider error come back as a named failure, so the caller can print the
 // numbers report with the reason (his K1). A failure that is not the
 // provider's (a bug) is thrown as it is.
+
+/** A provider's message can quote what the model wrote (a tool name it
+ * made up): it is carried as model text, control characters dropped and
+ * cut. */
+const MAX_PROVIDER_MESSAGE_CHARACTERS = 160;
 
 export interface WriteBriefOptions {
   readonly adapter: LlmAdapter;
@@ -90,7 +95,7 @@ export async function writeBrief(options: WriteBriefOptions): Promise<WriteOutco
       if (!(error instanceof LlmError)) throw error;
       return {
         kind: 'failed',
-        reason: `the model step failed (${error.message})`,
+        reason: `the model step failed (${boundedModelText(error.message, MAX_PROVIDER_MESSAGE_CHARACTERS)})`,
         rejections: state.rejections,
         calls: [...state.calls, ...recordsOf(error.record)],
       };

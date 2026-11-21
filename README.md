@@ -87,11 +87,15 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
   every figure and every gap from your usual and hands them to the model as
   a fact sheet; the model runs no query, picks what is worth saying and
   words it in one call. Code then holds the reply before a word of it
-  prints: every number must be a figure of the sheet the answer cites, every
-  "up" or "down" must be the sheet's own direction, and only a group with
-  more than 5 trips that week, in a place you can choose, may be named to
-  keep doing. A reply that fails is sent back with the reasons, at most 3
-  tries. With no key, or when the model step fails, the numbers report
+  prints: every number must be a figure of the sheet the answer cites, of
+  its own kind (dollars, percent or a count); the direction the reply
+  declares for each gap it cites must be the sheet's own; and the keep-doing
+  list it declares, printed by name under the last answer, may hold only a
+  group with more than 5 trips that week in a place you can choose. What
+  code cannot hold is the wording around those: which group a figure is
+  said of, or a sentence that says "up" against its own declared "down".
+  That part is yours to read. A reply that fails is sent back with the
+  reasons, at most 3 tries. With no key, or when the model step fails, the numbers report
   prints instead, under one line saying why; the exit code stays 0.
 - `weekly-summary`: one week's numbers report, the latest stored week when none is
   named, computed by code from the read model the chat queries (no model

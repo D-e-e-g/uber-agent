@@ -1,9 +1,16 @@
 import { z } from 'zod';
-import { ungroundedNumbers } from '../agent/numbersInText.js';
-import { stripControlCharacters, toolInputSchemaOf } from '../agent/protocol.js';
+import {
+  DATE_PATTERNS,
+  isMoney,
+  isPercent,
+  isWithinPrintedPrecision,
+  numbersInText,
+  type PrintedNumber,
+} from '../agent/numbersInText.js';
+import { boundedModelText, stripControlCharacters, toolInputSchemaOf } from '../agent/protocol.js';
 import type { ToolSpec } from '../llm/adapter.js';
 import { describeZodIssues } from '../schemas.js';
-import type { Fact, FactSheet, SheetGroup } from './factSheet.js';
+import type { Fact, FactKind, FactSheet, SheetGroup } from './factSheet.js';
 
 // The plain-English weekly summary as the model hands it over, and the
 // checks that hold it (M6 PR 2, his choices of 2026-11-21: the model words
@@ -16,11 +23,20 @@ import type { Fact, FactSheet, SheetGroup } from './factSheet.js';
 // - answer: an item's text with the ids of the facts it rests on and, for
 //   every gap it cites, the direction it states.
 // - the numbers check: every number in an answer's text is the value of a
-//   fact that answer cites, read by the chat's own checker
-//   (agent/numbersInText.ts): at the precision printed, cents shown as
-//   dollars. Money and percent facts ground money and percents; counts
-//   (trips, days, minutes, hours) ground bare numbers only.
-//   A group's name printed whole is a name, not a figure.
+//   fact that answer cites, and of a fact of its own kind: a figure printed
+//   with a dollar sign is held to a money fact (its cents shown in dollars),
+//   a percent to a gap in percent, a bare number to a count (trips, days,
+//   minutes, hours, weeks). All at the precision printed, so "about $21"
+//   passes on $21.47. The chat's checker reads a cell of unknown unit every
+//   way it could be meant; here the unit is known, so each number has one
+//   reading (code review 2026-11-21: read every way, a 10% gap grounded
+//   "$10" and "10 trips", and $450.00 grounded "$45,000"). The numbers are
+//   read by the chat's own reader (agent/numbersInText.ts) with one
+//   exemption kept, a date: a clock time, an hour window or an ordinal in a
+//   weekly summary would be a claim. A group's name printed whole is a
+//   name, not a figure. What it cannot hold is which group a number is
+//   said of: a figure cited from one zone and worded as another's passes.
+//   His read is the last line there.
 // - the direction check: the numbers checker reads numbers, not words, so
 //   "up" over a figure that fell would pass it. A gap therefore carries its
 //   direction on the sheet, and an answer that cites a gap must declare
@@ -29,8 +45,10 @@ import type { Fact, FactSheet, SheetGroup } from './factSheet.js';
 //   is not caught here; his read is the last line.
 // - keep: the groups the answer tells him to keep doing, by id. Only a
 //   group the sheet marks "can be named to keep doing" passes: the thin
-//   rule and the zone rule, held by code. Which of them to name is the
-//   model's pick (his P1).
+//   rule and the zone rule, held by code on the field. Which of them to
+//   name is the model's pick (his P1). The checked list is printed by name
+//   under the answer, so a text that tells him to keep something the list
+//   does not hold shows as a mismatch; the text itself is not parsed.
 
 export const BRIEF_ITEMS = ['made', 'trending', 'where', 'types', 'time', 'standout'] as const;
 export type BriefItem = (typeof BRIEF_ITEMS)[number];
@@ -48,6 +66,15 @@ export const BRIEF_QUESTIONS: Readonly<Record<BriefItem, string>> = {
 export const BRIEF_TOOL_NAME = 'write_summary';
 /** One or two short sentences. */
 export const MAX_ANSWER_CHARACTERS = 400;
+/** One or two sentences rest on a handful of facts: a longer list is a
+ * pool to ground anything from. */
+export const MAX_FACTS_PER_ANSWER = 8;
+/** How many problems a failed reply is sent back with, and how much of a
+ * model-written id or a shape error is quoted in one. */
+const MAX_PROBLEMS = 20;
+const MAX_QUOTED_ID_CHARACTERS = 24;
+const MAX_SHAPE_PROBLEM_CHARACTERS = 600;
+const CENTS_PER_DOLLAR = 100;
 
 const DirectionSchema = z.enum(['up', 'down', 'level']);
 const AnswerSchema = z.object({
@@ -97,6 +124,12 @@ function itemProblems(answers: readonly AnswerInput[]): string[] {
   });
 }
 
+/** Model-written text quoted back in a problem: an id is a few characters,
+ * so anything longer is cut. */
+function quoted(text: string): string {
+  return boundedModelText(text, MAX_QUOTED_ID_CHARACTERS);
+}
+
 function textProblems(answer: AnswerInput): string[] {
   const text = stripControlCharacters(answer.text).trim();
   if (text === '') return [`"${answer.item}" has no text`];
@@ -107,25 +140,45 @@ function textProblems(answer: AnswerInput): string[] {
     : [];
 }
 
+function kindOf(printed: PrintedNumber): FactKind {
+  if (isMoney(printed)) return 'money';
+  return isPercent(printed) ? 'percent' : 'count';
+}
+
+/** Whether a cited fact of the number's own kind holds it, at the precision
+ * printed: money as dollars of the fact's cents, a percent and a count as
+ * shown. */
+function isHeld(printed: PrintedNumber, cited: readonly Fact[]): boolean {
+  const kind = kindOf(printed);
+  return cited.some(
+    (fact) =>
+      fact.kind === kind &&
+      isWithinPrintedPrecision(
+        kind === 'money' ? fact.value / CENTS_PER_DOLLAR : fact.value,
+        printed,
+      ),
+  );
+}
+
+/** The text with every group name that holds digits set aside: a name
+ * printed whole is a name ("morning (4-10)"), longest first so one name
+ * inside another is not cut in two. */
+function withoutGroupNames(text: string, sheet: FactSheet): string {
+  return sheet.groups
+    .map((group) => group.name)
+    .filter((name) => /\d/.test(name))
+    .sort((a, b) => b.length - a.length)
+    .reduce((kept, name) => kept.replaceAll(name, ' '), text);
+}
+
 function numberProblems(answer: AnswerInput, cited: readonly Fact[], sheet: FactSheet): string[] {
-  const valuesOf = (kinds: readonly Fact['kind'][]): number[] =>
-    cited.filter((fact) => kinds.includes(fact.kind)).map((fact) => fact.value);
-  // A group's name printed as the sheet prints it is a name, whatever digits
-  // it holds ("morning (4-10)"): the checker sets a string cell aside as the
-  // data's own label.
-  const names = sheet.groups.map((group) => group.name);
-  const ungrounded = ungroundedNumbers(
-    stripControlCharacters(answer.text),
-    '',
-    [...valuesOf(['money', 'percent']), ...names],
-    valuesOf(['count']),
-    [],
-    valuesOf(['money']),
-  );
-  return ungrounded.map(
-    (printed) =>
-      `"${answer.item}" prints ${printed.raw}, which is not the value of a fact it cites: cite the fact it comes from, or leave the number out`,
-  );
+  const text = withoutGroupNames(stripControlCharacters(answer.text), sheet);
+  return numbersInText(text, DATE_PATTERNS)
+    .filter((printed) => !isHeld(printed, cited))
+    .map(
+      (printed) =>
+        `"${answer.item}" prints ${printed.raw}, which is not the value of a fact of that kind it cites: cite the fact it comes from, or leave the number out`,
+    );
 }
 
 function directionProblems(answer: AnswerInput, cited: readonly Fact[]): string[] {
@@ -140,7 +193,7 @@ function directionProblems(answer: AnswerInput, cited: readonly Fact[]): string[
     const gap = gaps.find((candidate) => candidate.id === entry.fact);
     if (gap === undefined) {
       return [
-        `"${answer.item}" declares a direction for ${entry.fact}, which is not a gap it cites`,
+        `"${answer.item}" declares a direction for ${quoted(entry.fact)}, which is not a gap it cites`,
       ];
     }
     return gap.direction === entry.direction
@@ -152,13 +205,27 @@ function directionProblems(answer: AnswerInput, cited: readonly Fact[]): string[
   return [...undeclared, ...declared];
 }
 
-function answerProblems(answer: AnswerInput, sheet: FactSheet): string[] {
+function citationProblems(answer: AnswerInput, sheet: FactSheet): string[] {
   const unknown = answer.facts.filter((id) => !sheet.facts.some((fact) => fact.id === id));
-  const cited = sheet.facts.filter((fact) => answer.facts.includes(fact.id));
   return [
-    ...textProblems(answer),
-    ...unknown.map((id) => `"${answer.item}" cites ${id}, which is not on the sheet`),
-    ...numberProblems(answer, cited, sheet),
+    ...(answer.facts.length > MAX_FACTS_PER_ANSWER
+      ? [
+          `"${answer.item}" cites ${String(answer.facts.length)} facts: at most ${String(MAX_FACTS_PER_ANSWER)} an answer, only the ones its text rests on`,
+        ]
+      : []),
+    ...unknown.map((id) => `"${answer.item}" cites ${quoted(id)}, which is not on the sheet`),
+  ];
+}
+
+function answerProblems(answer: AnswerInput, sheet: FactSheet): string[] {
+  const cited = sheet.facts.filter((fact) => answer.facts.includes(fact.id));
+  const ofText = textProblems(answer);
+  return [
+    ...ofText,
+    ...citationProblems(answer, sheet),
+    // A text refused for its length is not read for numbers: a runaway
+    // reply must not come back as a problem a figure.
+    ...(ofText.length === 0 ? numberProblems(answer, cited, sheet) : []),
     ...directionProblems(answer, cited),
   ];
 }
@@ -166,7 +233,7 @@ function answerProblems(answer: AnswerInput, sheet: FactSheet): string[] {
 function keepProblems(keep: readonly string[], sheet: FactSheet): string[] {
   return keep.flatMap((id) => {
     const group = sheet.groups.find((candidate) => candidate.id === id);
-    if (group === undefined) return [`keep names ${id}, which is not on the sheet`];
+    if (group === undefined) return [`keep names ${quoted(id)}, which is not on the sheet`];
     return group.canKeep
       ? []
       : [
@@ -175,15 +242,31 @@ function keepProblems(keep: readonly string[], sheet: FactSheet): string[] {
   });
 }
 
+/** The problems as they are sent back: each once, the first few in full
+ * and the rest counted, so a degenerate reply cannot flood the next
+ * request. */
+function boundedProblems(problems: readonly string[]): readonly string[] {
+  const distinct = [...new Set(problems)];
+  const rest = distinct.length - MAX_PROBLEMS;
+  return rest <= 0
+    ? distinct
+    : [
+        ...distinct.slice(0, MAX_PROBLEMS),
+        `and ${String(rest)} more problem${rest === 1 ? '' : 's'} of the same kinds`,
+      ];
+}
+
 /** Hold a reply to the sheet: its shape, his six items once each, every
- * number a cited fact, every cited gap's direction declared as given, the
- * keep list within the groups that may be kept. */
+ * number a cited fact of its kind, every cited gap's direction declared as
+ * given, the keep list within the groups that may be kept. */
 export function checkBrief(input: unknown, sheet: FactSheet): BriefCheck {
   const parsed = BriefInputSchema.safeParse(input);
   if (!parsed.success) {
     return {
       ok: false,
-      problems: [`the reply does not fit ${BRIEF_TOOL_NAME}: ${describeZodIssues(parsed.error)}`],
+      problems: boundedProblems([
+        `the reply does not fit ${BRIEF_TOOL_NAME}: ${boundedModelText(describeZodIssues(parsed.error), MAX_SHAPE_PROBLEM_CHARACTERS)}`,
+      ]),
     };
   }
   const { answers, keep } = parsed.data;
@@ -192,7 +275,7 @@ export function checkBrief(input: unknown, sheet: FactSheet): BriefCheck {
     ...answers.flatMap((answer) => answerProblems(answer, sheet)),
     ...keepProblems(keep, sheet),
   ];
-  if (problems.length > 0) return { ok: false, problems: [...new Set(problems)] };
+  if (problems.length > 0) return { ok: false, problems: boundedProblems(problems) };
   const kept = [...new Set(keep)];
   return {
     ok: true,
