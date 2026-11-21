@@ -48,6 +48,8 @@ export interface IngestWebOptions {
 export interface IngestWebResult {
   ok: boolean;
   report: string;
+  /** The Monday the replayed week starts on: the week in the store when ok. */
+  weekStart: string;
 }
 
 // --- the captured files ---
@@ -233,12 +235,17 @@ export async function ingestWeb(options: IngestWebOptions): Promise<IngestWebRes
   const gate = reconcile(normalized.runs, days, week);
   const outcomeBase = { capturesDir, captured, normalized, days, week, gate };
   if (!gate.ok) {
-    return { ok: false, report: formatReport({ ...outcomeBase, storeLine: null }) };
+    return {
+      ok: false,
+      report: formatReport({ ...outcomeBase, storeLine: null }),
+      weekStart: week.weekStart,
+    };
   }
   const existing = await loadDataStore(dataRoot);
   await saveDataStore(dataRoot, mergeDataset(existing, { runs: normalized.runs, days, week }));
   return {
     ok: true,
     report: formatReport({ ...outcomeBase, storeLine: describeStoreTarget(dataRoot, existing) }),
+    weekStart: week.weekStart,
   };
 }

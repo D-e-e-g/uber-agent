@@ -30,6 +30,12 @@ import { deriveZone } from '../zones.js';
 
 export type ZoneQuality = 'neighborhood' | 'borough-wide' | 'ambiguous' | 'unverified' | 'none';
 
+/** The qualities of a place he can choose to take orders to: a
+ * neighborhood or a borough. An ambiguous zone ("NYC (borough unknown)"),
+ * an unverified locality and an unreadable dropoff are reported, never
+ * ranked or recommended. */
+export const CHOOSABLE_ZONE_QUALITIES: readonly ZoneQuality[] = ['neighborhood', 'borough-wide'];
+
 /** A zone and how far to trust it as a place: there is no zone exactly when
  * the quality is 'none'. */
 export type ZoneLabel =

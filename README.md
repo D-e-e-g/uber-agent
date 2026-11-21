@@ -23,7 +23,7 @@ npm run build
 ```
 
 Keyless commands (`capture-week`, `set-day-minutes`, `ingest-web`,
-`fetch-weather`, `show-cache`, `eval-golden --cache-only`) never need the key. Any command that calls the model refuses up front, naming
+`weekly-summary`, `fetch-weather`, `show-cache`, `eval-golden --cache-only`) never need the key. Any command that calls the model refuses up front, naming
 the missing variable, before it reads or writes a file.
 
 ## Commands
@@ -36,6 +36,7 @@ the week replayed through the gate.
 node dist/cli.js capture-week --week <YYYY-MM-DD, a Monday> [--out <dir>]   (attaches to your signed-in Chrome)
 node dist/cli.js set-day-minutes <YYYY-MM-DD> <online-min> <active-min> [--data <data-dir>]
 node dist/cli.js ingest-web <captures-web/week-dir> [--data <data-dir>]
+node dist/cli.js weekly-summary [--week <YYYY-MM-DD, a Monday>] [--data <data-dir>]
 node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]
 node dist/cli.js chat [--data <data-dir>]...   (default: ./data)
 node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (same --data default as chat)
@@ -72,7 +73,19 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
   the feed (a marker and a payout): it is counted once, as other earnings. A
   bundled run that took on more orders after its feed row was written is
   taken whole from its trip card (money, duration, distance), because the
-  row still shows the first order alone. Lands in `./data` by default.
+  row still shows the first order alone. Lands in `./data` by default. A
+  passing replay prints the landed week's summary under its report.
+- `weekly-summary`: one week's summary, the latest stored week when none is
+  named, computed by code from the read model the chat queries (no model
+  call, keyless, the same text for the same store). Five sections, each
+  closed by a trust line in the chat's words: the week's own numbers (its
+  week row, the money the gate held to the statement); the trend against
+  the 4 worked weeks before it (never fewer than 3, a missing week between
+  them named); then dropoff zones, trip types and time-of-day bands ranked
+  by pay for each hour on a trip over the record up to that week, the
+  week's own figure beside each. A group of 5 or fewer trips is reported,
+  never ranked or rated, and so is a zone that is not a place to choose
+  (borough unknown, a locality not seen before, no zone read).
 - `fetch-weather`: hourly weather from the Open-Meteo archive for the days in
   the store, written to `weather.csv` beside the other CSVs.
 - `pin-references`: derives one data dir's reference pins from its own read

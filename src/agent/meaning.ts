@@ -402,6 +402,17 @@ export const MEANING_VIEWS: readonly ViewEntry[] = MEANING_ENTRIES.filter(
   (entry): entry is ViewEntry => entry.kind === 'view',
 );
 
+/** A measure's expression by name, for code that computes the rate the
+ * glossary names (the weekly summary): read from the list, never retyped. */
+export function measureExpressionOf(name: string): string {
+  const entry = MEANING_ENTRIES.find(
+    (candidate): candidate is MeasureEntry =>
+      candidate.kind === 'measure' && candidate.name === name,
+  );
+  if (entry === undefined) throw new Error(`no measure named ${name}`);
+  return entry.expression;
+}
+
 export function viewDdlOf(view: ViewEntry): string {
   return `CREATE VIEW ${view.name} AS ${view.select}`;
 }
