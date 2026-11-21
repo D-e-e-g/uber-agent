@@ -38,6 +38,7 @@ import { createBridgeRunner, createEarningsRpc, readPageUrl } from './web/bridge
 import { captureWeek, weekOfMonday } from './web/captureWeek.js';
 import { ingestWeb } from './web/ingestWeb.js';
 import { errorMessageOf } from './errors.js';
+import { weeklyBriefCommand } from './summary/briefCommand.js';
 import { weeklySummaryCommand } from './summary/summaryCommand.js';
 import { setDayMinutes } from './web/setDayMinutes.js';
 
@@ -160,7 +161,8 @@ const USAGE = [
   'usage: node dist/cli.js capture-week --week <YYYY-MM-DD, a Monday> [--out <dir>]   (attaches to your signed-in Chrome)',
   '       node dist/cli.js set-day-minutes <YYYY-MM-DD> <online-min> <active-min> [--data <data-dir>]',
   '       node dist/cli.js ingest-web <captures-web/week-dir> [--data <data-dir>]',
-  "       node dist/cli.js weekly-summary [--week <YYYY-MM-DD, a Monday>] [--data <data-dir>]   (one week's summary, the latest stored week when none is named; ingest-web prints it for the week it lands)",
+  "       node dist/cli.js weekly-brief [--week <YYYY-MM-DD, a Monday>] [--data <data-dir>]   (one week's summary in plain English, the latest stored week when none is named; ingest-web prints it for the week it lands; with no model key it prints the numbers report and says why)",
+  "       node dist/cli.js weekly-summary [--week <YYYY-MM-DD, a Monday>] [--data <data-dir>]   (one week's numbers report, keyless)",
   '       node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]',
   '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data; type why after an answer, exit to quit)',
   '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>] [--set capability|meaning] [--question <n>]...   (same --data default as chat; --set picks the question set, capability by default; --question runs only those questions of it)',
@@ -183,6 +185,7 @@ const KNOWN_COMMANDS = [
   'capture-week',
   'ingest-web',
   'weekly-summary',
+  'weekly-brief',
   'chat',
   'eval-capability',
   'pin-references',
@@ -211,6 +214,7 @@ export type ParsedArgs =
   | { command: 'capture-week'; weekStart: string; outDir: string }
   | { command: 'ingest-web'; capturesDir: string; dataDir: string }
   | { command: 'weekly-summary'; dataDir: DataDirArg; weekStart: string | null }
+  | { command: 'weekly-brief'; dataDir: DataDirArg; weekStart: string | null }
   | {
       command: 'set-day-minutes';
       dataDir: string;
@@ -494,8 +498,12 @@ function parseCaptureWeekArgs(rest: readonly string[]): ParsedArgs {
   return { command: 'capture-week', weekStart: weekOfMonday(week).weekStart, outDir };
 }
 
-/** weekly-summary takes at most one --week (a Monday) and one --data. */
-function parseWeeklySummaryArgs(rest: readonly string[]): ParsedArgs {
+/** weekly-summary and weekly-brief take at most one --week (a Monday) and
+ * one --data. */
+function parseWeeklySummaryArgs(
+  command: 'weekly-summary' | 'weekly-brief',
+  rest: readonly string[],
+): ParsedArgs {
   const pairs = pairsOf(rest, ['--week', '--data']);
   const weeks = pairs.get('--week') ?? [];
   const dataDirs = pairs.get('--data') ?? [];
@@ -504,7 +512,7 @@ function parseWeeklySummaryArgs(rest: readonly string[]): ParsedArgs {
   const [dataDir] = dataDirsOf(dataDirs);
   if (dataDir === undefined) throw new Error(USAGE);
   return {
-    command: 'weekly-summary',
+    command,
     dataDir,
     weekStart: week === undefined ? null : weekOfMonday(week).weekStart,
   };
@@ -531,7 +539,9 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   if (command === 'chat') return parseChatArgs(rest);
   if (command === 'eval-capability') return parseEvalCapabilityArgs(rest);
   if (command === 'capture-week') return parseCaptureWeekArgs(rest);
-  if (command === 'weekly-summary') return parseWeeklySummaryArgs(rest);
+  if (command === 'weekly-summary' || command === 'weekly-brief') {
+    return parseWeeklySummaryArgs(command, rest);
+  }
   if (command === 'pin-references') return parsePinReferencesArgs(rest);
   if (command === 'tally-verdicts') return parseTallyVerdictsArgs(rest);
   const scanned = scanFlags(rest);
@@ -605,8 +615,15 @@ async function runCaptureWeek(weekStart: string, outDir: string): Promise<number
   return 0;
 }
 
-/** A passing replay prints the landed week's summary under its report (his
- * D5 of 2026-11-19). The week is in the store by then: a summary that
+/** The model adapter of the configured model; throws when its key is unset. */
+function modelAdapter(): LlmAdapter {
+  return createAdapter(LLM_MODEL, process.env);
+}
+
+/** A passing replay prints the landed week's plain summary under its report
+ * (his D5 of 2026-11-19, his S1 of 2026-11-21): one small model call when a
+ * key is set, the numbers report with the reason when none is or the model
+ * step fails (his K1). The week is in the store by then: a summary that
  * cannot be printed is said on stderr and never turns a landed week into a
  * failed command. */
 async function runIngestWeb(capturesDir: string, dataDir: string): Promise<number> {
@@ -614,9 +631,10 @@ async function runIngestWeb(capturesDir: string, dataDir: string): Promise<numbe
   console.log(result.report);
   if (!result.ok) return 1;
   try {
-    const summary = await weeklySummaryCommand({
+    const summary = await weeklyBriefCommand({
       dataDir: { label: labelOf(dataDir), dir: dataDir },
       weekStart: result.weekStart,
+      adapterOf: modelAdapter,
     });
     console.log(`\n${summary.report}`);
   } catch (error: unknown) {
@@ -674,6 +692,11 @@ async function main(argv: readonly string[]): Promise<number> {
     }
     if (args.command === 'weekly-summary') {
       const result = await weeklySummaryCommand(args);
+      console.log(result.report);
+      return 0;
+    }
+    if (args.command === 'weekly-brief') {
+      const result = await weeklyBriefCommand({ ...args, adapterOf: modelAdapter });
       console.log(result.report);
       return 0;
     }
