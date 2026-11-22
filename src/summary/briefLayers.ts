@@ -48,7 +48,7 @@ export function nameProblems(
       return fact === undefined
         ? []
         : [
-            `"${answer.item}" cites ${fact.id}, a figure of ${group.id} (${group.name}), without naming it: say a figure of the group it belongs to, by the name the sheet gives it`,
+            `"${answer.item}" cites ${fact.id}, a figure of ${group.id}, without naming it: say "${group.saidAs}"`,
           ];
     });
 }
@@ -61,6 +61,22 @@ export interface AnswerReading {
   readonly printed: readonly Printed[];
   /** The groups its text names. */
   readonly named: readonly SheetGroup[];
+}
+
+/** A group an answer names that is not one it is about: a line with no
+ * figure in it ("Shop and pay was your best type this week") is still a
+ * line he chose to drop. A group whose fact the answer cites is already
+ * refused for that. */
+function strayNameProblems(
+  answer: AnswerText,
+  { cited, named }: AnswerReading,
+  about: { readonly groups: readonly SheetGroup[]; readonly within: readonly RankingDimension[] },
+  why: string,
+): string[] {
+  return named
+    .filter((group) => about.within.includes(group.dimension) && !about.groups.includes(group))
+    .filter((group) => !cited.some((fact) => fact.groupId === group.id))
+    .map((group) => `"${answer.item}" speaks of ${group.id} ("${group.saidAs}")${why}`);
 }
 
 /** Whether the answer cites the fact and prints its value. A gap the
@@ -80,9 +96,17 @@ function madeProblems(answer: AnswerText, reading: AnswerReading, sheet: FactShe
       return group === undefined
         ? []
         : [
-            `"${answer.item}" cites ${fact.id}, a figure of ${group.id} (${group.name}): this answer is about the week as a whole, leave groups out`,
+            `"${answer.item}" cites ${fact.id}, a figure of ${group.id} ("${group.saidAs}"): this answer is about the week as a whole, leave groups out`,
           ];
     }),
+    // A time of day is also an ordinary word ("a late start"): only a zone
+    // or a trip type is read as a group here.
+    ...strayNameProblems(
+      answer,
+      reading,
+      { groups: [], within: ['zone', 'type'] },
+      ': this answer is about the week as a whole, leave groups out',
+    ),
     ...sheet.made
       .filter((fact) => !isSaid(fact, reading))
       .map(
@@ -112,6 +136,15 @@ function standoutProblems(answer: AnswerText, reading: AnswerReading, sheet: Fac
         (fact) =>
           `"${answer.item}" cites ${fact.id}, which is neither something that stood out this week nor a figure of its group: leave it out`,
       ),
+    ...strayNameProblems(
+      answer,
+      reading,
+      {
+        groups: sheet.groups.filter((group) => picks.some((pick) => pick.groupId === group.id)),
+        within: ['zone', 'type', 'band'],
+      },
+      ', which did not stand out this week: leave it out',
+    ),
     ...picks
       .filter((pick) => !isSaid(pick, reading))
       .map(
@@ -121,14 +154,19 @@ function standoutProblems(answer: AnswerText, reading: AnswerReading, sheet: Fac
   ];
 }
 
+const LETTER = String.raw`[\p{L}\p{M}]`;
+/** How many words may stand between "no" and "trips": "no Courier Saver
+ * trips", "didn't take a single trip". */
+const MAX_WORDS_TO_TRIPS = 4;
+
 /** A week with no trip may be said in words: "no trips there this week",
  * "didn't take a trip", "it had none". A "no" that is not about trips ("no
- * ranking this week") is not it: the word "trip" must follow in the same
- * sentence. */
+ * change at the top", "no ranking this week") is not it: the word "trip"
+ * must follow within a few words, with no comma between. */
 const SAYS_NONE_PATTERN = new RegExp(
   [
-    String.raw`(?<![\p{L}\p{M}])(?:none|nothing)(?![\p{L}\p{M}])`,
-    String.raw`(?:(?<![\p{L}\p{M}])(?:no|zero|not|never|without)(?![\p{L}\p{M}])|n['\u2019]t)[^.!?]*?(?<![\p{L}\p{M}])trips?(?![\p{L}\p{M}])`,
+    String.raw`(?<!${LETTER})none(?!${LETTER})`,
+    String.raw`(?:(?<!${LETTER})(?:no|zero|not|never|without)(?!${LETTER})|n['\u2019]t)(?:\s+(?:${LETTER}|['\u2019-])+){0,${String(MAX_WORDS_TO_TRIPS)}}\s+trips?(?!${LETTER})`,
   ].join('|'),
   'iu',
 );
@@ -140,7 +178,7 @@ function leaderProblems(answer: AnswerText, reading: AnswerReading, leader: Lead
   const { group, rate, trips, week } = leader;
   if (!reading.named.includes(group) || !isSaid(rate, reading) || !isSaid(trips, reading)) {
     return [
-      `"${answer.item}" leaves out the leader of your record: name ${group.id} (${group.name}) and print its rate, ${rate.id} (${rate.shown}), and the trips it rests on, ${trips.id} (${trips.shown})`,
+      `"${answer.item}" leaves out the leader of your record: name ${group.id} as "${group.saidAs}" and print its rate, ${rate.id} (${rate.shown}), and the trips it rests on, ${trips.id} (${trips.shown})`,
     ];
   }
   const hadNone = week.kind === 'count' && week.value === 0;
@@ -148,7 +186,7 @@ function leaderProblems(answer: AnswerText, reading: AnswerReading, leader: Lead
   if (isSaid(week, reading) || (reading.cited.includes(week) && saysNone)) return [];
   const ask = hadNone ? 'say it had no trips this week and cite' : 'print and cite';
   return [
-    `"${answer.item}" names the record's leader ${group.id} (${group.name}) without what this week held for it: ${ask} ${week.id} (${week.shown})`,
+    `"${answer.item}" names the record's leader ${group.id} ("${group.saidAs}") without what this week held for it: ${ask} ${week.id} (${week.shown})`,
   ];
 }
 
@@ -172,33 +210,44 @@ function changeProblems(
         before === null
           ? `now ${now.id} (${now.shown})`
           : `from ${before.id} (${before.shown}) to ${now.id} (${now.shown})`;
-      return `"${answer.item}" leaves out a change at the top this week: name ${group.id} (${group.name}) and print its place, ${places}`;
+      return `"${answer.item}" leaves out a change at the top this week: name ${group.id} as "${group.saidAs}" and print its place, ${places}`;
     });
 }
 
 /** A record answer: its ranking's leader and what the week moved, and no
- * other group (his pick: no week "best" or "most dollars" lines). */
+ * other group (his pick: no week "best" or "most dollars" lines). A
+ * ranking with no leader has its one group to speak of, or none. */
 function recordProblems(
   answer: AnswerText,
   reading: AnswerReading,
   picture: RecordPicture,
+  dimension: RankingDimension,
 ): string[] {
   const isSubject = (fact: Fact): boolean =>
     picture.subjects.some((group) => group.id === fact.groupId);
+  const subject =
+    picture.leader === null
+      ? 'the one group this ranking can rate'
+      : 'the leader of this ranking or of a group the week moved';
+  const why =
+    picture.leader === null
+      ? ', which is not the one group this ranking can rate: leave it out'
+      : ', which is neither the leader of this ranking nor a group the week moved: leave it out';
   return [
     ...reading.cited
       .filter((fact) => !isSubject(fact))
       .map(
         (fact) =>
-          `"${answer.item}" cites ${fact.id}, which is not a figure of the leader of this ranking or of a group the week moved: leave it out`,
+          `"${answer.item}" cites ${fact.id}, which is not a figure of ${subject}: leave it out`,
       ),
+    ...strayNameProblems(answer, reading, { groups: picture.subjects, within: [dimension] }, why),
     ...(picture.leader === null ? [] : leaderProblems(answer, reading, picture.leader)),
     ...changeProblems(answer, reading, picture),
   ];
 }
 
 /** The ranking each record answer is about. */
-const RECORD_ITEMS: Readonly<Record<string, RankingDimension | undefined>> = {
+const RECORD_DIMENSIONS: Readonly<Record<string, RankingDimension | undefined>> = {
   where: 'zone',
   types: 'type',
   time: 'band',
@@ -212,6 +261,8 @@ export function layerProblems(
 ): string[] {
   if (answer.item === 'made') return madeProblems(answer, reading, sheet);
   if (answer.item === 'standout') return standoutProblems(answer, reading, sheet);
-  const dimension = RECORD_ITEMS[answer.item];
-  return dimension === undefined ? [] : recordProblems(answer, reading, sheet.record[dimension]);
+  const dimension = RECORD_DIMENSIONS[answer.item];
+  return dimension === undefined
+    ? []
+    : recordProblems(answer, reading, sheet.record[dimension], dimension);
 }

@@ -58,7 +58,8 @@ import { counted, groupNameOf } from './words.js';
 // - stood out: a fact past one of his bars (N2: a group 15% or more from
 //   its usual; N3: the minutes with no trip an hour or more off). Code
 //   picks which are said (his pick of 2026-11-22), at most MAX_STANDOUTS.
-// - kept: a ranked group thick in the week and at or above its usual (his
+// - kept: a group he can choose (ranked, or the one group of a dimension
+//   with no ranking), thick in the week and at or above its usual (his
 //   N4). Code builds the keep-doing list from these; the model never does.
 // - note: something true of the week that carries no figure of its own.
 //
@@ -124,8 +125,6 @@ export interface SheetGroup {
   readonly weekWords: string | null;
   /** Whether it goes on the keep-doing list. */
   readonly isKept: boolean;
-  /** Whether the week moved it at the top of the ranking. */
-  readonly hasMoved: boolean;
 }
 
 export type SheetEntry =
@@ -441,12 +440,30 @@ function factLine(fact: Fact, sheet: FactSheet): string {
   return `${indent}${fact.id} ${fact.says}: ${fact.shown}${direction}${mark}`;
 }
 
+/** Brackets closing a name, which a sentence may leave off. */
+const CLOSING_BRACKETS_PATTERN = /\s*\([^()]*\)\s*$/;
+
 function groupLine(group: SheetGroup): string {
   const marks = [
     group.rank === null ? group.status : `ranked ${String(group.rank)}`,
     ...(group.weekWords === null ? [] : [group.weekWords]),
+    // A name a sentence says otherwise than the sheet prints it.
+    ...(group.name.replace(CLOSING_BRACKETS_PATTERN, '') === group.saidAs
+      ? []
+      : [`say "${group.saidAs}"`]),
   ];
   return `${group.id} ${group.name} [${marks.join(', ')}]`;
+}
+
+/** What stood out, in the order to say it: the picks are scattered over
+ * the sheet, so the order code gave them is its own line. */
+function standoutLines(sheet: FactSheet): string {
+  const picks = sheet.standouts.map((fact) => fact.id).join(', then ');
+  return [
+    '',
+    'STOOD OUT THIS WEEK (what "standout" says, in this order)',
+    picks === '' ? 'NOTE: Nothing stood out this week.' : picks,
+  ].join('\n');
 }
 
 /** The sheet as text: a heading per part, an id before every fact and
@@ -458,6 +475,7 @@ export function sheetTextOf(sheet: FactSheet): string {
       if (entry.kind === 'note') return `NOTE: ${entry.text}`;
       return entry.kind === 'fact' ? factLine(entry.fact, sheet) : groupLine(entry.group);
     })
+    .concat(standoutLines(sheet))
     .join('\n')
     .trimStart();
 }

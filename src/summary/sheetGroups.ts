@@ -162,7 +162,6 @@ function rankedDraft(
       rank,
       weekWords: weekWordsOf(group),
       isKept: heldUp(group),
-      hasMoved: change !== undefined,
     },
     facts: [
       ...rateFacts(GROUP_RECORD_RATE, record.perHrOnTripCents),
@@ -199,7 +198,6 @@ function reportedDrafts(
         rank: null,
         weekWords: null,
         isKept: false,
-        hasMoved: false,
       },
       facts: [tripsFact(GROUP_RECORD_TRIPS, group.record.trips)],
     })),

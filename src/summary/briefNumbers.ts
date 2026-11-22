@@ -7,9 +7,10 @@ import {
   type PrintedNumber,
 } from '../agent/numbersInText.js';
 import { stripControlCharacters } from '../agent/protocol.js';
-import { countWordsIn, digitCountsIn, type UnitCount } from './countWords.js';
+import { countWordsIn, plainNumbersIn, type PlainNumber } from './countWords.js';
 import type { Fact, FactKind, FactSheet } from './factSheet.js';
 import { withoutNames } from './groupNames.js';
+import { PLACE_UNIT } from './sheetDrafts.js';
 
 // The number checks of a plain summary (brief.ts): every number an answer
 // prints is the value of a fact it cites, of its own kind and unit, money
@@ -42,7 +43,8 @@ function holderOf(printed: Printed, cited: readonly Fact[]): Fact | undefined {
   return cited.find(
     (fact) =>
       fact.kind === kind &&
-      (printed.unit === undefined || fact.unit === printed.unit) &&
+      // A place is held only by a number printed as a place ("4th").
+      (printed.unit === undefined ? fact.unit !== PLACE_UNIT : fact.unit === printed.unit) &&
       isWithinPrintedPrecision(
         kind === 'money' ? fact.value / CENTS_PER_DOLLAR : fact.value,
         printed,
@@ -63,32 +65,32 @@ function withoutGroupNames(text: string, sheet: FactSheet): string {
 
 interface UnitBinding {
   readonly read: readonly Printed[];
-  /** The digit counts with a unit not yet given to a number. */
-  readonly left: readonly UnitCount[];
+  /** The plain numbers of the text not yet reached. */
+  readonly left: readonly PlainNumber[];
 }
 
-/** The numbers, each plain one that stands right before a unit carrying
- * it. Both lists are in printed order, so a number takes the first unit
- * count of its own digits still left. */
+/** The numbers, each plain one carrying the unit that follows it in the
+ * text. Both lists are in printed order, so each number is the next plain
+ * number of its own digits; one the reader set aside (a date) is passed
+ * over. */
 function withUnits(
   numbers: readonly PrintedNumber[],
-  counts: readonly UnitCount[],
+  plain: readonly PlainNumber[],
 ): readonly Printed[] {
   return numbers.reduce<UnitBinding>(
     (binding, number) => {
       const index =
         kindOf(number) === 'count'
-          ? binding.left.findIndex((count) => count.raw === number.raw)
+          ? binding.left.findIndex((candidate) => candidate.raw === number.raw)
           : -1;
-      const unit = binding.left[index]?.unit;
-      return unit === undefined
-        ? { ...binding, read: [...binding.read, number] }
-        : {
-            read: [...binding.read, { ...number, unit }],
-            left: binding.left.filter((_, position) => position !== index),
-          };
+      if (index === -1) return { ...binding, read: [...binding.read, number] };
+      const unit = binding.left[index]?.unit ?? null;
+      return {
+        read: [...binding.read, unit === null ? number : { ...number, unit }],
+        left: binding.left.slice(index + 1),
+      };
     },
-    { read: [], left: counts },
+    { read: [], left: plain },
   ).read;
 }
 
@@ -102,7 +104,7 @@ export function printedNumbersOf(answer: AnswerText, sheet: FactSheet): readonly
     sheet.groups.map((group) => group.saidAs),
   );
   return [
-    ...withUnits(numbersInText(text, DATE_PATTERNS), digitCountsIn(unnamed)),
+    ...withUnits(numbersInText(text, DATE_PATTERNS), plainNumbersIn(unnamed)),
     ...countWordsIn(unnamed),
   ];
 }

@@ -82,7 +82,7 @@ export const BRIEF_TOOL_NAME = 'write_summary';
 export const MAX_ANSWER_CHARACTERS = 400;
 /** A few sentences rest on a handful of facts: a longer list is a
  * pool to ground anything from. */
-export const MAX_FACTS_PER_ANSWER = 10;
+export const MAX_FACTS_PER_ANSWER = 12;
 /** How many problems a failed reply is sent back with, and how much of a
  * model-written id or a shape error is quoted in one. */
 const MAX_PROBLEMS = 20;
@@ -123,7 +123,7 @@ export type BriefCheck =
   | { readonly ok: false; readonly problems: readonly string[] };
 
 // --- the checks (the number checks are in briefNumbers.ts, the name and
-// week checks in briefWeek.ts) ---
+// subject checks in briefLayers.ts) ---
 
 function itemProblems(answers: readonly AnswerInput[]): string[] {
   return BRIEF_ITEMS.flatMap((item) => {
