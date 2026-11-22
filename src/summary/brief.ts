@@ -53,6 +53,10 @@ import type { RankingDimension } from './rankings.js';
 //   from and print what it made, and name the group ranked highest in the
 //   week alone and print its rate, whenever the sheet has them. Both are
 //   worked out by code on the sheet (factSheet.ts weekPicture).
+// - the record leader's week (his note of round 3 on PR 15): an answer of
+//   those three that names the record's leader says what this week held
+//   for it: its trips when it had 5 or fewer, that it had none, or its
+//   rate this week.
 // - the two figures behind a percent (his note 4 on PR 15): an answer that
 //   prints a gap's percent must also cite and print the two figures the
 //   gap compares, this week's and the usual.
@@ -267,6 +271,39 @@ const ITEM_DIMENSION: Partial<Record<BriefItem, RankingDimension>> = {
   time: 'band',
 };
 
+/** A week with no trip may be said in words: "no trips there this week". */
+const SAYS_NONE_PATTERN =
+  /(?<![\p{L}\p{M}])(?:no|none|zero|not|never|without)(?![\p{L}\p{M}])|n['\u2019]t/iu;
+
+/** His note of round 3 on PR 15 ("the record is this, but this week
+ * actually there was only three trips of it"): an answer that names the
+ * record's leader says what this week held for it, the one figure the sheet
+ * carries for that (factSheet.ts weekPicture). A leader with a rate this
+ * week that is also where the week's most dollars came from owes nothing
+ * more: the answer already says what it made. */
+function leaderProblems(
+  answer: AnswerInput,
+  cited: readonly Fact[],
+  printed: readonly Printed[],
+  named: readonly SheetGroup[],
+  leader: WeekFigure | null,
+  mostDollars: WeekFigure | null,
+): string[] {
+  if (leader === null || !named.includes(leader.group)) return [];
+  const { group, fact } = leader;
+  if (fact.kind === 'money' && group === mostDollars?.group) return [];
+  const hadNone = fact.value === 0;
+  const isSaid =
+    cited.includes(fact) &&
+    (isPrinted(fact, printed) ||
+      (hadNone && SAYS_NONE_PATTERN.test(stripControlCharacters(answer.text))));
+  if (isSaid) return [];
+  const ask = hadNone ? 'say it had no trips this week and cite' : 'print and cite';
+  return [
+    `"${answer.item}" names the record's leader ${group.id} (${group.name}) without what this week held for it: ${ask} ${fact.id} (${fact.shown})`,
+  ];
+}
+
 /** His notes 2 and 3 on PR 15, as checks on every summary: the where, type
  * and time answers each say where the most dollars came from this week and
  * what it made, and which group ranked highest this week with its rate,
@@ -280,12 +317,13 @@ function weekPictureProblems(
 ): string[] {
   const dimension = ITEM_DIMENSION[answer.item];
   if (dimension === undefined) return [];
-  const { mostDollars, top } = sheet.weekPicture[dimension];
+  const { mostDollars, top, leader } = sheet.weekPicture[dimension];
   const isSaid = (figure: WeekFigure): boolean =>
     named.includes(figure.group) && cited.includes(figure.fact) && isPrinted(figure.fact, printed);
   const ask = (figure: WeekFigure, what: string): string =>
     `name ${figure.group.id} (${figure.group.name}) and print ${what}, ${figure.fact.id} (${figure.fact.shown})`;
   return [
+    ...leaderProblems(answer, cited, printed, named, leader, mostDollars),
     ...(mostDollars === null || isSaid(mostDollars)
       ? []
       : [

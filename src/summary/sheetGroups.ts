@@ -31,6 +31,7 @@ import { counted, groupNameOf, MAX_REPORTED_NAMED } from './words.js';
  * gap's two figures are found by. */
 export const GROUP_WEEK_RATE = 'pay for each hour on a trip, this week';
 export const GROUP_WEEK_DOLLARS = 'dollars this week';
+export const GROUP_WEEK_TRIPS = 'trips this week';
 const GROUP_USUAL_RATE = 'pay for each hour on a trip, usual before this week';
 
 const STANDS_OUT_HINT = `${String(STANDS_OUT_PERCENT)}% or more from its usual: worth pointing out`;
@@ -88,17 +89,18 @@ function usualGapOf(group: RankedGroup): Change | null {
 }
 
 /** A ranked group's own week (its rate when thick, what it made, its
- * trips) and how far its rate is from its usual. */
+ * trips) and how far its rate is from its usual. A week with no trip is a
+ * figure too, 0 trips, so an answer can cite it (his note of round 3). */
 function weekFactsOf(group: RankedGroup): FactDraft[] {
   const { week, before } = group;
-  if (week === null) return [];
+  if (week === null) return [tripsFact(GROUP_WEEK_TRIPS, 0)];
   const dollars = moneyFact(GROUP_WEEK_DOLLARS, week.totalCents);
-  if (!isThick(week)) return [tripsFact('trips this week', week.trips), dollars];
+  if (!isThick(week)) return [tripsFact(GROUP_WEEK_TRIPS, week.trips), dollars];
   const usual = thickOf(before)?.perHrOnTripCents ?? null;
   return [
     ...rateFacts(GROUP_WEEK_RATE, week.perHrOnTripCents),
     dollars,
-    tripsFact('trips this week', week.trips),
+    tripsFact(GROUP_WEEK_TRIPS, week.trips),
     ...rateFacts(GROUP_USUAL_RATE, usual),
     ...gapFacts('how far this week is from its usual', week.perHrOnTripCents, usual, {
       weekSays: GROUP_WEEK_RATE,

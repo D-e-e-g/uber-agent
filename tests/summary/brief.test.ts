@@ -11,6 +11,7 @@ import {
   RECORD_RATE,
   validBriefInput,
   WEEK_DOLLARS,
+  WEEK_TRIPS,
 } from './briefFixture.js';
 import { FIXTURE_WEEK, openFixtureDb } from './weeksFixture.js';
 
@@ -302,8 +303,8 @@ describe('the plain summary checks (unit: brief checks)', () => {
     expect(
       problemsOf(
         withAnswer('time', {
-          text: 'Mornings rank highest at $27.00 an hour on a trip.',
-          facts: [factId(RECORD_RATE, 'morning (4-10)')],
+          text: 'Mornings rank highest at $27.00 an hour on a trip, with 2 trips this week.',
+          facts: [factId(RECORD_RATE, 'morning (4-10)'), factId(WEEK_TRIPS, 'morning (4-10)')],
         }),
       ),
     ).toStrictEqual([
@@ -364,6 +365,88 @@ describe('the plain summary checks (unit: brief checks)', () => {
       `"time" leaves out which ranked highest this week: name ${lunch} (lunch (11-13)) and print its rate this week, ${weekRate} ($26.00)`,
     ]);
     expect(said.ok).toBe(true);
+  });
+
+  it("wants what this week held for the record's leader whenever an answer names it (his note of round 3)", () => {
+    const courier = groupId('Courier');
+    const trips = factId(WEEK_TRIPS, 'Courier');
+    const eats = factId(WEEK_DOLLARS, 'EATS Delivery');
+    const rate = factId(RECORD_RATE, 'Courier');
+    const types = (text: string, facts: readonly string[]): readonly string[] =>
+      problemsOf(withAnswer('types', { text, facts: [...facts] }));
+    const most = 'This week the most came from EATS Delivery: $82.00.';
+
+    expect(
+      types(`Courier leads your record at $27.00 an hour on a trip. ${most}`, [rate, eats]),
+    ).toStrictEqual([
+      `"types" names the record's leader ${courier} (Courier) without what this week held for it: print and cite ${trips} (2 trips)`,
+    ]);
+    expect(
+      types(
+        `Courier leads your record at $27.00 an hour on a trip, but with only two trips this week. ${most}`,
+        [rate, trips, eats],
+      ),
+    ).toStrictEqual([]);
+    // An answer that does not name the leader owes nothing about it.
+    expect(types(most, [eats])).toStrictEqual([]);
+  });
+
+  it("holds the leader's week when it had no trips: the answer says so in words and cites the 0", () => {
+    const [first, ...rest] = summary.types.ranked;
+    if (first === undefined) throw new Error('the fixture ranks trip types');
+    const quiet = factSheetOf({
+      ...summary,
+      types: { ...summary.types, ranked: [{ ...first, week: null }, ...rest] },
+    });
+    const reply = validBriefInput(quiet);
+    const zero = factIdOf(quiet, WEEK_TRIPS, 'Courier');
+    const types = (text: string, facts: readonly string[]): readonly string[] => {
+      const check = checkBrief(
+        {
+          ...reply,
+          answers: reply.answers.map((answer) =>
+            answer.item === 'types' ? { ...answer, text, facts: [...facts] } : answer,
+          ),
+        },
+        quiet,
+      );
+      return check.ok ? [] : check.problems;
+    };
+    const cited = [
+      factIdOf(quiet, RECORD_RATE, 'Courier'),
+      factIdOf(quiet, WEEK_DOLLARS, 'EATS Delivery'),
+    ];
+    const most = 'This week the most came from EATS Delivery: $82.00.';
+    const problem = `"types" names the record's leader ${groupIdOf(quiet, 'Courier')} (Courier) without what this week held for it: say it had no trips this week and cite ${zero} (0 trips)`;
+
+    expect(
+      types(`Courier leads your record at $27.00 an hour on a trip. ${most}`, cited),
+    ).toStrictEqual([problem]);
+    expect(
+      types(
+        `Courier leads your record at $27.00 an hour on a trip, but you had no Courier trips this week. ${most}`,
+        cited,
+      ),
+    ).toStrictEqual([problem]);
+    expect(
+      types(
+        `Courier leads your record at $27.00 an hour on a trip, but you had no Courier trips this week. ${most}`,
+        [...cited, zero],
+      ),
+    ).toStrictEqual([]);
+    expect(
+      types(
+        `Courier leads your record at $27.00 an hour on a trip, with 0 trips this week. ${most}`,
+        [...cited, zero],
+      ),
+    ).toStrictEqual([]);
+  });
+
+  it("asks nothing more when the record's leader is already this week's own picture", () => {
+    // Astoria leads the record and the week's dollars: the valid reply says what it made.
+    const check = checkBrief(valid(), sheet);
+
+    expect(check.ok).toBe(true);
   });
 
   it('refuses a keep-doing list that names a thin group, a zone he cannot choose, or a group not on the sheet', () => {

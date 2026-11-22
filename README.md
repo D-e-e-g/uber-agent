@@ -96,6 +96,9 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
   type or time of day must be said of that group by name; the where, type
   and time answers must each say where the week's most dollars came from
   and what it made, and which group ranked highest that week with its rate;
+  an answer of those three that names the leader of your record must say
+  what this week held for it (its trips when 5 or fewer, that it had none,
+  or its rate that week);
   a count from one to ten written as a word before its unit ("two days") is
   held like a digit, to a fact that counts the same unit; the direction the
   reply

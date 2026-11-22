@@ -294,11 +294,42 @@ describe('the fact sheet (unit: fact sheet)', () => {
       shown: '$72.00',
     });
     expect(factOf(sheet, 'dollars this week', 'Hollis (neighborhood)').value).toBe(1800);
+    // A ranked group with no trip this week says so as a figure: 0 trips.
     expect(
-      factsOfGroup(sheet, 'Brooklyn (borough-wide: the whole borough as one zone)').some((fact) =>
-        fact.says.includes('this week'),
-      ),
-    ).toBe(false);
+      factsOfGroup(sheet, 'Brooklyn (borough-wide: the whole borough as one zone)')
+        .filter((fact) => fact.says.includes('this week'))
+        .map((fact) => [fact.says, fact.shown]),
+    ).toStrictEqual([['trips this week', '0 trips']]);
+  });
+
+  it("carries what this week held for the record's leader: its rate when it had more than 5 trips, its trips when fewer, 0 when none (his note of round 3)", () => {
+    const { zone, type, band } = sheet.weekPicture;
+
+    // Astoria: 6 trips this week, so a rate.
+    expect(zone.leader?.group.name).toBe('Astoria (neighborhood)');
+    expect(zone.leader?.fact).toMatchObject({
+      says: 'pay for each hour on a trip, this week',
+      shown: '$24.00',
+    });
+    // Courier and morning: 2 trips this week, so the trips and no rate.
+    expect(type.leader?.group.name).toBe('Courier');
+    expect(type.leader?.fact).toMatchObject({ says: 'trips this week', shown: '2 trips' });
+    expect(band.leader?.fact).toMatchObject({ says: 'trips this week', shown: '2 trips' });
+
+    const [first, ...rest] = summary.zones.ranked;
+    if (first === undefined) throw new Error('the fixture ranks zones');
+    const none = factSheetOf({
+      ...summary,
+      zones: { ...summary.zones, ranked: [{ ...first, week: null }, ...rest] },
+    });
+    expect(none.weekPicture.zone.leader?.fact).toMatchObject({
+      says: 'trips this week',
+      value: 0,
+      shown: '0 trips',
+    });
+    // One thick group is no ranking, so there is no leader to speak of.
+    const lone = factSheetOf({ ...summary, types: { ...summary.types, ranked: [first] } });
+    expect(lone.weekPicture.type.leader).toBeNull();
   });
 
   it('marks where the most dollars came from this week, worked out by code over every place he can choose (his note 2)', () => {

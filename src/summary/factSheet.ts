@@ -13,7 +13,13 @@ import {
   type Draft,
   type FactDraft,
 } from './sheetDrafts.js';
-import { dimensionDrafts, DIMENSIONS, GROUP_WEEK_DOLLARS, GROUP_WEEK_RATE } from './sheetGroups.js';
+import {
+  dimensionDrafts,
+  DIMENSIONS,
+  GROUP_WEEK_DOLLARS,
+  GROUP_WEEK_RATE,
+  GROUP_WEEK_TRIPS,
+} from './sheetGroups.js';
 import { MIN_TREND_WEEKS, type Trend, type WeekNumbers } from './weekFacts.js';
 import type { WeeklySummary } from './weeklySummary.js';
 import { counted } from './words.js';
@@ -148,10 +154,16 @@ export interface WeekFigure {
  * group the most dollars came from with what it made, and the group ranked
  * highest in the week's own ranking with its rate. Either is null when the
  * week has none: no trip, a top group too thin on his record to carry a
- * figure, or fewer than two groups with enough trips to rank. */
+ * figure, or fewer than two groups with enough trips to rank.
+ *
+ * And what the week held for the record's leader (his note of round 3,
+ * "this week actually there was only three trips of it"): its rate this
+ * week when it had enough trips for one, else its trips this week, 0 when
+ * it had none. Null when the record has no ranking. */
 export interface WeekPicture {
   readonly mostDollars: WeekFigure | null;
   readonly top: WeekFigure | null;
+  readonly leader: WeekFigure | null;
 }
 
 // --- the week and the trend ---
@@ -322,7 +334,10 @@ function weekPictureOf(
   facts: readonly Fact[],
 ): WeekPicture {
   const ofDimension = groups.filter((group) => group.dimension === dimension);
+  const leader = ofDimension.find((group) => group.rank === 1);
   return {
+    leader:
+      weekFigureOf(leader, GROUP_WEEK_RATE, facts) ?? weekFigureOf(leader, GROUP_WEEK_TRIPS, facts),
     mostDollars: weekFigureOf(
       ofDimension.find((group) => group.hasMostDollarsThisWeek),
       GROUP_WEEK_DOLLARS,
