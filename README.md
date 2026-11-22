@@ -92,14 +92,19 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
   worth saying and words it in one call. Code then holds the reply before a
   word of it prints: every number must be a figure of the sheet the answer
   cites, of its own kind (dollars, percent or a count), money to the cent;
-  a percent must come with the two figures it compares; a small count
-  written as a word before its unit ("two days") is held like a digit; the
-  direction the reply
+  a percent must come with the two figures it compares; a figure of a zone,
+  type or time of day must be said of that group by name; the where, type
+  and time answers must each say where the week's most dollars came from
+  and what it made, and which group ranked highest that week with its rate;
+  a count from one to ten written as a word before its unit ("two days") is
+  held like a digit, to a fact that counts the same unit; the direction the
+  reply
   declares for each gap it cites must be the sheet's own; and the keep-doing
   list it declares, printed by name under the last answer, may hold only a
   group with more than 5 trips that week in a place you can choose. What
-  code cannot hold is the wording around those: which group a figure is
-  said of, or a sentence that says "up" against its own declared "down".
+  code cannot hold is the wording around those: a sentence that says "up"
+  against its own declared "down", a second group named beside the figure's
+  own, or a number word with no unit after it.
   That part is yours to read. A reply that fails is sent back with the
   reasons, at most 3 tries. With no key, or when the model step fails, the numbers report
   prints instead, under one line saying why; the exit code stays 0.

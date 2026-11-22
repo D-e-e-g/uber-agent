@@ -2,8 +2,16 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { QueryDb } from '../../src/agent/queryDb.js';
 import { BRIEF_ITEMS, checkBrief, type BriefInput } from '../../src/summary/brief.js';
 import { factSheetOf, type FactSheet } from '../../src/summary/factSheet.js';
-import { weeklySummaryOf } from '../../src/summary/weeklySummary.js';
-import { factIdOf, groupIdOf, PAY_GAP, validBriefInput } from './briefFixture.js';
+import type { RankedGroup } from '../../src/summary/rankings.js';
+import { weeklySummaryOf, type WeeklySummary } from '../../src/summary/weeklySummary.js';
+import {
+  factIdOf,
+  groupIdOf,
+  PAY_GAP,
+  RECORD_RATE,
+  validBriefInput,
+  WEEK_DOLLARS,
+} from './briefFixture.js';
 import { FIXTURE_WEEK, openFixtureDb } from './weeksFixture.js';
 
 // The checks every reply of the model must pass before a word of it is
@@ -15,9 +23,11 @@ import { FIXTURE_WEEK, openFixtureDb } from './weeksFixture.js';
 describe('the plain summary checks (unit: brief checks)', () => {
   let db: QueryDb;
   let sheet: FactSheet;
+  let summary: WeeklySummary;
   beforeAll(() => {
     db = openFixtureDb();
-    sheet = factSheetOf(weeklySummaryOf(db, FIXTURE_WEEK));
+    summary = weeklySummaryOf(db, FIXTURE_WEEK);
+    sheet = factSheetOf(summary);
   });
   afterAll(() => {
     db.close();
@@ -76,16 +86,20 @@ describe('the plain summary checks (unit: brief checks)', () => {
   it("reads a group's own name as a name: the hours in a time of day are not figures to ground", () => {
     expect(
       problemsOf(
-        withAnswer('time', {
+        withAnswer('standout', {
           text: 'Your best time is morning (4-10), at $27.00 an hour on a trip.',
+          facts: [factId(RECORD_RATE, 'morning (4-10)')],
         }),
       ),
     ).toStrictEqual([]);
     expect(
       problemsOf(
-        withAnswer('time', { text: 'Mornings, 4 to 10, rank highest at $27.00 an hour.' }),
+        withAnswer('standout', {
+          text: 'Mornings, 4 to 10, rank highest at $27.00 an hour.',
+          facts: [factId(RECORD_RATE, 'morning (4-10)')],
+        }),
       ),
-    ).toStrictEqual([notCited('time', '4'), notCited('time', '10')]);
+    ).toStrictEqual([notCited('standout', '4'), notCited('standout', '10')]);
   });
 
   it('holds a number to a fact of its own kind: money to money, a percent to a gap, a bare number to a count', () => {
@@ -182,6 +196,10 @@ describe('the plain summary checks (unit: brief checks)', () => {
     expect(made('You made $450.00 over four worked weeks.')).toStrictEqual([
       notCited('made', 'four'),
     ]);
+    // The unit is part of the match: five days is not five trips.
+    expect(made('You made $450.00 over five trips.')).toStrictEqual([notCited('made', 'five')]);
+    // One to ten only: a larger count written out is not read.
+    expect(made('Eleven trips is a guess.', [])).toStrictEqual([]);
     // With no unit after it, a number word is prose, not a figure: it is left to his read.
     expect(
       made('The two that held up are worth another week, this one included.', []),
@@ -211,26 +229,26 @@ describe('the plain summary checks (unit: brief checks)', () => {
   });
 
   it('refuses an answer that cites more facts than one or two sentences rest on', () => {
-    const many = sheet.facts.slice(0, 9).map((fact) => fact.id);
+    const many = sheet.facts.slice(0, 11).map((fact) => fact.id);
 
-    expect(
-      problemsOf(withAnswer('where', { text: 'Astoria leads your record.', facts: many })),
-    ).toContain('"where" cites 9 facts: at most 8 an answer, only the ones its text rests on');
+    expect(problemsOf(withAnswer('made', { text: 'You had a week.', facts: many }))).toContain(
+      '"made" cites 11 facts: at most 10 an answer, only the ones its text rests on',
+    );
   });
 
   it('bounds what a degenerate reply is sent back with: no number is read out of a runaway text, a long id is cut, the list is capped', () => {
     const runaway = '$999 '.repeat(100);
-    expect(problemsOf(withAnswer('time', { text: runaway, facts: [] }))).toStrictEqual([
-      '"time" is 499 characters long: one to three short sentences, at most 400 characters',
+    expect(problemsOf(withAnswer('made', { text: runaway, facts: [] }))).toStrictEqual([
+      '"made" is 499 characters long: one to three short sentences, at most 400 characters',
     ]);
 
     const [longId] = problemsOf(
-      withAnswer('where', { text: 'Astoria leads your record.', facts: ['f'.repeat(5000)] }),
+      withAnswer('made', { text: 'You had a week.', facts: ['f'.repeat(5000)] }),
     );
     expect(longId?.length).toBeLessThan(120);
 
     const figures = Array.from({ length: 30 }, (_, index) => String(1000 + index)).join(' ');
-    const flood = problemsOf(withAnswer('time', { text: figures, facts: [] }));
+    const flood = problemsOf(withAnswer('made', { text: figures, facts: [] }));
     expect(flood).toHaveLength(21);
     expect(flood.at(-1)).toBe('and 10 more problems of the same kinds');
   });
@@ -248,6 +266,104 @@ describe('the plain summary checks (unit: brief checks)', () => {
     expect(
       problemsOf(withAnswer('made', { directions: [{ fact: pay, direction: 'up' }] })),
     ).toStrictEqual([`"made" declares a direction for ${pay}, which is not a gap it cites`]);
+  });
+
+  // His test plan of 2026-11-22: his four notes are checks on every
+  // summary, and a wrong neighborhood is a wrong fact.
+
+  it('wants a figure said of the group it belongs to, by name: a wrong neighborhood is a wrong fact', () => {
+    const rate = factId(RECORD_RATE, 'Astoria (neighborhood)');
+    const astoria = groupId('Astoria (neighborhood)');
+    const problem = `"standout" cites ${rate}, a figure of ${astoria} (Astoria (neighborhood)), without naming it: say a figure of the group it belongs to, by the name the sheet gives it`;
+    const standout = (text: string): readonly string[] =>
+      problemsOf(withAnswer('standout', { text, facts: [rate] }));
+
+    expect(standout('One zone pays $30.00 an hour on a trip.')).toStrictEqual([problem]);
+    expect(standout('Hollis pays $30.00 an hour on a trip.')).toStrictEqual([problem]);
+    expect(standout('Astoria pays $30.00 an hour on a trip.')).toStrictEqual([]);
+  });
+
+  it('wants the where, type and time answers to say where the most dollars came from this week and what it made (his note 2)', () => {
+    const astoria = groupId('Astoria (neighborhood)');
+    const dollars = factId(WEEK_DOLLARS, 'Astoria (neighborhood)');
+    const rate = factId(RECORD_RATE, 'Astoria (neighborhood)');
+
+    expect(
+      problemsOf(
+        withAnswer('where', {
+          text: 'Astoria leads your record at $30.00 an hour on a trip.',
+          facts: [rate],
+        }),
+      ),
+    ).toStrictEqual([
+      `"where" leaves out where the most dollars came from this week: name ${astoria} (Astoria (neighborhood)) and print what it made, ${dollars} ($72.00)`,
+    ]);
+    const lunch = groupId('lunch (11-13)');
+    expect(
+      problemsOf(
+        withAnswer('time', {
+          text: 'Mornings rank highest at $27.00 an hour on a trip.',
+          facts: [factId(RECORD_RATE, 'morning (4-10)')],
+        }),
+      ),
+    ).toStrictEqual([
+      `"time" leaves out where the most dollars came from this week: name ${lunch} (lunch (11-13)) and print what it made, ${factId(WEEK_DOLLARS, 'lunch (11-13)')} ($82.00)`,
+    ]);
+  });
+
+  it("wants this week's highest-ranked group named with its rate when the sheet ranks the week (his note 3)", () => {
+    const figures = (cents: number, totalCents: number): RankedGroup['record'] => ({
+      trips: 10,
+      perHrOnTripCents: cents,
+      perHrOnTripNoTipCents: cents,
+      totalCents,
+    });
+    const [first, second, third] = summary.bands.ranked;
+    if (first === undefined || second === undefined || third === undefined) {
+      throw new Error('the fixture ranks three bands');
+    }
+    // Morning made the most dollars this week; lunch paid best for each hour.
+    const ranked = factSheetOf({
+      ...summary,
+      bands: {
+        ...summary.bands,
+        ranked: [
+          { ...first, week: figures(2100, 9000) },
+          { ...second, week: figures(2600, 8200) },
+          third,
+        ],
+      },
+    });
+    const id = (says: string, name: string): string => factIdOf(ranked, says, name);
+    const reply = validBriefInput(ranked);
+    const withTime = (text: string, facts: readonly string[]): unknown => ({
+      ...reply,
+      answers: reply.answers.map((answer) =>
+        answer.item === 'time' ? { ...answer, text, facts: [...facts] } : answer,
+      ),
+    });
+    const lunch = groupIdOf(ranked, 'lunch (11-13)');
+    const weekRate = id('pay for each hour on a trip, this week', 'lunch (11-13)');
+
+    const missing = checkBrief(
+      withTime(
+        'Mornings lead your record at $27.00 an hour, and made the most this week: $90.00.',
+        [id(RECORD_RATE, 'morning (4-10)'), id(WEEK_DOLLARS, 'morning (4-10)')],
+      ),
+      ranked,
+    );
+    const said = checkBrief(
+      withTime(
+        'Mornings lead your record at $27.00 an hour, and made the most this week: $90.00. Lunch ranked highest this week at $26.00 an hour.',
+        [id(RECORD_RATE, 'morning (4-10)'), id(WEEK_DOLLARS, 'morning (4-10)'), weekRate],
+      ),
+      ranked,
+    );
+
+    expect(missing.ok ? [] : missing.problems).toStrictEqual([
+      `"time" leaves out which ranked highest this week: name ${lunch} (lunch (11-13)) and print its rate this week, ${weekRate} ($26.00)`,
+    ]);
+    expect(said.ok).toBe(true);
   });
 
   it('refuses a keep-doing list that names a thin group, a zone he cannot choose, or a group not on the sheet', () => {
@@ -276,25 +392,23 @@ describe('the plain summary checks (unit: brief checks)', () => {
 
   it('refuses a fact id that is not on the sheet', () => {
     expect(
-      problemsOf(withAnswer('where', { text: 'Astoria leads your record.', facts: ['f9999'] })),
-    ).toStrictEqual(['"where" cites f9999, which is not on the sheet']);
+      problemsOf(withAnswer('made', { text: 'You had a week.', facts: ['f9999'] })),
+    ).toStrictEqual(['"made" cites f9999, which is not on the sheet']);
   });
 
   it('refuses a runaway or empty text, and strips control characters from an accepted one', () => {
-    expect(problemsOf(withAnswer('time', { text: 'x'.repeat(401), facts: [] }))).toStrictEqual([
-      '"time" is 401 characters long: one to three short sentences, at most 400 characters',
+    expect(problemsOf(withAnswer('made', { text: 'x'.repeat(401), facts: [] }))).toStrictEqual([
+      '"made" is 401 characters long: one to three short sentences, at most 400 characters',
     ]);
-    expect(problemsOf(withAnswer('time', { text: '  ', facts: [] }))).toStrictEqual([
-      '"time" has no text',
+    expect(problemsOf(withAnswer('made', { text: '  ', facts: [] }))).toStrictEqual([
+      '"made" has no text',
     ]);
     const check = checkBrief(
-      withAnswer('time', { text: `Mornings ${String.fromCharCode(27)}rank highest.`, facts: [] }),
+      withAnswer('made', { text: `A slow ${String.fromCharCode(27)}week.`, facts: [] }),
       sheet,
     );
     if (!check.ok) throw new Error(check.problems.join('; '));
-    expect(check.brief.answers.find((answer) => answer.item === 'time')?.text).toBe(
-      'Mornings rank highest.',
-    );
+    expect(check.brief.answers.find((answer) => answer.item === 'made')?.text).toBe('A slow week.');
   });
 
   it('refuses a reply that is not the shape of the tool, naming what is wrong', () => {

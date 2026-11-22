@@ -21,6 +21,7 @@ export function factIdOf(sheet: FactSheet, says: string, groupName?: string): st
 }
 
 export const RECORD_RATE = 'pay for each hour on a trip, on your record';
+export const WEEK_DOLLARS = 'dollars this week';
 export const PAY_GAP = 'how far pay for the week is from a usual week';
 
 export function validBriefInput(sheet: FactSheet): BriefInput {
@@ -44,20 +45,29 @@ export function validBriefInput(sheet: FactSheet): BriefInput {
       },
       {
         item: 'where',
-        text: 'Astoria leads your record at $30.00 an hour on a trip.',
-        facts: [factIdOf(sheet, RECORD_RATE, 'Astoria (neighborhood)')],
+        text: 'Astoria leads your record at $30.00 an hour on a trip, and made you the most this week: $72.00.',
+        facts: [
+          factIdOf(sheet, RECORD_RATE, 'Astoria (neighborhood)'),
+          factIdOf(sheet, WEEK_DOLLARS, 'Astoria (neighborhood)'),
+        ],
         directions: [],
       },
       {
         item: 'types',
-        text: 'Courier ranks highest at $27.00 an hour on a trip.',
-        facts: [factIdOf(sheet, RECORD_RATE, 'Courier')],
+        text: 'Courier ranks highest at $27.00 an hour on a trip. This week the most came from EATS Delivery: $82.00.',
+        facts: [
+          factIdOf(sheet, RECORD_RATE, 'Courier'),
+          factIdOf(sheet, WEEK_DOLLARS, 'EATS Delivery'),
+        ],
         directions: [],
       },
       {
         item: 'time',
-        text: 'Mornings rank highest at $27.00 an hour on a trip.',
-        facts: [factIdOf(sheet, RECORD_RATE, 'morning (4-10)')],
+        text: 'Mornings rank highest at $27.00 an hour on a trip. This week the most came from lunch: $82.00.',
+        facts: [
+          factIdOf(sheet, RECORD_RATE, 'morning (4-10)'),
+          factIdOf(sheet, WEEK_DOLLARS, 'lunch (11-13)'),
+        ],
         directions: [],
       },
       {
