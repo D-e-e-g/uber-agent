@@ -2,7 +2,15 @@ import { measureExpressionOf } from '../agent/meaning.js';
 import type { QueryDb, QueryRow } from '../agent/queryDb.js';
 import { isThinCount } from '../agent/sampleSize.js';
 import { CHOOSABLE_ZONE_QUALITIES } from '../agent/zoneLabels.js';
-import { allRowsOf, inWeekSql, numberOf, textOf, throughWeekSql, wholeOf } from './read.js';
+import {
+  allRowsOf,
+  beforeWeekSql,
+  inWeekSql,
+  numberOf,
+  textOf,
+  throughWeekSql,
+  wholeOf,
+} from './read.js';
 
 // The rankings of the weekly summary (sections 3 to 5): where, which trip
 // type and which time of day pay the most for each hour on a trip.
@@ -36,6 +44,9 @@ const GROUP_BY: Readonly<Record<RankingDimension, string>> = {
   band: 'time_of_day',
 };
 
+/** A ranking takes two thick groups; one alone has nothing to lead. */
+export const MIN_RANKED = 2;
+
 export interface GroupFigures {
   readonly trips: number;
   /** Cents for each hour on a trip, unrounded. */
@@ -53,6 +64,10 @@ export interface RankedGroup {
   readonly record: GroupFigures;
   /** The week's own figures; null when the group had no trip that week. */
   readonly week: GroupFigures | null;
+  /** The record before the week began: what was usual for the group (his
+   * G1 of 2026-11-21: a big week must not pull its own usual toward
+   * itself). Null when the group had no trip before it. */
+  readonly before: GroupFigures | null;
 }
 
 export interface Ranking {
@@ -101,6 +116,8 @@ function byTripsThenName(a: RankedGroup, b: RankedGroup): number {
 export function rankingOf(db: QueryDb, dimension: RankingDimension, weekStart: string): Ranking {
   const weekRows = allRowsOf(db, groupsSql(dimension, inWeekSql('earnings_date', weekStart)));
   const weekByKey = new Map(weekRows.map((row) => [keyOf(row), figuresOf(row)]));
+  const beforeRows = allRowsOf(db, groupsSql(dimension, beforeWeekSql('earnings_date', weekStart)));
+  const beforeByKey = new Map(beforeRows.map((row) => [keyOf(row), figuresOf(row)]));
   const groups = allRowsOf(
     db,
     groupsSql(dimension, throughWeekSql('earnings_date', weekStart)),
@@ -109,6 +126,7 @@ export function rankingOf(db: QueryDb, dimension: RankingDimension, weekStart: s
     quality: textOf(row, 'quality'),
     record: figuresOf(row),
     week: weekByKey.get(keyOf(row)) ?? null,
+    before: beforeByKey.get(keyOf(row)) ?? null,
   }));
   const choosable = groups.filter((group) => isChoosable(dimension, group));
   const isThin = (group: RankedGroup): boolean => isThinCount(group.record.trips, 'runs');

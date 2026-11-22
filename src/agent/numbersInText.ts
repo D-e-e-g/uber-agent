@@ -42,23 +42,34 @@ export interface PrintedNumber {
   readonly decimals: number;
 }
 
-const MERIDIEM = String.raw`(?:AM|PM|a\.m\.|p\.m\.)`;
-const MONTH = String.raw`(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?`;
+/** AM or PM as a word of its own: "99 amid" and "12 amazing" are not
+ * clock times (code review 2026-11-21). */
+const MERIDIEM = String.raw`(?:AM|PM|a\.m\.|p\.m\.)(?![a-z])`;
+/** A month by its name or its abbreviation, nothing longer: "Maybe 20" is
+ * not a date (code review 2026-11-21). */
+const MONTH = String.raw`(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?`;
 const DAY = String.raw`\d{1,2}(?:st|nd|rd|th)?`;
 const HOUR = String.raw`\d{1,2}(?::\d{2})?`;
 const RANGE_JOINER = String.raw`\s?(?:-|to|and)\s?`;
 /** Not inside a money amount, a longer number, or a decimal. */
 const NOT_IN_NUMBER = String.raw`(?<![$\d.,])`;
 
-/** The exempt spans, each replaced by a space before the numbers are read. */
-const EXEMPT_PATTERNS: readonly RegExp[] = [
-  // dates: ISO, month-name day or day range (with an optional year), slash
-  // dates, a year after a preposition
+/** The dates that can be nothing else: ISO, and a month-name day or day
+ * range (with an optional year). The one exemption a caller keeps when a
+ * clock time or an ordinal in its text would be a claim (the weekly
+ * summary, summary/brief.ts). */
+export const DATE_PATTERNS: readonly RegExp[] = [
   /\b\d{4}-\d{2}-\d{2}\b/g,
   new RegExp(
     String.raw`\b${MONTH}\s+${DAY}(?:${RANGE_JOINER}(?:${MONTH}\s+)?${DAY})?(?:,?\s+\d{4})?\b`,
     'g',
   ),
+];
+
+/** The exempt spans, each replaced by a space before the numbers are read. */
+const EXEMPT_PATTERNS: readonly RegExp[] = [
+  ...DATE_PATTERNS,
+  // slash dates, a year after a preposition
   new RegExp(String.raw`${NOT_IN_NUMBER}\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b`, 'g'),
   new RegExp(
     String.raw`\b(?:in|of|since|from|until|through|year)\s+(?:19|20)\d{2}\b(?![.,]?\d)`,
@@ -91,9 +102,9 @@ const HALF_UNIT_EPSILON = 1e-9;
 const CENTS_PER_DOLLAR = 100;
 const PERCENT_PER_UNIT = 100;
 
-function withoutExemptSpans(text: string): string {
+function withoutExemptSpans(text: string, exemptPatterns: readonly RegExp[]): string {
   const plainDashes = text.replace(UNICODE_DASH_PATTERN, '-');
-  return EXEMPT_PATTERNS.reduce((kept, pattern) => kept.replace(pattern, ' '), plainDashes);
+  return exemptPatterns.reduce((kept, pattern) => kept.replace(pattern, ' '), plainDashes);
 }
 
 function decimalsOf(digits: string): number {
@@ -101,9 +112,13 @@ function decimalsOf(digits: string): number {
   return point === -1 ? 0 : digits.length - point - 1;
 }
 
-/** Every number printed in the text, in printed order, exempt spans aside. */
-export function numbersInText(text: string): readonly PrintedNumber[] {
-  return [...withoutExemptSpans(text).matchAll(NUMBER_PATTERN)].flatMap((match) => {
+/** Every number printed in the text, in printed order, exempt spans aside:
+ * all of them unless the caller keeps fewer. */
+export function numbersInText(
+  text: string,
+  exemptPatterns: readonly RegExp[] = EXEMPT_PATTERNS,
+): readonly PrintedNumber[] {
+  return [...withoutExemptSpans(text, exemptPatterns).matchAll(NUMBER_PATTERN)].flatMap((match) => {
     const [raw, sign = '', , digits = ''] = match;
     const value = Number(`${sign}${digits.replaceAll(',', '')}`);
     return Number.isFinite(value) ? [{ raw, value, decimals: decimalsOf(digits) }] : [];
@@ -112,16 +127,16 @@ export function numbersInText(text: string): readonly PrintedNumber[] {
 
 /** Within half a unit of the printed precision: the cell rounds to the
  * value, ties either way. */
-function isWithinPrintedPrecision(cell: number, printed: PrintedNumber): boolean {
+export function isWithinPrintedPrecision(cell: number, printed: PrintedNumber): boolean {
   const halfUnit = 0.5 * 10 ** -printed.decimals;
   return Math.abs(cell - printed.value) <= halfUnit + HALF_UNIT_EPSILON;
 }
 
-function isPercent(printed: PrintedNumber): boolean {
+export function isPercent(printed: PrintedNumber): boolean {
   return printed.raw.endsWith('%');
 }
 
-function isMoney(printed: PrintedNumber): boolean {
+export function isMoney(printed: PrintedNumber): boolean {
   return printed.raw.includes('$');
 }
 

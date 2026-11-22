@@ -192,6 +192,7 @@ describe('the weekly summary as he reads it', () => {
       quality: 'neighborhood',
       record: { trips, perHrOnTripCents: 2000, perHrOnTripNoTipCents: 1800, totalCents: 10000 },
       week: null,
+      before: null,
     });
     const names = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
     const many = [...names, ...names.map((name) => `${name}2`)];

@@ -8,6 +8,12 @@ import {
   SYNTHETIC_QUEST_MARKER_UUID,
   writeSyntheticWeek,
 } from './web/syntheticWeek.js';
+import {
+  CANCEL_UUID,
+  EXPECTED_DAYS_CSV,
+  EXPECTED_RUNS_CSV,
+  EXPECTED_WEEKS_CSV,
+} from './web/syntheticWeekStore.js';
 
 // The one E2E that runs the shipped artifact exactly the way the driver does:
 // `node dist/cli.js <command>` as a real subprocess - real argv, real exit
@@ -460,33 +466,14 @@ describe('capture-week command', () => {
 });
 
 describe('ingest-web command', () => {
-  // The synthetic week: one earnings day (Tue Jun 2) of a plain trip ($14.82,
-  // tip $3.25, 4 points), a two-leg CT run ($22.40, tip $3.25, 6 points), a
-  // driver cancel ($0.00, summary card only) and a $5.00 earnings guarantee.
-  // Day: net fare 37.22 - 6.50 = 30.72, other 5.00, tips 6.50, total 42.22;
-  // 1 + 2 + 0 trips in run = 3 Uber trips over 2 completed runs.
-  const CANCEL_UUID = '2c3d4e5f-3333-4444-8555-666677778888';
-  const EXPECTED_RUNS_CSV = [
-    'earnings_date,start_time,merchant,type,duration_min,miles,total,tip,toll,status,dropoff_area,run_uuid,trips_in_run',
-    '2026-06-02,4:18 PM,Pizza Place (12-34 Example Ave),Shop and pay,44,4.38,14.82,3.25,0.0,completed,"56 Sample St, Queens, NY 11102, US",0a1b2c3d-1111-4222-8333-444455556666,1',
-    '2026-06-02,5:05 PM,Noodle Shop (78 Placeholder Blvd),EATS Delivery,62,6.12,22.4,3.25,0.0,completed,"90 Fictional Rd, Queens, NY 11104, US",1b2c3d4e-2222-4333-8444-555566667777,2',
-    `2026-06-02,6:12 PM,Taco Stand (5 Demo Ct),EATS Delivery,0,0.0,0.0,0.0,0.0,driver_canceled,"Sample St, Queens, NY, US",${CANCEL_UUID},0`,
-    '',
-  ].join('\n');
-  const EXPECTED_DAYS_CSV = [
-    'date,day_of_week,online_min,active_min,uber_trip_count,completed_runs,net_fare,other_earnings,tip,total',
-    '2026-06-02,Tue,190,165,3,2,30.72,5.0,6.5,42.22',
-    '',
-  ].join('\n');
-  const EXPECTED_WEEKS_CSV = [
-    'week_start,week_end,online_min,active_min,uber_trip_count,net_fare,other_earnings,tip,total,points',
-    '2026-06-01,2026-06-08,190,165,3,30.72,5.0,6.5,42.22,10',
-    '',
-  ].join('\n');
   const STORE_FILES = ['days.csv', 'runs.csv', 'weeks.csv'] as const;
   const PAID_QUEST = { cents: 1500, hasPayoutRow: true } as const;
-  /** The first words of the summary a passing replay prints under its report. */
+  /** The first words of the numbers report. */
   const SUMMARY_HEADING = 'Weekly summary: ';
+  /** His K1: with no key the numbers report prints under one line saying
+   * why (the keyless terminal has no model override, so the default model). */
+  const NO_KEY_LINE =
+    'No plain summary this time: model "grok-4.6" requires XAI_API_KEY to be set. The numbers report is below.';
 
   async function webDataDir(): Promise<string> {
     return mkdtemp(path.join(tmpdir(), 'uber-agent-e2e-web-data-'));
@@ -519,7 +506,7 @@ describe('ingest-web command', () => {
     // Assert
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
-    const [report, summary] = result.stdout.trimEnd().split(`\n\n${SUMMARY_HEADING}`);
+    const [report, summary] = result.stdout.trimEnd().split(`\n\n${NO_KEY_LINE}\n\n`);
     expect(report).toBe(
       [
         `Replayed ${capturesDir}: 4 activities, 3 trip cards, statement Jun 1, 4:00 AM - Jun 8, 4:00 AM.`,
@@ -537,15 +524,15 @@ describe('ingest-web command', () => {
       'days.csv': EXPECTED_DAYS_CSV,
       'weeks.csv': EXPECTED_WEEKS_CSV,
     });
-    // Under the report, the landed week's summary: the text weekly-summary
-    // prints for that week of that store, its money the week row's.
+    // Under the report, with no key: the line saying why, then the text
+    // weekly-summary prints for that week of that store.
     const reprinted = await runCli(
       ['weekly-summary', '--week', '2026-06-01', '--data', dataDir],
       keylessEnv(),
     );
     expect(reprinted.stderr).toBe('');
     expect(reprinted.code).toBe(0);
-    expect(`${SUMMARY_HEADING}${String(summary)}`).toBe(reprinted.stdout.trimEnd());
+    expect(summary).toBe(reprinted.stdout.trimEnd());
     expect(reprinted.stdout).toContain(
       [
         'Weekly summary: week 2026-06-01 to 2026-06-08, 1 day worked',
@@ -582,6 +569,24 @@ describe('ingest-web command', () => {
     expect(notMonday.code).toBe(1);
     expect(notMonday.stdout).toBe('');
     expect(notMonday.stderr).toContain('2026-06-02 is not a Monday');
+  });
+
+  it('weekly-brief with no key prints the numbers report under one line saying why, exit code 0; a week the store does not hold is still refused', async () => {
+    // Act
+    const brief = await runCli(['weekly-brief', '--data', 'golden-web'], keylessEnv());
+    const numbers = await runCli(['weekly-summary', '--data', 'golden-web'], keylessEnv());
+    const unknown = await runCli(
+      ['weekly-brief', '--week', '2026-01-05', '--data', 'golden-web'],
+      keylessEnv(),
+    );
+
+    // Assert
+    expect(brief.stderr).toBe('');
+    expect(brief.code).toBe(0);
+    expect(brief.stdout).toBe(`${NO_KEY_LINE}\n\n${numbers.stdout}`);
+    expect(unknown.code).toBe(1);
+    expect(unknown.stdout).toBe('');
+    expect(unknown.stderr).toContain('no week starting 2026-01-05 in the store');
   });
 
   it('replays the same week again as a merge that leaves the store byte-identical', async () => {
@@ -622,6 +627,7 @@ describe('ingest-web command', () => {
     );
     expect(result.stdout).not.toContain('CSVs updated');
     expect(result.stdout).not.toContain(SUMMARY_HEADING);
+    expect(result.stdout).not.toContain('No plain summary');
     expect(await readdir(dataDir)).toStrictEqual(['minutes.csv']);
   });
 
@@ -759,7 +765,7 @@ describe('ingest-web command', () => {
     expect(await readdir(dataDir)).toStrictEqual(['minutes.csv']);
   });
 
-  it('usage names the web commands and weekly-summary', async () => {
+  it('usage names the web commands and the two weekly commands', async () => {
     // Act
     const unknown = await runCli(['frobnicate'], keylessEnv());
 
@@ -773,6 +779,9 @@ describe('ingest-web command', () => {
     );
     expect(unknown.stderr).toContain(
       'node dist/cli.js weekly-summary [--week <YYYY-MM-DD, a Monday>] [--data <data-dir>]',
+    );
+    expect(unknown.stderr).toContain(
+      'node dist/cli.js weekly-brief [--week <YYYY-MM-DD, a Monday>] [--data <data-dir>]',
     );
   });
 });
