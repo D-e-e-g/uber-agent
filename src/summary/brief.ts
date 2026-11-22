@@ -10,6 +10,7 @@ import {
 import { boundedModelText, stripControlCharacters, toolInputSchemaOf } from '../agent/protocol.js';
 import type { ToolSpec } from '../llm/adapter.js';
 import { describeZodIssues } from '../schemas.js';
+import { countWordsIn } from './countWords.js';
 import type { Fact, FactKind, FactSheet, SheetGroup } from './factSheet.js';
 
 // The plain-English weekly summary as the model hands it over, and the
@@ -26,8 +27,11 @@ import type { Fact, FactKind, FactSheet, SheetGroup } from './factSheet.js';
 //   fact that answer cites, and of a fact of its own kind: a figure printed
 //   with a dollar sign is held to a money fact (its cents shown in dollars),
 //   a percent to a gap in percent, a bare number to a count (trips, days,
-//   minutes, hours, weeks). All at the precision printed, so "about $21"
-//   passes on $21.47. The chat's checker reads a cell of unknown unit every
+//   minutes, hours, weeks). A percent and a count at the precision printed;
+//   money to the cent, as the sheet shows it (his note 1 on PR 15,
+//   2026-11-22: "I'd rather just show $21.47 an hour"). A small count
+//   written as a word before its unit ("two days") is read as the number
+//   it names (countWords.ts). The chat's checker reads a cell of unknown unit every
 //   way it could be meant; here the unit is known, so each number has one
 //   reading (code review 2026-11-21: read every way, a 10% gap grounded
 //   "$10" and "10 trips", and $450.00 grounded "$45,000"). The numbers are
@@ -37,6 +41,9 @@ import type { Fact, FactKind, FactSheet, SheetGroup } from './factSheet.js';
 //   name, not a figure. What it cannot hold is which group a number is
 //   said of: a figure cited from one zone and worded as another's passes.
 //   His read is the last line there.
+// - the two figures behind a percent (his note 4 on PR 15): an answer that
+//   prints a gap's percent must also cite and print the two figures the
+//   gap compares, this week's and the usual.
 // - the direction check: the numbers checker reads numbers, not words, so
 //   "up" over a figure that fell would pass it. A gap therefore carries its
 //   direction on the sheet, and an answer that cites a gap must declare
@@ -64,9 +71,9 @@ export const BRIEF_QUESTIONS: Readonly<Record<BriefItem, string>> = {
 };
 
 export const BRIEF_TOOL_NAME = 'write_summary';
-/** One or two short sentences. */
+/** One to three short sentences. */
 export const MAX_ANSWER_CHARACTERS = 400;
-/** One or two sentences rest on a handful of facts: a longer list is a
+/** A few sentences rest on a handful of facts: a longer list is a
  * pool to ground anything from. */
 export const MAX_FACTS_PER_ANSWER = 8;
 /** How many problems a failed reply is sent back with, and how much of a
@@ -75,6 +82,7 @@ const MAX_PROBLEMS = 20;
 const MAX_QUOTED_ID_CHARACTERS = 24;
 const MAX_SHAPE_PROBLEM_CHARACTERS = 600;
 const CENTS_PER_DOLLAR = 100;
+const CENT_DECIMALS = 2;
 
 const DirectionSchema = z.enum(['up', 'down', 'level']);
 const AnswerSchema = z.object({
@@ -92,7 +100,7 @@ type AnswerInput = BriefInput['answers'][number];
 
 export const BRIEF_TOOL: ToolSpec = {
   name: BRIEF_TOOL_NAME,
-  description: `Hand over the weekly summary. answers: one entry for each of the six items (${BRIEF_ITEMS.join(', ')}), each with text (one or two short plain sentences), facts (the id of every fact whose value the text prints or rests on, e.g. f12) and directions (for every gap among those facts, {fact, direction} with the direction exactly as the sheet gives it). keep: the ids of the groups the standout answer tells him to keep doing (e.g. g3), only groups the sheet marks "can be named to keep doing"; empty when there is none.`,
+  description: `Hand over the weekly summary. answers: one entry for each of the six items (${BRIEF_ITEMS.join(', ')}), each with text (one to three short plain sentences), facts (the id of every fact whose value the text prints or rests on, e.g. f12) and directions (for every gap among those facts, {fact, direction} with the direction exactly as the sheet gives it). keep: the ids of the groups the standout answer tells him to keep doing (e.g. g3), only groups the sheet marks "can be named to keep doing"; empty when there is none.`,
   inputSchema: toolInputSchemaOf(BriefInputSchema),
 };
 
@@ -135,7 +143,7 @@ function textProblems(answer: AnswerInput): string[] {
   if (text === '') return [`"${answer.item}" has no text`];
   return text.length > MAX_ANSWER_CHARACTERS
     ? [
-        `"${answer.item}" is ${String(text.length)} characters long: one or two short sentences, at most ${String(MAX_ANSWER_CHARACTERS)} characters`,
+        `"${answer.item}" is ${String(text.length)} characters long: one to three short sentences, at most ${String(MAX_ANSWER_CHARACTERS)} characters`,
       ]
     : [];
 }
@@ -145,12 +153,12 @@ function kindOf(printed: PrintedNumber): FactKind {
   return isPercent(printed) ? 'percent' : 'count';
 }
 
-/** Whether a cited fact of the number's own kind holds it, at the precision
+/** The cited fact of the number's own kind that holds it, at the precision
  * printed: money as dollars of the fact's cents, a percent and a count as
- * shown. */
-function isHeld(printed: PrintedNumber, cited: readonly Fact[]): boolean {
+ * shown. Undefined when none does. */
+function holderOf(printed: PrintedNumber, cited: readonly Fact[]): Fact | undefined {
   const kind = kindOf(printed);
-  return cited.some(
+  return cited.find(
     (fact) =>
       fact.kind === kind &&
       isWithinPrintedPrecision(
@@ -171,14 +179,56 @@ function withoutGroupNames(text: string, sheet: FactSheet): string {
     .reduce((kept, name) => kept.replaceAll(name, ' '), text);
 }
 
-function numberProblems(answer: AnswerInput, cited: readonly Fact[], sheet: FactSheet): string[] {
+/** The numbers the text states: every digit figure, and every small count
+ * written as a word before its unit (countWords.ts). */
+function printedNumbersOf(answer: AnswerInput, sheet: FactSheet): readonly PrintedNumber[] {
   const text = withoutGroupNames(stripControlCharacters(answer.text), sheet);
-  return numbersInText(text, DATE_PATTERNS)
-    .filter((printed) => !isHeld(printed, cited))
-    .map(
-      (printed) =>
-        `"${answer.item}" prints ${printed.raw}, which is not the value of a fact of that kind it cites: cite the fact it comes from, or leave the number out`,
-    );
+  return [...numbersInText(text, DATE_PATTERNS), ...countWordsIn(text)];
+}
+
+function numberProblems(
+  answer: AnswerInput,
+  cited: readonly Fact[],
+  printed: readonly PrintedNumber[],
+): string[] {
+  return printed.flatMap((number) => {
+    const holder = holderOf(number, cited);
+    if (holder === undefined) {
+      return [
+        `"${answer.item}" prints ${number.raw}, which is not the value of a fact of that kind it cites: cite the fact it comes from, or leave the number out`,
+      ];
+    }
+    // His note 1 on PR 15: "I'd rather just show $21.47 an hour".
+    return isMoney(number) && number.decimals !== CENT_DECIMALS
+      ? [
+          `"${answer.item}" prints ${number.raw}: print money to the cent, as the sheet shows it (${holder.shown})`,
+        ]
+      : [];
+  });
+}
+
+/** His note 4 on PR 15: a percent alone says little ("what is the usual
+ * ... and then what was I paid this week"). An answer that prints a gap's
+ * percent must cite and print the two figures the gap compares. */
+function basisProblems(
+  answer: AnswerInput,
+  cited: readonly Fact[],
+  printed: readonly PrintedNumber[],
+  sheet: FactSheet,
+): string[] {
+  const isPrinted = (fact: Fact): boolean =>
+    printed.some((number) => holderOf(number, [fact]) !== undefined);
+  return cited
+    .filter((gap) => gap.basis.length > 0 && isPrinted(gap))
+    .flatMap((gap) => {
+      const basis = sheet.facts.filter((fact) => gap.basis.includes(fact.id));
+      const isShown = basis.every((fact) => cited.includes(fact) && isPrinted(fact));
+      return isShown
+        ? []
+        : [
+            `"${answer.item}" prints the ${gap.shown} of ${gap.id} without the two figures it compares: print and cite ${basis.map((fact) => `${fact.id} (${fact.shown})`).join(' and ')}`,
+          ];
+    });
 }
 
 function directionProblems(answer: AnswerInput, cited: readonly Fact[]): string[] {
@@ -220,12 +270,14 @@ function citationProblems(answer: AnswerInput, sheet: FactSheet): string[] {
 function answerProblems(answer: AnswerInput, sheet: FactSheet): string[] {
   const cited = sheet.facts.filter((fact) => answer.facts.includes(fact.id));
   const ofText = textProblems(answer);
+  // A text refused for its length is not read for numbers: a runaway
+  // reply must not come back as a problem a figure.
+  const printed = ofText.length === 0 ? printedNumbersOf(answer, sheet) : [];
   return [
     ...ofText,
     ...citationProblems(answer, sheet),
-    // A text refused for its length is not read for numbers: a runaway
-    // reply must not come back as a problem a figure.
-    ...(ofText.length === 0 ? numberProblems(answer, cited, sheet) : []),
+    ...numberProblems(answer, cited, printed),
+    ...basisProblems(answer, cited, printed, sheet),
     ...directionProblems(answer, cited),
   ];
 }

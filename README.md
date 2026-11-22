@@ -83,12 +83,18 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
 - `weekly-brief`: one week's summary in plain English, the latest stored
   week when none is named. Six short answers: how much you made, what is
   trending, where you make the most, which delivery types and which time of
-  day rank highest, what stands out and what to keep doing. Code works out
-  every figure and every gap from your usual and hands them to the model as
-  a fact sheet; the model runs no query, picks what is worth saying and
-  words it in one call. Code then holds the reply before a word of it
-  prints: every number must be a figure of the sheet the answer cites, of
-  its own kind (dollars, percent or a count); the direction the reply
+  day rank highest, what stands out and what to keep doing. The where, type
+  and time answers carry both pictures: what leads your record, and this
+  week alone (where the most dollars came from, what it made, and which
+  group ranked highest this week when two or more had over 5 trips in it).
+  Code works out every figure and every gap from your usual and hands them
+  to the model as a fact sheet; the model runs no query, picks what is
+  worth saying and words it in one call. Code then holds the reply before a
+  word of it prints: every number must be a figure of the sheet the answer
+  cites, of its own kind (dollars, percent or a count), money to the cent;
+  a percent must come with the two figures it compares; a small count
+  written as a word before its unit ("two days") is held like a digit; the
+  direction the reply
   declares for each gap it cites must be the sheet's own; and the keep-doing
   list it declares, printed by name under the last answer, may hold only a
   group with more than 5 trips that week in a place you can choose. What

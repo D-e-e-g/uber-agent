@@ -48,15 +48,15 @@ describe('weekly-brief over a store on disk', () => {
         'Your week, 2026-04-06 to 2026-04-13 (5 days worked)',
         '',
         'How much did I make?',
-        '  You made $450 this week, about $18 for each hour online.',
+        '  You made $450.00 this week, $18.00 for each hour online.',
         'What is trending?',
-        '  Pay is down 10% on a usual week.',
+        '  Pay is down 10% on a usual week: $450.00 against $500.00.',
         'Where do I make the most?',
-        '  Astoria leads your record at $30 an hour on a trip.',
+        '  Astoria leads your record at $30.00 an hour on a trip.',
         'Which delivery types rank highest?',
-        '  Courier ranks highest at $27 an hour on a trip.',
+        '  Courier ranks highest at $27.00 an hour on a trip.',
         'Which time of day ranks highest?',
-        '  Mornings rank highest at $27 an hour on a trip.',
+        '  Mornings rank highest at $27.00 an hour on a trip.',
         'What stands out, and what should I keep doing?',
         '  The time online with no trip stands out: 300 minutes. Keep taking EATS Delivery trips.',
         '  Keep doing: EATS Delivery.',
@@ -124,7 +124,7 @@ describe('weekly-brief over a store on disk', () => {
       ].join('\n'),
     );
     expect(report).not.toContain('made-up line');
-    expect(report).not.toContain('Astoria leads your record at $30');
+    expect(report).not.toContain('Astoria leads your record at $30.00');
   });
 
   it("keeps the line saying why to one safe line, whatever the provider's message holds", async () => {

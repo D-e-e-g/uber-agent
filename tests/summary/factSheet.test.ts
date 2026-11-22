@@ -125,6 +125,7 @@ describe('the fact sheet (unit: fact sheet)', () => {
       'dollars on your record',
       'trips on your record',
       'trips this week',
+      'dollars this week',
     ]);
     // Order and pay: 3 trips on the record.
     expect(
@@ -208,6 +209,7 @@ describe('the fact sheet (unit: fact sheet)', () => {
       'dollars on your record',
       'trips on your record',
       'pay for each hour on a trip, this week',
+      'dollars this week',
       'trips this week',
     ]);
     expect(groupOf(sheet, 'Astoria (neighborhood)').hint).toBeNull();
@@ -280,6 +282,119 @@ describe('the fact sheet (unit: fact sheet)', () => {
     const altered = factSheetOf({ ...summary, numbers: { ...summary.numbers, onlineMin: 60 } });
 
     expect(factOf(altered, 'hours online').shown).toBe('1 hour');
+  });
+
+  // His notes on PR 15 (2026-11-22): each answer should carry this week's
+  // own picture beside the all-time one, and the two rates behind a percent.
+
+  it('a group with trips this week carries what it made this week in dollars, thick or thin (his note 2)', () => {
+    expect(factOf(sheet, 'dollars this week', 'Astoria (neighborhood)')).toMatchObject({
+      value: 7200,
+      kind: 'money',
+      shown: '$72.00',
+    });
+    expect(factOf(sheet, 'dollars this week', 'Hollis (neighborhood)').value).toBe(1800);
+    expect(
+      factsOfGroup(sheet, 'Brooklyn (borough-wide: the whole borough as one zone)').some((fact) =>
+        fact.says.includes('this week'),
+      ),
+    ).toBe(false);
+  });
+
+  it('marks where the most dollars came from this week, worked out by code over every place he can choose (his note 2)', () => {
+    const tops = sheet.groups.filter((group) => group.hasMostDollarsThisWeek);
+
+    expect(tops.map((group) => group.name)).toStrictEqual([
+      'Astoria (neighborhood)',
+      'EATS Delivery',
+      'lunch (11-13)',
+    ]);
+    const astoria = groupOf(sheet, 'Astoria (neighborhood)');
+    expect(sheetTextOf(sheet)).toContain(
+      `${astoria.id} Astoria (neighborhood) [ranked 1, the most dollars this week, can be named to keep doing]`,
+    );
+  });
+
+  it('says so in a note when the most dollars this week came from a group too thin on his record to list with a rate', () => {
+    const [thin] = summary.zones.thin;
+    if (thin === undefined) throw new Error('the fixture has a thin zone');
+    const big = {
+      ...thin,
+      week: { trips: 3, perHrOnTripCents: 6000, perHrOnTripNoTipCents: 6000, totalCents: 9000 },
+    };
+
+    const altered = factSheetOf({ ...summary, zones: { ...summary.zones, thin: [big] } });
+
+    const zones = altered.groups.filter((group) => group.dimension === 'zone');
+    expect(zones.some((group) => group.hasMostDollarsThisWeek)).toBe(false);
+    expect(altered.notes).toContain(
+      'The most dollars this week by zone came from Forest Hills (neighborhood), which has too few trips on your record to rate.',
+    );
+  });
+
+  it("ranks this week alone among the groups with more than 5 trips in it, by the week's own rate (his note 3)", () => {
+    const figures = (cents: number): RankedGroup['record'] => ({
+      trips: 10,
+      perHrOnTripCents: cents,
+      perHrOnTripNoTipCents: cents,
+      totalCents: 10000,
+    });
+    const [first, second, third] = summary.bands.ranked;
+    if (first === undefined || second === undefined || third === undefined) {
+      throw new Error('the fixture ranks three bands');
+    }
+    const bands = {
+      ...summary.bands,
+      ranked: [
+        { ...first, week: figures(2100) },
+        { ...second, week: figures(2600) },
+        { ...third, week: { ...figures(9900), trips: 2 } },
+      ],
+    };
+
+    const altered = factSheetOf({ ...summary, bands });
+
+    expect(groupOf(altered, 'lunch (11-13)').weekRank).toStrictEqual({ place: 1, of: 2 });
+    expect(groupOf(altered, 'morning (4-10)').weekRank).toStrictEqual({ place: 2, of: 2 });
+    expect(groupOf(altered, 'dinner (17-20)').weekRank).toBeNull();
+    expect(sheetTextOf(altered)).toContain('this week ranked 1 of 2');
+    expect(altered.notes).toContain(
+      'This week alone, by pay for each hour on a trip: lunch (11-13), then morning (4-10).',
+    );
+  });
+
+  it('says there is no ranking for this week alone when fewer than two groups had more than 5 trips in it', () => {
+    expect(groupOf(sheet, 'Astoria (neighborhood)').weekRank).toBeNull();
+    expect(sheet.notes).toContain(
+      'This week alone: only Astoria (neighborhood) had more than 5 trips, so there is no ranking of zones for this week.',
+    );
+    const [first, ...rest] = summary.zones.ranked;
+    if (first === undefined) throw new Error('the fixture ranks zones');
+    const none = factSheetOf({
+      ...summary,
+      zones: { ...summary.zones, ranked: [{ ...first, week: null }, ...rest] },
+    });
+    expect(none.notes).toContain(
+      'This week alone: no zone had more than 5 trips, so there is no ranking of zones for this week.',
+    );
+  });
+
+  it('a percent gap names the two figures it compares, so an answer can be held to printing them (his note 4)', () => {
+    const gap = factOf(sheet, 'how far this week is from its usual', 'EATS Delivery');
+    const payGap = factOf(sheet, 'how far pay for the week is from a usual week');
+
+    expect(gap.basis).toStrictEqual([
+      factOf(sheet, 'pay for each hour on a trip, this week', 'EATS Delivery').id,
+      factOf(sheet, 'pay for each hour on a trip, usual before this week', 'EATS Delivery').id,
+    ]);
+    expect(payGap.basis).toStrictEqual([
+      factOf(sheet, 'pay for the week').id,
+      factOf(sheet, 'pay in a usual week').id,
+    ]);
+    expect(factOf(sheet, 'pay for the week').basis).toStrictEqual([]);
+    expect(
+      factOf(sheet, 'how far the minutes online with no trip are from a usual week').basis,
+    ).toStrictEqual([]);
   });
 
   it('prints the sheet for the model: an id before every fact, the direction and the hint beside a gap, no rate for a thin group', () => {

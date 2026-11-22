@@ -28,31 +28,35 @@ export function validBriefInput(sheet: FactSheet): BriefInput {
     answers: [
       {
         item: 'made',
-        text: 'You made $450 this week, about $18 for each hour online.',
+        text: 'You made $450.00 this week, $18.00 for each hour online.',
         facts: [factIdOf(sheet, 'pay for the week'), factIdOf(sheet, 'pay for each hour online')],
         directions: [],
       },
       {
         item: 'trending',
-        text: 'Pay is down 10% on a usual week.',
-        facts: [factIdOf(sheet, PAY_GAP)],
+        text: 'Pay is down 10% on a usual week: $450.00 against $500.00.',
+        facts: [
+          factIdOf(sheet, PAY_GAP),
+          factIdOf(sheet, 'pay for the week'),
+          factIdOf(sheet, 'pay in a usual week'),
+        ],
         directions: [{ fact: factIdOf(sheet, PAY_GAP), direction: 'down' }],
       },
       {
         item: 'where',
-        text: 'Astoria leads your record at $30 an hour on a trip.',
+        text: 'Astoria leads your record at $30.00 an hour on a trip.',
         facts: [factIdOf(sheet, RECORD_RATE, 'Astoria (neighborhood)')],
         directions: [],
       },
       {
         item: 'types',
-        text: 'Courier ranks highest at $27 an hour on a trip.',
+        text: 'Courier ranks highest at $27.00 an hour on a trip.',
         facts: [factIdOf(sheet, RECORD_RATE, 'Courier')],
         directions: [],
       },
       {
         item: 'time',
-        text: 'Mornings rank highest at $27 an hour on a trip.',
+        text: 'Mornings rank highest at $27.00 an hour on a trip.',
         facts: [factIdOf(sheet, RECORD_RATE, 'morning (4-10)')],
         directions: [],
       },

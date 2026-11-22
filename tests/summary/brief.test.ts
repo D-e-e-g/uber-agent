@@ -60,25 +60,31 @@ describe('the plain summary checks (unit: brief checks)', () => {
   it('refuses a number no cited fact holds', () => {
     expect(
       problemsOf(
-        withAnswer('made', { text: 'You made $999 this week, about $18 an hour online.' }),
+        withAnswer('made', { text: 'You made $999.00 this week, $18.00 an hour online.' }),
       ),
-    ).toStrictEqual([notCited('made', '$999')]);
+    ).toStrictEqual([notCited('made', '$999.00')]);
   });
 
   it('refuses a number that is on the sheet when the answer does not cite its fact', () => {
     expect(problemsOf(withAnswer('trending', { facts: [], directions: [] }))).toStrictEqual([
       notCited('trending', '10%'),
+      notCited('trending', '$450.00'),
+      notCited('trending', '$500.00'),
     ]);
   });
 
   it("reads a group's own name as a name: the hours in a time of day are not figures to ground", () => {
     expect(
       problemsOf(
-        withAnswer('time', { text: 'Your best time is morning (4-10), at $27 an hour on a trip.' }),
+        withAnswer('time', {
+          text: 'Your best time is morning (4-10), at $27.00 an hour on a trip.',
+        }),
       ),
     ).toStrictEqual([]);
     expect(
-      problemsOf(withAnswer('time', { text: 'Mornings, 4 to 10, rank highest at $27 an hour.' })),
+      problemsOf(
+        withAnswer('time', { text: 'Mornings, 4 to 10, rank highest at $27.00 an hour.' }),
+      ),
     ).toStrictEqual([notCited('time', '4'), notCited('time', '10')]);
   });
 
@@ -113,10 +119,74 @@ describe('the plain summary checks (unit: brief checks)', () => {
         withAnswer('standout', { facts: [noTrip], text: 'You sat 3.0 hours with no trip.' }),
       ),
     ).toStrictEqual([notCited('standout', '3.0')]);
-    // As shown or rounded to the dollar, each of its kind, passes.
+  });
+
+  it('wants money to the cent, as the sheet shows it (his note 1): a figure rounded to the dollar is sent back with the cents', () => {
+    const pay = factId('pay for the week');
+
     expect(
-      problemsOf(withAnswer('made', { facts: [pay], text: 'You made $450.00, call it $450.' })),
+      problemsOf(withAnswer('made', { facts: [pay], text: 'You made about $450 this week.' })),
+    ).toStrictEqual([
+      '"made" prints $450: print money to the cent, as the sheet shows it ($450.00)',
+    ]);
+    expect(
+      problemsOf(withAnswer('made', { facts: [pay], text: 'You made $450.00 this week.' })),
     ).toStrictEqual([]);
+  });
+
+  it('wants the two figures behind a percent (his note 4): the gap alone is sent back, naming both', () => {
+    const gap = factId(PAY_GAP);
+    const pay = factId('pay for the week');
+    const usual = factId('pay in a usual week');
+    const directions = [{ fact: gap, direction: 'down' as const }];
+    const problem = `"trending" prints the 10% of ${gap} without the two figures it compares: print and cite ${pay} ($450.00) and ${usual} ($500.00)`;
+
+    expect(
+      problemsOf(
+        withAnswer('trending', {
+          text: 'Pay is down 10% on a usual week.',
+          facts: [gap],
+          directions,
+        }),
+      ),
+    ).toStrictEqual([problem]);
+    expect(
+      problemsOf(
+        withAnswer('trending', {
+          text: 'Pay is down 10% on a usual week, to $450.00.',
+          facts: [gap, pay, usual],
+          directions,
+        }),
+      ),
+    ).toStrictEqual([problem]);
+    // A gap cited for its direction alone, its percent not printed, asks for nothing more.
+    expect(
+      problemsOf(
+        withAnswer('trending', {
+          text: 'Pay is a little under a usual week.',
+          facts: [gap],
+          directions,
+        }),
+      ),
+    ).toStrictEqual([]);
+  });
+
+  it('reads a small count written as a word, when a unit follows it, as the number it names', () => {
+    const facts = [factId('pay for the week'), factId('days worked')];
+    const made = (text: string, cited = facts): readonly string[] =>
+      problemsOf(withAnswer('made', { text, facts: cited }));
+
+    expect(made('You made $450.00 over five days.')).toStrictEqual([]);
+    expect(made('You made $450.00 over two days.')).toStrictEqual([notCited('made', 'two')]);
+    expect(made('One trip stood out.', [])).toStrictEqual([notCited('made', 'One')]);
+    expect(made('You made $450.00 over four worked weeks.')).toStrictEqual([
+      notCited('made', 'four'),
+    ]);
+    // With no unit after it, a number word is prose, not a figure: it is left to his read.
+    expect(
+      made('The two that held up are worth another week, this one included.', []),
+    ).toStrictEqual([]);
+    expect(made('Twenty-one trips is a guess.', [])).toStrictEqual([]);
   });
 
   it('reads a clock time, an hour window, a slash, an ordinal and a word like "amid" as numbers to ground: only a date is set aside', () => {
@@ -151,7 +221,7 @@ describe('the plain summary checks (unit: brief checks)', () => {
   it('bounds what a degenerate reply is sent back with: no number is read out of a runaway text, a long id is cut, the list is capped', () => {
     const runaway = '$999 '.repeat(100);
     expect(problemsOf(withAnswer('time', { text: runaway, facts: [] }))).toStrictEqual([
-      '"time" is 499 characters long: one or two short sentences, at most 400 characters',
+      '"time" is 499 characters long: one to three short sentences, at most 400 characters',
     ]);
 
     const [longId] = problemsOf(
@@ -212,7 +282,7 @@ describe('the plain summary checks (unit: brief checks)', () => {
 
   it('refuses a runaway or empty text, and strips control characters from an accepted one', () => {
     expect(problemsOf(withAnswer('time', { text: 'x'.repeat(401), facts: [] }))).toStrictEqual([
-      '"time" is 401 characters long: one or two short sentences, at most 400 characters',
+      '"time" is 401 characters long: one to three short sentences, at most 400 characters',
     ]);
     expect(problemsOf(withAnswer('time', { text: '  ', facts: [] }))).toStrictEqual([
       '"time" has no text',
