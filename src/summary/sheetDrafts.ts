@@ -1,6 +1,6 @@
 import { changeOf } from './change.js';
 import type { Fact, SheetGroup } from './factSheet.js';
-import { counted, money } from './words.js';
+import { counted, money, ordinal } from './words.js';
 
 // The entries of a fact sheet before their ids (factSheet.ts): the facts
 // and groups as the week, the trend and the rankings draft them, numbered
@@ -28,7 +28,7 @@ export function moneyFact(says: string, cents: number): FactDraft {
     kind: 'money',
     shown: money(cents),
     direction: null,
-    hint: null,
+    standsOut: false,
     basisSays: [],
     unit: null,
   };
@@ -46,10 +46,18 @@ export function countFact(says: string, value: number, singular: string): FactDr
     kind: 'count',
     shown: counted(value, singular),
     direction: null,
-    hint: null,
+    standsOut: false,
     basisSays: [],
     unit: singular,
   };
+}
+
+/** What a place in a ranking is counted in. */
+export const PLACE_UNIT = 'place';
+
+/** A place in a ranking, shown as he reads it ("4th"). */
+export function placeFact(says: string, place: number): FactDraft {
+  return { ...countFact(says, place, PLACE_UNIT), shown: ordinal(place) };
 }
 
 /** What a percent gap is worked out from and marked with. */
@@ -57,9 +65,9 @@ export interface GapOf {
   /** The words of the two facts it compares: this week's, the usual. */
   readonly weekSays: string;
   readonly usualSays: string;
-  /** What a gap of STANDS_OUT_PERCENT or more is marked with; null for a
-   * gap that carries no bar. */
-  readonly hint: string | null;
+  /** Whether a gap of STANDS_OUT_PERCENT or more stands out (his N2); a
+   * gap of the week as a whole carries no bar: it is always said. */
+  readonly hasBar: boolean;
 }
 
 /** How far the week is from what it is held to, in percent, or no fact
@@ -81,7 +89,7 @@ export function gapFacts(
       kind: 'percent',
       shown: `${String(Math.round(change.percent))}%`,
       direction: change.direction,
-      hint: Math.round(change.percent) >= STANDS_OUT_PERCENT ? of.hint : null,
+      standsOut: of.hasBar && Math.round(change.percent) >= STANDS_OUT_PERCENT,
     },
   ];
 }

@@ -3,8 +3,8 @@ import { boundedModelText, stripControlCharacters, toolInputSchemaOf } from '../
 import type { ToolSpec } from '../llm/adapter.js';
 import { describeZodIssues } from '../schemas.js';
 import { basisProblems, numberProblems, printedNumbersOf } from './briefNumbers.js';
-import { groupsNamedIn, nameProblems, weekPictureProblems } from './briefWeek.js';
-import type { Fact, FactSheet, SheetGroup } from './factSheet.js';
+import { groupsNamedIn, layerProblems, nameProblems } from './briefLayers.js';
+import type { Fact, FactSheet } from './factSheet.js';
 
 // The plain-English weekly summary as the model hands it over, and the
 // checks that hold it (M6 PR 2, his choices of 2026-11-21: the model words
@@ -13,7 +13,9 @@ import type { Fact, FactSheet, SheetGroup } from './factSheet.js';
 // decides: a reply that fails a check is never printed.
 //
 // Vocabulary
-// - item: one of his six questions of 2026-11-15, answered once each.
+// - item: one of the five questions the summary answers, once each: two
+//   about the week (made, standout), three about his record updated with
+//   it (where, types, time). His choice of 2026-11-22: two layers.
 // - answer: an item's text with the ids of the facts it rests on and, for
 //   every gap it cites, the direction it states.
 // - the numbers check: every number in an answer's text is the value of a
@@ -40,15 +42,12 @@ import type { Fact, FactSheet, SheetGroup } from './factSheet.js';
 //   hold is a second group named in the same answer: the sentence is not
 //   parsed for which of two named groups a figure is hung on. His read is
 //   the last line there.
-// - this week's own picture (his notes 2 and 3 on PR 15): the where, type
-//   and time answers each name the group the most dollars of the week came
-//   from and print what it made, and name the group ranked highest in the
-//   week alone and print its rate, whenever the sheet has them. Both are
-//   worked out by code on the sheet (factSheet.ts weekPicture).
-// - the record leader's week (his note of round 3 on PR 15): an answer of
-//   those three that names the record's leader says what this week held
-//   for it: its trips when it had 5 or fewer, that it had none, or its
-//   rate this week.
+// - each answer on its subject (briefLayers.ts; his picks of 2026-11-22):
+//   "made" holds the week against a usual week; "standout" says what code
+//   picked as standing out and nothing else; a record answer names the
+//   leader of his record with its rate, its trips and its week, says what
+//   the week changed at the top of the ranking, and speaks of no other
+//   group.
 // - the two figures behind a percent (his note 4 on PR 15): an answer that
 //   prints a gap's percent must also cite and print the two figures the
 //   gap compares, this week's and the usual.
@@ -58,25 +57,25 @@ import type { Fact, FactSheet, SheetGroup } from './factSheet.js';
 //   that direction. A field the code can hold, the way the chat's
 //   `declined` is held to the rows. Prose that contradicts its own field
 //   is not caught here; his read is the last line.
-// - keep: the groups the answer tells him to keep doing, by id. Only a
-//   group the sheet marks "can be named to keep doing" passes: the thin
-//   rule and the zone rule, held by code on the field. Which of them to
-//   name is the model's pick (his P1). The checked list is printed by name
-//   under the answer, so a text that tells him to keep something the list
-//   does not hold shows as a mismatch; the text itself is not parsed.
+// - keep doing is not the model's: code builds the list (factSheet.ts
+//   keep) and prints it (renderBrief.ts).
 
-export const BRIEF_ITEMS = ['made', 'trending', 'where', 'types', 'time', 'standout'] as const;
+export const BRIEF_ITEMS = ['made', 'standout', 'where', 'types', 'time'] as const;
 export type BriefItem = (typeof BRIEF_ITEMS)[number];
 
-/** His six items of 2026-11-15, as the questions the summary answers. */
+/** The questions the summary answers. */
 export const BRIEF_QUESTIONS: Readonly<Record<BriefItem, string>> = {
   made: 'How much did I make?',
-  trending: 'What is trending?',
+  standout: 'What stood out?',
   where: 'Where do I make the most?',
   types: 'Which delivery types rank highest?',
   time: 'Which time of day ranks highest?',
-  standout: 'What stands out, and what should I keep doing?',
 };
+
+/** The two layers (his choice of 2026-11-22): the week, kept narrow, and
+ * his whole record updated with it. */
+export const WEEK_ITEMS: readonly BriefItem[] = ['made', 'standout'];
+export const RECORD_ITEMS: readonly BriefItem[] = ['where', 'types', 'time'];
 
 export const BRIEF_TOOL_NAME = 'write_summary';
 /** One to three short sentences. */
@@ -97,16 +96,13 @@ const AnswerSchema = z.object({
   facts: z.array(z.string()),
   directions: z.array(z.object({ fact: z.string(), direction: DirectionSchema })),
 });
-const BriefInputSchema = z.object({
-  answers: z.array(AnswerSchema),
-  keep: z.array(z.string()),
-});
+const BriefInputSchema = z.object({ answers: z.array(AnswerSchema) });
 export type BriefInput = z.infer<typeof BriefInputSchema>;
 type AnswerInput = BriefInput['answers'][number];
 
 export const BRIEF_TOOL: ToolSpec = {
   name: BRIEF_TOOL_NAME,
-  description: `Hand over the weekly summary. answers: one entry for each of the six items (${BRIEF_ITEMS.join(', ')}), each with text (one to three short plain sentences), facts (the id of every fact whose value the text prints or rests on, e.g. f12) and directions (for every gap among those facts, {fact, direction} with the direction exactly as the sheet gives it). keep: the ids of the groups the standout answer tells him to keep doing (e.g. g3), only groups the sheet marks "can be named to keep doing"; empty when there is none.`,
+  description: `Hand over the weekly summary. answers: one entry for each of the five items (${BRIEF_ITEMS.join(', ')}), each with text (one to three short plain sentences), facts (the id of every fact whose value the text prints or rests on, e.g. f12) and directions (for every gap among those facts, {fact, direction} with the direction exactly as the sheet gives it).`,
   inputSchema: toolInputSchemaOf(BriefInputSchema),
 };
 
@@ -118,10 +114,8 @@ export interface BriefAnswer {
 
 /** A reply that passed every check. */
 export interface Brief {
-  /** The six answers, in his order. */
+  /** The five answers, in the order they are printed. */
   readonly answers: readonly BriefAnswer[];
-  /** The groups he is told to keep doing. */
-  readonly keep: readonly SheetGroup[];
 }
 
 export type BriefCheck =
@@ -203,22 +197,10 @@ function answerProblems(answer: AnswerInput, sheet: FactSheet): string[] {
     ...citationProblems(answer, sheet),
     ...numberProblems(answer, cited, printed),
     ...nameProblems(answer, cited, named, sheet),
-    ...weekPictureProblems(answer, { cited, printed, named }, sheet),
+    ...layerProblems(answer, { cited, printed, named }, sheet),
     ...basisProblems(answer, cited, printed, sheet),
     ...directionProblems(answer, cited),
   ];
-}
-
-function keepProblems(keep: readonly string[], sheet: FactSheet): string[] {
-  return keep.flatMap((id) => {
-    const group = sheet.groups.find((candidate) => candidate.id === id);
-    if (group === undefined) return [`keep names ${quoted(id)}, which is not on the sheet`];
-    return group.canKeep
-      ? []
-      : [
-          `keep names ${id} (${group.name}): only a group marked "can be named to keep doing" may be kept`,
-        ];
-  });
 }
 
 /** The problems as they are sent back: each once, the first few in full
@@ -235,9 +217,9 @@ function boundedProblems(problems: readonly string[]): readonly string[] {
       ];
 }
 
-/** Hold a reply to the sheet: its shape, his six items once each, every
+/** Hold a reply to the sheet: its shape, the five items once each, every
  * number a cited fact of its kind, every cited gap's direction declared as
- * given, the keep list within the groups that may be kept. */
+ * given, each answer on its subject. */
 export function checkBrief(input: unknown, sheet: FactSheet): BriefCheck {
   const parsed = BriefInputSchema.safeParse(input);
   if (!parsed.success) {
@@ -248,14 +230,12 @@ export function checkBrief(input: unknown, sheet: FactSheet): BriefCheck {
       ]),
     };
   }
-  const { answers, keep } = parsed.data;
+  const { answers } = parsed.data;
   const problems = [
     ...itemProblems(answers),
     ...answers.flatMap((answer) => answerProblems(answer, sheet)),
-    ...keepProblems(keep, sheet),
   ];
   if (problems.length > 0) return { ok: false, problems: boundedProblems(problems) };
-  const kept = [...new Set(keep)];
   return {
     ok: true,
     brief: {
@@ -264,7 +244,6 @@ export function checkBrief(input: unknown, sheet: FactSheet): BriefCheck {
           .filter((answer) => answer.item === item)
           .map((answer) => ({ item, text: stripControlCharacters(answer.text).trim() })),
       ),
-      keep: sheet.groups.filter((group) => kept.includes(group.id)),
     },
   };
 }

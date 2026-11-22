@@ -2,13 +2,20 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { QueryDb } from '../../src/agent/queryDb.js';
 import { BRIEF_ITEMS, checkBrief, type BriefInput } from '../../src/summary/brief.js';
 import { factSheetOf, type FactSheet } from '../../src/summary/factSheet.js';
-import type { RankedGroup } from '../../src/summary/rankings.js';
 import { weeklySummaryOf, type WeeklySummary } from '../../src/summary/weeklySummary.js';
 import {
   factIdOf,
   groupIdOf,
+  NO_TRIP_GAP,
+  NO_TRIP_MINUTES,
   PAY_GAP,
+  PER_HOUR_GAP,
+  PLACE_BEFORE,
+  PLACE_NOW,
   RECORD_RATE,
+  RECORD_TRIPS,
+  USUAL_NO_TRIP_MINUTES,
+  VALID_TEXTS,
   validBriefInput,
   WEEK_DOLLARS,
   WEEK_TRIPS,
@@ -38,13 +45,15 @@ describe('the plain summary checks (unit: brief checks)', () => {
   const factId = (says: string, groupName?: string): string => factIdOf(sheet, says, groupName);
   const valid = (): BriefInput => validBriefInput(sheet);
 
-  /** The valid reply with one answer changed. */
+  /** The valid reply with one answer changed. New facts start with no
+   * direction declared: the valid answer's own belong to its own gaps. */
   function withAnswer(item: string, change: Partial<BriefInput['answers'][number]>): BriefInput {
     const reply = valid();
+    const fresh = change.facts === undefined ? {} : { directions: [] };
     return {
       ...reply,
       answers: reply.answers.map((answer) =>
-        answer.item === item ? { ...answer, ...change } : answer,
+        answer.item === item ? { ...answer, ...fresh, ...change } : answer,
       ),
     };
   }
@@ -58,6 +67,13 @@ describe('the plain summary checks (unit: brief checks)', () => {
     return check.ok ? [] : check.problems;
   }
 
+  /** What each answer owes and may speak of (the made, stood-out and
+   * record rules) has its own tests below; the tests of the rules every
+   * answer shares read past those problems. */
+  const LAYER_RULE_PATTERN = /leaves out|leave it out|leave groups out/;
+  const ruleProblemsOf = (input: unknown): readonly string[] =>
+    problemsOf(input).filter((problem) => !LAYER_RULE_PATTERN.test(problem));
+
   it('accepts a reply whose every number is a cited fact, rounded as printed, and returns the answers in his order', () => {
     const reply = valid();
 
@@ -65,28 +81,29 @@ describe('the plain summary checks (unit: brief checks)', () => {
 
     if (!check.ok) throw new Error(check.problems.join('; '));
     expect(check.brief.answers.map((answer) => answer.item)).toStrictEqual([...BRIEF_ITEMS]);
-    expect(check.brief.keep.map((group) => group.name)).toStrictEqual(['EATS Delivery']);
   });
 
   it('refuses a number no cited fact holds', () => {
     expect(
-      problemsOf(
+      ruleProblemsOf(
         withAnswer('made', { text: 'You made $999.00 this week, $18.00 an hour online.' }),
       ),
     ).toStrictEqual([notCited('made', '$999.00')]);
   });
 
   it('refuses a number that is on the sheet when the answer does not cite its fact', () => {
-    expect(problemsOf(withAnswer('trending', { facts: [], directions: [] }))).toStrictEqual([
-      notCited('trending', '10%'),
-      notCited('trending', '$450.00'),
-      notCited('trending', '$500.00'),
+    expect(ruleProblemsOf(withAnswer('made', { facts: [], directions: [] }))).toStrictEqual([
+      notCited('made', '$450.00'),
+      notCited('made', '10%'),
+      notCited('made', '$500.00'),
+      notCited('made', '$18.00'),
+      notCited('made', '$20.00'),
     ]);
   });
 
   it("reads a group's own name as a name: the hours in a time of day are not figures to ground", () => {
     expect(
-      problemsOf(
+      ruleProblemsOf(
         withAnswer('standout', {
           text: 'Your best time is morning (4-10), at $27.00 an hour on a trip.',
           facts: [factId(RECORD_RATE, 'morning (4-10)')],
@@ -94,7 +111,7 @@ describe('the plain summary checks (unit: brief checks)', () => {
       ),
     ).toStrictEqual([]);
     expect(
-      problemsOf(
+      ruleProblemsOf(
         withAnswer('standout', {
           text: 'Mornings, 4 to 10, rank highest at $27.00 an hour.',
           facts: [factId(RECORD_RATE, 'morning (4-10)')],
@@ -113,24 +130,24 @@ describe('the plain summary checks (unit: brief checks)', () => {
 
     // The 10% gap is not $10 and not 10 trips.
     expect(
-      problemsOf(withAnswer('trending', { ...gap, text: 'You made about $10 an hour.' })),
-    ).toStrictEqual([notCited('trending', '$10')]);
+      ruleProblemsOf(withAnswer('made', { ...gap, text: 'You made about $10 an hour.' })),
+    ).toStrictEqual([notCited('made', '$10')]);
     expect(
-      problemsOf(withAnswer('trending', { ...gap, text: 'You took 10 trips to Astoria.' })),
-    ).toStrictEqual([notCited('trending', '10')]);
+      ruleProblemsOf(withAnswer('made', { ...gap, text: 'You took 10 trips to Astoria.' })),
+    ).toStrictEqual([notCited('made', '10')]);
     // $450.00 is not $45,000 (its cents), not 45000% and not a bare 450.
     expect(
-      problemsOf(withAnswer('made', { facts: [pay], text: 'You made $45,000 this week.' })),
+      ruleProblemsOf(withAnswer('made', { facts: [pay], text: 'You made $45,000 this week.' })),
     ).toStrictEqual([notCited('made', '$45,000')]);
     expect(
-      problemsOf(withAnswer('made', { facts: [pay], text: 'Pay rose 45000% this week.' })),
+      ruleProblemsOf(withAnswer('made', { facts: [pay], text: 'Pay rose 45000% this week.' })),
     ).toStrictEqual([notCited('made', '45000%')]);
     expect(
-      problemsOf(withAnswer('made', { facts: [pay], text: 'You made 450 this week.' })),
+      ruleProblemsOf(withAnswer('made', { facts: [pay], text: 'You made 450 this week.' })),
     ).toStrictEqual([notCited('made', '450')]);
     // 300 minutes is not 3.0 hours.
     expect(
-      problemsOf(
+      ruleProblemsOf(
         withAnswer('standout', { facts: [noTrip], text: 'You sat 3.0 hours with no trip.' }),
       ),
     ).toStrictEqual([notCited('standout', '3.0')]);
@@ -140,12 +157,12 @@ describe('the plain summary checks (unit: brief checks)', () => {
     const pay = factId('pay for the week');
 
     expect(
-      problemsOf(withAnswer('made', { facts: [pay], text: 'You made about $450 this week.' })),
+      ruleProblemsOf(withAnswer('made', { facts: [pay], text: 'You made about $450 this week.' })),
     ).toStrictEqual([
       '"made" prints $450: print money to the cent, as the sheet shows it ($450.00)',
     ]);
     expect(
-      problemsOf(withAnswer('made', { facts: [pay], text: 'You made $450.00 this week.' })),
+      ruleProblemsOf(withAnswer('made', { facts: [pay], text: 'You made $450.00 this week.' })),
     ).toStrictEqual([]);
   });
 
@@ -154,11 +171,11 @@ describe('the plain summary checks (unit: brief checks)', () => {
     const pay = factId('pay for the week');
     const usual = factId('pay in a usual week');
     const directions = [{ fact: gap, direction: 'down' as const }];
-    const problem = `"trending" prints the 10% of ${gap} without the two figures it compares: print and cite ${pay} ($450.00) and ${usual} ($500.00)`;
+    const problem = `"made" prints the 10% of ${gap} without the two figures it compares: print and cite ${pay} ($450.00) and ${usual} ($500.00)`;
 
     expect(
-      problemsOf(
-        withAnswer('trending', {
+      ruleProblemsOf(
+        withAnswer('made', {
           text: 'Pay is down 10% on a usual week.',
           facts: [gap],
           directions,
@@ -166,8 +183,8 @@ describe('the plain summary checks (unit: brief checks)', () => {
       ),
     ).toStrictEqual([problem]);
     expect(
-      problemsOf(
-        withAnswer('trending', {
+      ruleProblemsOf(
+        withAnswer('made', {
           text: 'Pay is down 10% on a usual week, to $450.00.',
           facts: [gap, pay, usual],
           directions,
@@ -176,8 +193,8 @@ describe('the plain summary checks (unit: brief checks)', () => {
     ).toStrictEqual([problem]);
     // A gap cited for its direction alone, its percent not printed, asks for nothing more.
     expect(
-      problemsOf(
-        withAnswer('trending', {
+      ruleProblemsOf(
+        withAnswer('made', {
           text: 'Pay is a little under a usual week.',
           facts: [gap],
           directions,
@@ -189,7 +206,7 @@ describe('the plain summary checks (unit: brief checks)', () => {
   it('reads a small count written as a word, when a unit follows it, as the number it names', () => {
     const facts = [factId('pay for the week'), factId('days worked')];
     const made = (text: string, cited = facts): readonly string[] =>
-      problemsOf(withAnswer('made', { text, facts: cited }));
+      ruleProblemsOf(withAnswer('made', { text, facts: cited }));
 
     expect(made('You made $450.00 over five days.')).toStrictEqual([]);
     expect(made('You made $450.00 over two days.')).toStrictEqual([notCited('made', 'two')]);
@@ -214,7 +231,7 @@ describe('the plain summary checks (unit: brief checks)', () => {
 
   it('reads a clock time, an hour window, a slash, an ordinal and a word like "amid" as numbers to ground: only a date is set aside', () => {
     const made = (text: string): readonly string[] =>
-      problemsOf(withAnswer('made', { text, facts: [] }));
+      ruleProblemsOf(withAnswer('made', { text, facts: [] }));
 
     expect(made('You made about $99 amid a slow week.')).toStrictEqual([notCited('made', '$99')]);
     expect(made('Astoria was 3/5 of your trips.')).toStrictEqual([
@@ -236,40 +253,46 @@ describe('the plain summary checks (unit: brief checks)', () => {
   it('refuses an answer that cites more facts than one or two sentences rest on', () => {
     const many = sheet.facts.slice(0, 11).map((fact) => fact.id);
 
-    expect(problemsOf(withAnswer('made', { text: 'You had a week.', facts: many }))).toContain(
+    expect(ruleProblemsOf(withAnswer('made', { text: 'You had a week.', facts: many }))).toContain(
       '"made" cites 11 facts: at most 10 an answer, only the ones its text rests on',
     );
   });
 
   it('bounds what a degenerate reply is sent back with: no number is read out of a runaway text, a long id is cut, the list is capped', () => {
     const runaway = '$999 '.repeat(100);
-    expect(problemsOf(withAnswer('made', { text: runaway, facts: [] }))).toStrictEqual([
+    expect(ruleProblemsOf(withAnswer('made', { text: runaway, facts: [] }))).toStrictEqual([
       '"made" is 499 characters long: one to three short sentences, at most 400 characters',
     ]);
 
-    const [longId] = problemsOf(
+    const [longId] = ruleProblemsOf(
       withAnswer('made', { text: 'You had a week.', facts: ['f'.repeat(5000)] }),
     );
     expect(longId?.length).toBeLessThan(120);
 
     const figures = Array.from({ length: 30 }, (_, index) => String(1000 + index)).join(' ');
-    const flood = problemsOf(withAnswer('made', { text: figures, facts: [] }));
+    const flood = ruleProblemsOf(withAnswer('made', { text: figures, facts: [] }));
+    // 30 figures no fact holds, and the four figures "made" owes left out.
     expect(flood).toHaveLength(21);
-    expect(flood.at(-1)).toBe('and 10 more problems of the same kinds');
+    expect(flood.at(-1)).toBe('and 14 more problems of the same kinds');
   });
 
   it("refuses a direction that is not the fact's own, and a gap cited with no direction declared", () => {
     const gap = factId(PAY_GAP);
+    const hourGap = { fact: factId(PER_HOUR_GAP), direction: 'down' as const };
 
     expect(
-      problemsOf(withAnswer('trending', { directions: [{ fact: gap, direction: 'up' }] })),
-    ).toStrictEqual([`"trending" declares ${gap} as up, the sheet says down`]);
-    expect(problemsOf(withAnswer('trending', { directions: [] }))).toStrictEqual([
-      `"trending" cites ${gap}, a gap whose direction is down, and does not declare it in directions`,
+      ruleProblemsOf(withAnswer('made', { directions: [{ fact: gap, direction: 'up' }, hourGap] })),
+    ).toStrictEqual([`"made" declares ${gap} as up, the sheet says down`]);
+    expect(ruleProblemsOf(withAnswer('made', { directions: [hourGap] }))).toStrictEqual([
+      `"made" cites ${gap}, a gap whose direction is down, and does not declare it in directions`,
     ]);
     const pay = factId('pay for the week');
     expect(
-      problemsOf(withAnswer('made', { directions: [{ fact: pay, direction: 'up' }] })),
+      ruleProblemsOf(
+        withAnswer('made', {
+          directions: [{ fact: gap, direction: 'down' }, hourGap, { fact: pay, direction: 'up' }],
+        }),
+      ),
     ).toStrictEqual([`"made" declares a direction for ${pay}, which is not a gap it cites`]);
   });
 
@@ -281,240 +304,120 @@ describe('the plain summary checks (unit: brief checks)', () => {
     const astoria = groupId('Astoria (neighborhood)');
     const problem = `"standout" cites ${rate}, a figure of ${astoria} (Astoria (neighborhood)), without naming it: say a figure of the group it belongs to, by the name the sheet gives it`;
     const standout = (text: string): readonly string[] =>
-      problemsOf(withAnswer('standout', { text, facts: [rate] }));
+      ruleProblemsOf(withAnswer('standout', { text, facts: [rate] }));
 
     expect(standout('One zone pays $30.00 an hour on a trip.')).toStrictEqual([problem]);
     expect(standout('Hollis pays $30.00 an hour on a trip.')).toStrictEqual([problem]);
     expect(standout('Astoria pays $30.00 an hour on a trip.')).toStrictEqual([]);
   });
 
-  it('wants the where, type and time answers to say where the most dollars came from this week and what it made (his note 2)', () => {
-    const astoria = groupId('Astoria (neighborhood)');
-    const dollars = factId(WEEK_DOLLARS, 'Astoria (neighborhood)');
-    const rate = factId(RECORD_RATE, 'Astoria (neighborhood)');
+  it('wants "How much did I make?" to hold the pay and the pay for each hour online, each against a usual week (his call 4: trending is folded in), and no group', () => {
+    const reply = valid();
+    const made = reply.answers.find((answer) => answer.item === 'made');
+    if (made === undefined) throw new Error('no made answer');
+    const astoria = factId(RECORD_RATE, 'Astoria (neighborhood)');
 
     expect(
       problemsOf(
-        withAnswer('where', {
-          text: 'Astoria leads your record at $30.00 an hour on a trip.',
-          facts: [rate],
+        withAnswer('made', {
+          text: 'You made $450.00 this week, $18.00 for each hour online.',
+          facts: [factId('pay for the week'), factId('pay for each hour online')],
+          directions: [],
         }),
       ),
     ).toStrictEqual([
-      `"where" leaves out where the most dollars came from this week: name ${astoria} (Astoria (neighborhood)) and print what it made, ${dollars} ($72.00)`,
+      `"made" leaves out ${factId(PAY_GAP)} (how far pay for the week is from a usual week: 10%): print and cite it`,
+      `"made" leaves out ${factId(PER_HOUR_GAP)} (how far pay for each hour online is from usual: 10%): print and cite it`,
     ]);
-    const lunch = groupId('lunch (11-13)');
     expect(
       problemsOf(
-        withAnswer('time', {
-          text: 'Mornings rank highest at $27.00 an hour on a trip, with 2 trips this week.',
-          facts: [factId(RECORD_RATE, 'morning (4-10)'), factId(WEEK_TRIPS, 'morning (4-10)')],
+        withAnswer('made', {
+          text: `${made.text} Astoria pays $30.00 an hour on a trip.`,
+          facts: [...made.facts, astoria],
+          directions: made.directions,
         }),
       ),
     ).toStrictEqual([
-      `"time" leaves out where the most dollars came from this week: name ${lunch} (lunch (11-13)) and print what it made, ${factId(WEEK_DOLLARS, 'lunch (11-13)')} ($82.00)`,
+      `"made" cites ${astoria}, a figure of ${groupId('Astoria (neighborhood)')} (Astoria (neighborhood)): this answer is about the week as a whole, leave groups out`,
     ]);
   });
 
-  it("wants this week's highest-ranked group named with its rate when the sheet ranks the week (his note 3)", () => {
-    const figures = (cents: number, totalCents: number): RankedGroup['record'] => ({
-      trips: 10,
-      perHrOnTripCents: cents,
-      perHrOnTripNoTipCents: cents,
-      totalCents,
-    });
-    const [first, second, third] = summary.bands.ranked;
-    if (first === undefined || second === undefined || third === undefined) {
-      throw new Error('the fixture ranks three bands');
-    }
-    // Morning made the most dollars this week; lunch paid best for each hour.
-    const ranked = factSheetOf({
-      ...summary,
-      bands: {
-        ...summary.bands,
-        ranked: [
-          { ...first, week: figures(2100, 9000) },
-          { ...second, week: figures(2600, 8200) },
-          third,
-        ],
-      },
-    });
-    const id = (says: string, name: string): string => factIdOf(ranked, says, name);
-    const reply = validBriefInput(ranked);
-    const withTime = (text: string, facts: readonly string[]): unknown => ({
-      ...reply,
-      answers: reply.answers.map((answer) =>
-        answer.item === 'time' ? { ...answer, text, facts: [...facts] } : answer,
-      ),
-    });
-    const lunch = groupIdOf(ranked, 'lunch (11-13)');
-    const weekRate = id('pay for each hour on a trip, this week', 'lunch (11-13)');
-
-    const missing = checkBrief(
-      withTime(
-        'Mornings lead your record at $27.00 an hour, and made the most this week: $90.00.',
-        [id(RECORD_RATE, 'morning (4-10)'), id(WEEK_DOLLARS, 'morning (4-10)')],
-      ),
-      ranked,
-    );
-    const said = checkBrief(
-      withTime(
-        'Mornings lead your record at $27.00 an hour, and made the most this week: $90.00. Lunch ranked highest this week at $26.00 an hour.',
-        [id(RECORD_RATE, 'morning (4-10)'), id(WEEK_DOLLARS, 'morning (4-10)'), weekRate],
-      ),
-      ranked,
-    );
-
-    expect(missing.ok ? [] : missing.problems).toStrictEqual([
-      `"time" leaves out which ranked highest this week: name ${lunch} (lunch (11-13)) and print its rate this week, ${weekRate} ($26.00)`,
-    ]);
-    expect(said.ok).toBe(true);
-  });
-
-  it("wants what this week held for the record's leader whenever an answer names it (his note of round 3)", () => {
-    const courier = groupId('Courier');
-    const trips = factId(WEEK_TRIPS, 'Courier');
-    const eats = factId(WEEK_DOLLARS, 'EATS Delivery');
-    const rate = factId(RECORD_RATE, 'Courier');
-    const types = (text: string, facts: readonly string[]): readonly string[] =>
-      problemsOf(withAnswer('types', { text, facts: [...facts] }));
-    const most = 'This week the most came from EATS Delivery: $82.00.';
-
-    expect(
-      types(`Courier leads your record at $27.00 an hour on a trip. ${most}`, [rate, eats]),
-    ).toStrictEqual([
-      `"types" names the record's leader ${courier} (Courier) without what this week held for it: print and cite ${trips} (2 trips)`,
-    ]);
-    expect(
-      types(
-        `Courier leads your record at $27.00 an hour on a trip, but with only two trips this week. ${most}`,
-        [rate, trips, eats],
-      ),
-    ).toStrictEqual([]);
-    // An answer that does not name the leader owes nothing about it.
-    expect(types(most, [eats])).toStrictEqual([]);
-    // The group's name may stand between the count and its unit.
-    expect(
-      types(
-        `Courier leads your record at $27.00 an hour on a trip, but you had only two Courier trips this week. ${most}`,
-        [rate, trips, eats],
-      ),
-    ).toStrictEqual([]);
-    expect(
-      types(
-        `Courier leads your record at $27.00 an hour on a trip, with 2 Courier trips this week. ${most}`,
-        [rate, trips, eats],
-      ),
-    ).toStrictEqual([]);
-    expect(
-      types(
-        `Courier leads your record at $27.00 an hour on a trip, though it felt like nine Courier trips. ${most}`,
-        [rate, trips, eats],
-      ),
-    ).toContain(notCited('types', 'nine'));
-    // The count of another unit is not the leader's trips.
-    expect(
-      types(`Courier leads your record at $27.00 an hour on a trip, over 2 days. ${most}`, [
-        rate,
-        trips,
-        eats,
-      ]),
-    ).toStrictEqual([
-      notCited('types', '2'),
-      `"types" names the record's leader ${courier} (Courier) without what this week held for it: print and cite ${trips} (2 trips)`,
-    ]);
-  });
-
-  it("wants the leader's trips even when the most dollars of the week came from it, and its week rate when it had one and the week's picture does not already owe it", () => {
-    const [first, second, ...rest] = summary.types.ranked;
-    if (first?.week == null || second === undefined) throw new Error('the fixture ranks two types');
-    const figures = (cents: number, totalCents: number): RankedGroup['week'] => ({
-      trips: 10,
-      perHrOnTripCents: cents,
-      perHrOnTripNoTipCents: cents,
-      totalCents,
-    });
-    const check = (
-      sheetOf: FactSheet,
+  it('wants "What stood out?" to say what code picked, all of it, with its two figures, and nothing else (his pick: code picks)', () => {
+    const gap = factId(NO_TRIP_GAP);
+    const week = factId(NO_TRIP_MINUTES);
+    const usual = factId(USUAL_NO_TRIP_MINUTES);
+    const dollars = factId(WEEK_DOLLARS, 'EATS Delivery');
+    const standout = (
       text: string,
       facts: readonly string[],
-    ): readonly string[] => {
-      const reply = validBriefInput(sheetOf);
-      const result = checkBrief(
-        {
-          ...reply,
-          answers: reply.answers.map((answer) =>
-            answer.item === 'types' ? { ...answer, text, facts: [...facts] } : answer,
-          ),
-        },
-        sheetOf,
-      );
-      return result.ok ? [] : result.problems;
-    };
+      directions: BriefInput['answers'][number]['directions'] = [{ fact: gap, direction: 'up' }],
+    ): readonly string[] =>
+      problemsOf(withAnswer('standout', { text, facts: [...facts], directions }));
 
-    // Courier: 2 trips this week, yet the most dollars of the week.
-    const rich = factSheetOf({
-      ...summary,
-      types: {
-        ...summary.types,
-        ranked: [{ ...first, week: { ...first.week, totalCents: 20000 } }, second, ...rest],
-      },
-    });
-    const richTrips = factIdOf(rich, WEEK_TRIPS, 'Courier');
-    const richFacts = [
-      factIdOf(rich, RECORD_RATE, 'Courier'),
-      factIdOf(rich, WEEK_DOLLARS, 'Courier'),
-    ];
-    expect(
-      check(
-        rich,
-        'Courier leads your record at $27.00 an hour on a trip, and made the most this week: $200.00.',
-        richFacts,
-      ),
-    ).toStrictEqual([
-      `"types" names the record's leader ${groupIdOf(rich, 'Courier')} (Courier) without what this week held for it: print and cite ${richTrips} (2 trips)`,
+    expect(standout('Nothing stood out this week.', [], [])).toStrictEqual([
+      `"standout" leaves out ${gap} (how far the minutes online with no trip are from a usual week: 200 minutes), which stood out this week: print and cite it`,
     ]);
     expect(
-      check(
-        rich,
-        'Courier leads your record at $27.00 an hour on a trip, and made the most this week: $200.00 over 2 trips.',
-        [...richFacts, richTrips],
-      ),
-    ).toStrictEqual([]);
-
-    // Courier: enough trips for a rate this week, but neither the week's top nor its most dollars.
-    const busy = factSheetOf({
-      ...summary,
-      types: {
-        ...summary.types,
-        ranked: [{ ...first, week: figures(2000, 5000) }, second, ...rest],
-      },
-    });
-    const busyRate = factIdOf(busy, 'pay for each hour on a trip, this week', 'Courier');
-    const eatsFacts = [
-      factIdOf(busy, WEEK_DOLLARS, 'EATS Delivery'),
-      factIdOf(busy, 'pay for each hour on a trip, this week', 'EATS Delivery'),
-    ];
-    const picture =
-      'EATS Delivery made the most this week, $82.00, and ranked highest at $23.43 an hour.';
-    expect(
-      check(busy, `Courier leads your record at $27.00 an hour on a trip. ${picture}`, [
-        factIdOf(busy, RECORD_RATE, 'Courier'),
-        ...eatsFacts,
-      ]),
+      standout('You sat 200 minutes more online with no trip than usual.', [gap]),
     ).toStrictEqual([
-      `"types" names the record's leader ${groupIdOf(busy, 'Courier')} (Courier) without what this week held for it: print and cite ${busyRate} ($20.00)`,
+      `"standout" prints the 200 minutes of ${gap} without the two figures it compares: print and cite ${week} (300 minutes) and ${usual} (100 minutes)`,
     ]);
     expect(
-      check(
-        busy,
-        `Courier leads your record at $27.00 an hour on a trip, $20.00 this week. ${picture}`,
-        [factIdOf(busy, RECORD_RATE, 'Courier'), busyRate, ...eatsFacts],
-      ),
-    ).toStrictEqual([]);
+      standout(`${VALID_TEXTS.standout} EATS Delivery made $82.00.`, [gap, week, usual, dollars]),
+    ).toStrictEqual([
+      `"standout" cites ${dollars}, which is neither something that stood out this week nor a figure of its group: leave it out`,
+    ]);
   });
 
-  it("holds the leader's week when it had no trips: the answer says so in words and cites the 0", () => {
+  it('wants a record answer to name the leader with its rate, the trips it rests on and what this week held for it (his rounds 3 and 8)', () => {
+    const courier = groupId('Courier');
+    const rate = factId(RECORD_RATE, 'Courier');
+    const trips = factId(RECORD_TRIPS, 'Courier');
+    const weekTrips = factId(WEEK_TRIPS, 'Courier');
+    const moved = [factId(PLACE_BEFORE, 'EATS Delivery'), factId(PLACE_NOW, 'EATS Delivery')];
+    const change = 'EATS Delivery fell from 1st to 2nd.';
+    const types = (text: string, facts: readonly string[]): readonly string[] =>
+      problemsOf(withAnswer('types', { text, facts: [...facts, ...moved] }));
+    const noLeader = `"types" leaves out the leader of your record: name ${courier} (Courier) and print its rate, ${rate} ($27.00), and the trips it rests on, ${trips} (6 trips)`;
+    const noWeek = `"types" names the record's leader ${courier} (Courier) without what this week held for it: print and cite ${weekTrips} (2 trips)`;
+
+    expect(types(change, [])).toStrictEqual([noLeader]);
+    // The rate with no trips beside it says nothing of how firm it is.
+    expect(
+      types(
+        `Courier leads your record at $27.00 an hour on a trip, 2 of them this week. ${change}`,
+        [rate, weekTrips],
+      ),
+    ).toStrictEqual([noLeader]);
+    expect(
+      types(`Courier leads your record at $27.00 an hour on a trip over 6 trips. ${change}`, [
+        rate,
+        trips,
+      ]),
+    ).toStrictEqual([noWeek]);
+    // A count word, and the group's name between the count and its unit.
+    expect(
+      types(
+        `Courier leads your record at $27.00 an hour on a trip over 6 trips, with only two Courier trips this week. ${change}`,
+        [rate, trips, weekTrips],
+      ),
+    ).toStrictEqual([]);
+    expect(
+      types(
+        `Courier leads your record at $27.00 an hour on a trip over 6 trips, though it felt like nine Courier trips. ${change}`,
+        [rate, trips, weekTrips],
+      ),
+    ).toStrictEqual([notCited('types', 'nine'), noWeek]);
+    // The count of another unit is not the leader's trips.
+    expect(
+      types(
+        `Courier leads your record at $27.00 an hour on a trip over 6 trips, over 2 days. ${change}`,
+        [rate, trips, weekTrips],
+      ),
+    ).toStrictEqual([notCited('types', '2'), noWeek]);
+  });
+
+  it("holds the leader's week when it had no trips: the answer says so about trips and cites the 0", () => {
     const [first, ...rest] = summary.types.ranked;
     if (first === undefined) throw new Error('the fixture ranks trip types');
     const quiet = factSheetOf({
@@ -522,95 +425,109 @@ describe('the plain summary checks (unit: brief checks)', () => {
       types: { ...summary.types, ranked: [{ ...first, week: null }, ...rest] },
     });
     const reply = validBriefInput(quiet);
-    const zero = factIdOf(quiet, WEEK_TRIPS, 'Courier');
-    const types = (text: string, facts: readonly string[]): readonly string[] => {
+    const id = (says: string, name: string): string => factIdOf(quiet, says, name);
+    const zero = id(WEEK_TRIPS, 'Courier');
+    const cited = [
+      id(RECORD_RATE, 'Courier'),
+      id(RECORD_TRIPS, 'Courier'),
+      id(PLACE_BEFORE, 'EATS Delivery'),
+      id(PLACE_NOW, 'EATS Delivery'),
+    ];
+    const types = (clause: string, facts: readonly string[]): readonly string[] => {
       const check = checkBrief(
         {
           ...reply,
           answers: reply.answers.map((answer) =>
-            answer.item === 'types' ? { ...answer, text, facts: [...facts] } : answer,
+            answer.item === 'types'
+              ? {
+                  ...answer,
+                  text: `Courier leads your record at $27.00 an hour on a trip over 6 trips${clause}. EATS Delivery fell from 1st to 2nd.`,
+                  facts: [...facts],
+                }
+              : answer,
           ),
         },
         quiet,
       );
       return check.ok ? [] : check.problems;
     };
-    const cited = [
-      factIdOf(quiet, RECORD_RATE, 'Courier'),
-      factIdOf(quiet, WEEK_DOLLARS, 'EATS Delivery'),
-    ];
-    const most = 'This week the most came from EATS Delivery: $82.00.';
     const problem = `"types" names the record's leader ${groupIdOf(quiet, 'Courier')} (Courier) without what this week held for it: say it had no trips this week and cite ${zero} (0 trips)`;
 
-    expect(
-      types(`Courier leads your record at $27.00 an hour on a trip. ${most}`, cited),
-    ).toStrictEqual([problem]);
-    expect(
-      types(
-        `Courier leads your record at $27.00 an hour on a trip, but you had no Courier trips this week. ${most}`,
-        cited,
-      ),
-    ).toStrictEqual([problem]);
-    expect(
-      types(
-        `Courier leads your record at $27.00 an hour on a trip, but you had no Courier trips this week. ${most}`,
-        [...cited, zero],
-      ),
-    ).toStrictEqual([]);
-    expect(
-      types(
-        `Courier leads your record at $27.00 an hour on a trip, with 0 trips this week. ${most}`,
-        [...cited, zero],
-      ),
-    ).toStrictEqual([]);
-    // Other ways to say none.
+    expect(types('', cited)).toStrictEqual([problem]);
+    expect(types(', but you had no Courier trips this week', cited)).toStrictEqual([problem]);
     for (const clause of [
-      'but you didn\u2019t take any Courier trips this week',
-      "but you didn't run a single trip of it this week",
-      'but it had none this week',
-      'with zero trips this week',
+      ', but you had no Courier trips this week',
+      ', with 0 trips this week',
+      ', but you didn’t take any Courier trips this week',
+      ", but you didn't run a single trip of it this week",
+      ', but it had none this week',
+      ', with zero trips this week',
     ]) {
-      expect(
-        types(`Courier leads your record at $27.00 an hour on a trip, ${clause}. ${most}`, [
-          ...cited,
-          zero,
-        ]),
-      ).toStrictEqual([]);
+      expect(types(clause, [...cited, zero])).toStrictEqual([]);
     }
     // A "no" about something else is not the leader's week.
-    expect(
-      types(
-        `Courier leads your record at $27.00 an hour on a trip. There is no ranking for this week alone. ${most}`,
-        [...cited, zero],
-      ),
-    ).toStrictEqual([problem]);
-    expect(
-      types(
-        `Courier leads your record at $27.00 an hour on a trip and is not to be missed. ${most}`,
-        [...cited, zero],
-      ),
-    ).toStrictEqual([problem]);
+    expect(types('. There is no ranking for this week alone', [...cited, zero])).toStrictEqual([
+      problem,
+    ]);
+    expect(types(' and is not to be missed', [...cited, zero])).toStrictEqual([problem]);
   });
 
-  it("asks nothing more when the record's leader is already this week's own picture", () => {
-    // Astoria leads the record and the week's dollars: the valid reply says what it made.
-    const check = checkBrief(valid(), sheet);
+  it('wants each change at the top said with the group and its places, and a record answer to speak of nothing else', () => {
+    const eats = groupId('EATS Delivery');
+    const before = factId(PLACE_BEFORE, 'EATS Delivery');
+    const now = factId(PLACE_NOW, 'EATS Delivery');
+    const leader = [
+      factId(RECORD_RATE, 'Courier'),
+      factId(RECORD_TRIPS, 'Courier'),
+      factId(WEEK_TRIPS, 'Courier'),
+    ];
+    const shop = factId(RECORD_RATE, 'Shop and pay');
+    const line =
+      'Courier leads your record at $27.00 an hour on a trip over 6 trips, 2 of them this week.';
+    const types = (text: string, facts: readonly string[]): readonly string[] =>
+      problemsOf(withAnswer('types', { text, facts: [...facts] }));
+    const noChange = `"types" leaves out a change at the top this week: name ${eats} (EATS Delivery) and print its place, from ${before} (1st) to ${now} (2nd)`;
 
-    expect(check.ok).toBe(true);
-  });
-
-  it('refuses a keep-doing list that names a thin group, a zone he cannot choose, or a group not on the sheet', () => {
-    const hollis = groupId('Hollis (neighborhood)');
-    const nyc = groupId('NYC (borough unknown)');
-
-    expect(problemsOf({ ...valid(), keep: [hollis, nyc, 'g999'] })).toStrictEqual([
-      `keep names ${hollis} (Hollis (neighborhood)): only a group marked "can be named to keep doing" may be kept`,
-      `keep names ${nyc} (NYC (borough unknown)): only a group marked "can be named to keep doing" may be kept`,
-      'keep names g999, which is not on the sheet',
+    expect(types(line, leader)).toStrictEqual([noChange]);
+    // Half of a move is not the move.
+    expect(types(`${line} EATS Delivery is now 2nd.`, [...leader, now])).toStrictEqual([noChange]);
+    // The new leader's own place needs no print: that it leads says it.
+    expect(
+      types(`${line} EATS Delivery fell from 1st to 2nd.`, [...leader, before, now]),
+    ).toStrictEqual([]);
+    // A place is a fact of a group the week moved: no other group has one to print.
+    expect(
+      types(`${line} EATS Delivery fell from 1st to 2nd, and Shop and pay is 3rd.`, [
+        ...leader,
+        before,
+        now,
+      ]),
+    ).toStrictEqual([notCited('types', '3')]);
+    expect(
+      types(`${line} EATS Delivery fell from 1st to 2nd. Shop and pay pays $20.00.`, [
+        ...leader,
+        before,
+        now,
+        shop,
+      ]),
+    ).toStrictEqual([
+      `"types" cites ${shop}, which is not a figure of the leader of this ranking or of a group the week moved: leave it out`,
     ]);
   });
 
-  it('refuses a reply that misses one of his six items or answers one twice', () => {
+  it('says a whole borough as "all of Brooklyn": the bare name is not its name (his round 8)', () => {
+    const trips = factId(RECORD_TRIPS, 'Brooklyn (borough-wide: the whole borough as one zone)');
+    const brooklyn = groupId('Brooklyn (borough-wide: the whole borough as one zone)');
+    const standout = (text: string): readonly string[] =>
+      ruleProblemsOf(withAnswer('standout', { text, facts: [trips], directions: [] }));
+
+    expect(standout('Brooklyn has 6 trips on your record.')).toStrictEqual([
+      `"standout" cites ${trips}, a figure of ${brooklyn} (Brooklyn (borough-wide: the whole borough as one zone)), without naming it: say a figure of the group it belongs to, by the name the sheet gives it`,
+    ]);
+    expect(standout('All of Brooklyn has 6 trips on your record.')).toStrictEqual([]);
+  });
+
+  it('refuses a reply that misses one of his five items or answers one twice', () => {
     const reply = valid();
     const [made] = reply.answers;
     if (made === undefined) throw new Error('no first answer');
@@ -625,7 +542,7 @@ describe('the plain summary checks (unit: brief checks)', () => {
 
   it('refuses a fact id that is not on the sheet', () => {
     expect(
-      problemsOf(withAnswer('made', { text: 'You had a week.', facts: ['f9999'] })),
+      ruleProblemsOf(withAnswer('made', { text: 'You had a week.', facts: ['f9999'] })),
     ).toStrictEqual(['"made" cites f9999, which is not on the sheet']);
   });
 
@@ -637,15 +554,17 @@ describe('the plain summary checks (unit: brief checks)', () => {
       '"made" has no text',
     ]);
     const check = checkBrief(
-      withAnswer('made', { text: `A slow ${String.fromCharCode(27)}week.`, facts: [] }),
+      withAnswer('made', { text: `${String.fromCharCode(27)}${VALID_TEXTS.made}` }),
       sheet,
     );
     if (!check.ok) throw new Error(check.problems.join('; '));
-    expect(check.brief.answers.find((answer) => answer.item === 'made')?.text).toBe('A slow week.');
+    expect(check.brief.answers.find((answer) => answer.item === 'made')?.text).toBe(
+      VALID_TEXTS.made,
+    );
   });
 
   it('refuses a reply that is not the shape of the tool, naming what is wrong', () => {
-    const [problem] = problemsOf({ answers: 'six of them' });
+    const [problem] = problemsOf({ answers: 'five of them' });
 
     expect(problem).toMatch(/^the reply does not fit write_summary: /);
   });

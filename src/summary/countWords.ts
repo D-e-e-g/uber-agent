@@ -1,4 +1,5 @@
 import type { PrintedNumber } from '../agent/numbersInText.js';
+import { PLACE_UNIT } from './sheetDrafts.js';
 
 // A small count written as a word (his words of 2026-11-22: "the number can
 // be written as a word but this is usually for one and two ... we just
@@ -43,9 +44,13 @@ const COUNT_WORD_PATTERN = new RegExp(
   'giu',
 );
 
-/** A plain number (no dollar sign, no percent), then its unit. */
+/** A place in a ranking as it is printed: "4th". */
+const ORDINAL_TAIL = String.raw`(?:st|nd|rd|th)(?!${LETTER})`;
+
+/** A plain number (no dollar sign, no percent), then its unit, or an
+ * ordinal: a place. */
 const DIGIT_COUNT_PATTERN = new RegExp(
-  String.raw`(?<![\w$.,-])(\d+(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)${UNIT_TAIL}`,
+  String.raw`(?<![\w$.,-])(\d+(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?:${ORDINAL_TAIL}|${UNIT_TAIL})`,
   'giu',
 );
 
@@ -70,10 +75,11 @@ export function countWordsIn(text: string): readonly CountWord[] {
 }
 
 /** Every plain number the text prints right before a unit, in printed
- * order: "5 trips" counts trips, so it is held by a fact that does. */
+ * order: "5 trips" counts trips, so it is held by a fact that does. An
+ * ordinal ("4th") counts places (sheetDrafts.ts PLACE_UNIT). */
 export function digitCountsIn(text: string): readonly UnitCount[] {
   return [...text.matchAll(DIGIT_COUNT_PATTERN)].map((match) => {
-    const [, raw = '', unit = ''] = match;
-    return { raw, unit: unit.toLowerCase() };
+    const [, raw = '', unit] = match;
+    return { raw, unit: unit === undefined ? PLACE_UNIT : unit.toLowerCase() };
   });
 }

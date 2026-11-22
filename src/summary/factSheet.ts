@@ -13,16 +13,20 @@ import {
   type Draft,
   type FactDraft,
 } from './sheetDrafts.js';
+import { recordStandingOf, type RecordStanding } from './recordStanding.js';
 import {
   dimensionDrafts,
   DIMENSIONS,
-  GROUP_WEEK_DOLLARS,
+  GROUP_PLACE_BEFORE,
+  GROUP_PLACE_NOW,
+  GROUP_RECORD_RATE,
+  GROUP_RECORD_TRIPS,
   GROUP_WEEK_RATE,
   GROUP_WEEK_TRIPS,
 } from './sheetGroups.js';
 import { MIN_TREND_WEEKS, type Trend, type WeekNumbers } from './weekFacts.js';
 import type { WeeklySummary } from './weeklySummary.js';
-import { counted } from './words.js';
+import { counted, groupNameOf } from './words.js';
 
 // The fact sheet (M6 PR 2, his choices of 2026-11-21): one week as the
 // model is handed it. The code works out every figure and every gap; the
@@ -44,18 +48,18 @@ import { counted } from './words.js';
 //   rate, in the week and on the record alike, so there is no thin rate to
 //   print. A zone he cannot choose is on the sheet as reported, never to
 //   be recommended.
-// - this week alone (his notes on PR 15, 2026-11-22: "it is a weekly
-//   summary"): what a group made in the week in dollars, which group the
-//   most dollars came from, and the week's own ranking among the groups
-//   with more than the thin limit of trips in it (weekStanding.ts). All
-//   worked out here, so the model never compares two groups itself.
+// - his record, updated with the week (his round 9 of 2026-11-22): who
+//   leads the ranking over his whole record, and what the week changed at
+//   its top (recordStanding.ts). A group the week moved carries its places
+//   as facts; no other group has a place to print.
 // - basis: the two figures a percent gap compares (this week's, the
 //   usual). An answer that prints the percent must print both (brief.ts,
 //   his note 4: "what is the usual ... and then what was I paid this week").
-// - can keep: a ranked group thick in the week. Only such a group may be
-//   named in the model's keep-doing list (the thin rule, held by code).
-// - hint: his starting bars (N2 to N4) marked on the facts they pass. The
-//   model picks (his P1): a hint is guidance, never a gate.
+// - stood out: a fact past one of his bars (N2: a group 15% or more from
+//   its usual; N3: the minutes with no trip an hour or more off). Code
+//   picks which are said (his pick of 2026-11-22), at most MAX_STANDOUTS.
+// - kept: a ranked group thick in the week and at or above its usual (his
+//   N4). Code builds the keep-doing list from these; the model never does.
 // - note: something true of the week that carries no figure of its own.
 //
 // The sheet is laid out here; its entries are drafted in sheetDrafts.ts
@@ -73,8 +77,10 @@ const WEEK_PAY = 'pay for the week';
 const USUAL_PAY = 'pay in a usual week';
 const WEEK_PER_HOUR_ONLINE = 'pay for each hour online';
 const USUAL_PER_HOUR_ONLINE = 'pay for each hour online in a usual week';
-
-const NO_TRIP_HINT = 'an hour or more off your usual: worth a sentence';
+const PAY_GAP = 'how far pay for the week is from a usual week';
+const PER_HOUR_ONLINE_GAP = 'how far pay for each hour online is from usual';
+const WEEK_NO_TRIP_MINUTES = 'minutes online with no trip';
+const USUAL_NO_TRIP_MINUTES = 'minutes online with no trip in a usual week';
 
 export type FactKind = 'money' | 'percent' | 'count';
 
@@ -89,7 +95,8 @@ export interface Fact {
   readonly shown: string;
   /** The direction of a gap; null for a figure that is not a gap. */
   readonly direction: Direction | null;
-  readonly hint: string | null;
+  /** Whether it is past one of his bars for what stands out. */
+  readonly standsOut: boolean;
   /** The group the fact is about; null for the week and the trend. */
   readonly groupId: string | null;
   /** For a percent gap, the ids of the two figures it compares: this
@@ -115,14 +122,10 @@ export interface SheetGroup {
   readonly rank: number | null;
   /** What the week held for it, said in the group's line. */
   readonly weekWords: string | null;
-  /** Its place in the week's own ranking; null when the week has none or
-   * the group had too few trips in it. */
-  readonly weekRank: { readonly place: number; readonly of: number } | null;
-  /** Whether the most dollars of the week came from it. */
-  readonly hasMostDollarsThisWeek: boolean;
-  /** Whether it may be named in the keep-doing list. */
-  readonly canKeep: boolean;
-  readonly hint: string | null;
+  /** Whether it goes on the keep-doing list. */
+  readonly isKept: boolean;
+  /** Whether the week moved it at the top of the ranking. */
+  readonly hasMoved: boolean;
 }
 
 export type SheetEntry =
@@ -140,31 +143,53 @@ export interface FactSheet {
   readonly facts: readonly Fact[];
   readonly groups: readonly SheetGroup[];
   readonly notes: readonly string[];
-  /** This week alone, for each dimension, as the checks read it. */
-  readonly weekPicture: Readonly<Record<RankingDimension, WeekPicture>>;
+  /** The worked weeks of the record, the week itself included. */
+  readonly weeksOnRecord: number;
+  /** What "How much did I make?" owes: the week's pay and its pay for
+   * each hour online, and how far each is from a usual week when there is
+   * one (his call 4 of 2026-11-22: trending is folded into it). */
+  readonly made: readonly Fact[];
+  /** What stood out this week, as code picked it, in the order said. */
+  readonly standouts: readonly Fact[];
+  /** The keep-doing list, as code built it. */
+  readonly keep: readonly SheetGroup[];
+  /** His record updated with the week, for each dimension. */
+  readonly record: Readonly<Record<RankingDimension, RecordPicture>>;
 }
 
-/** A group with the figure of it an answer must print. */
-export interface WeekFigure {
+/** The leader of a ranking over his whole record: its rate, the trips
+ * that rate rests on (his round 8: how firm it is), and what this week
+ * held for it (his round 3): its rate this week when it had enough trips
+ * for one, else its trips this week, 0 when it had none. */
+export interface LeaderLine {
   readonly group: SheetGroup;
-  readonly fact: Fact;
+  readonly rate: Fact;
+  readonly trips: Fact;
+  readonly week: Fact;
 }
 
-/** This week alone for one dimension (his notes 2 and 3 on PR 15): the
- * group the most dollars came from with what it made, and the group ranked
- * highest in the week's own ranking with its rate. Either is null when the
- * week has none: no trip, a top group too thin on his record to carry a
- * figure, or fewer than two groups with enough trips to rank.
- *
- * And what the week held for the record's leader (his note of round 3,
- * "this week actually there was only three trips of it"): its rate this
- * week when it had enough trips for one, else its trips this week, 0 when
- * it had none. Null when the record has no ranking. */
-export interface WeekPicture {
-  readonly mostDollars: WeekFigure | null;
-  readonly top: WeekFigure | null;
-  readonly leader: WeekFigure | null;
+/** A group the week moved at the top of a ranking, with its places. */
+export interface PlaceMove {
+  readonly group: SheetGroup;
+  /** Null when it was not ranked before the week. */
+  readonly before: Fact | null;
+  readonly now: Fact;
 }
+
+export interface RecordPicture {
+  /** Null when the record has no ranking. */
+  readonly leader: LeaderLine | null;
+  /** Null when there is no ranking, now or before the week, to compare. */
+  readonly changes: readonly PlaceMove[] | null;
+  /** The groups an answer about this ranking may speak of: its leader and
+   * the groups that moved, or the lone group of a dimension with no
+   * ranking. */
+  readonly subjects: readonly SheetGroup[];
+}
+
+/** At most this many things stood out (his round 5: three runs of one
+ * week named three different pairs; code now names them). */
+export const MAX_STANDOUTS = 3;
 
 // --- the week and the trend ---
 
@@ -183,7 +208,7 @@ function weekDrafts(numbers: WeekNumbers): Draft[] {
       'pay for each hour online without promotions',
       numbers.perHrOnlineNoPromoCents,
     ).map(entry),
-    entry(countFact('minutes online with no trip', numbers.deadMin, 'minute')),
+    entry(countFact(WEEK_NO_TRIP_MINUTES, numbers.deadMin, 'minute')),
     entry(countFact('trips', numbers.trips, 'trip')),
     ...(isThinCount(numbers.trips, 'runs')
       ? [note('Too few trips this week to rate pay for each hour on a trip.')]
@@ -207,7 +232,8 @@ function noTripGap(numbers: WeekNumbers, usualMin: number): FactDraft {
       'minute',
     ),
     direction: difference.direction,
-    hint: difference.size >= NO_TRIP_MINUTES_BAR ? NO_TRIP_HINT : null,
+    standsOut: difference.size >= NO_TRIP_MINUTES_BAR,
+    basisSays: [WEEK_NO_TRIP_MINUTES, USUAL_NO_TRIP_MINUTES],
   };
 }
 
@@ -238,24 +264,18 @@ function trendDrafts(numbers: WeekNumbers, trend: Trend): Draft[] {
       : [note(`No week of ${trend.missingWeeks.join(', ')} in your record between them.`)]),
     ...[
       moneyFact(USUAL_PAY, trend.payCents),
-      ...gapFacts(
-        'how far pay for the week is from a usual week',
-        numbers.totalCents,
-        trend.payCents,
-        {
-          weekSays: WEEK_PAY,
-          usualSays: USUAL_PAY,
-          hint: null,
-        },
-      ),
+      ...gapFacts(PAY_GAP, numbers.totalCents, trend.payCents, {
+        weekSays: WEEK_PAY,
+        usualSays: USUAL_PAY,
+        hasBar: false,
+      }),
       ...rateFacts(USUAL_PER_HOUR_ONLINE, trend.perHrOnlineCents),
-      ...gapFacts(
-        'how far pay for each hour online is from usual',
-        numbers.perHrOnlineCents,
-        trend.perHrOnlineCents,
-        { weekSays: WEEK_PER_HOUR_ONLINE, usualSays: USUAL_PER_HOUR_ONLINE, hint: null },
-      ),
-      countFact('minutes online with no trip in a usual week', usualMin, 'minute'),
+      ...gapFacts(PER_HOUR_ONLINE_GAP, numbers.perHrOnlineCents, trend.perHrOnlineCents, {
+        weekSays: WEEK_PER_HOUR_ONLINE,
+        usualSays: USUAL_PER_HOUR_ONLINE,
+        hasBar: false,
+      }),
+      countFact(USUAL_NO_TRIP_MINUTES, usualMin, 'minute'),
       noTripGap(numbers, usualMin),
     ].map(entry),
   ];
@@ -315,39 +335,57 @@ function entriesOf(drafts: readonly Draft[]): readonly SheetEntry[] {
   });
 }
 
-/** A group with the fact of it that carries these words; null when the
- * group is missing or has no such fact. */
-function weekFigureOf(
-  group: SheetGroup | undefined,
-  says: string,
-  facts: readonly Fact[],
-): WeekFigure | null {
-  const fact = facts.find(
-    (candidate) => candidate.groupId === group?.id && candidate.says === says,
+/** What "How much did I make?" owes, of the facts the week has. */
+function madeOf(facts: readonly Fact[]): readonly Fact[] {
+  return [WEEK_PAY, PAY_GAP, WEEK_PER_HOUR_ONLINE, PER_HOUR_ONLINE_GAP].flatMap((says) =>
+    facts.filter((fact) => fact.groupId === null && fact.says === says),
   );
-  return group === undefined || fact === undefined ? null : { group, fact };
 }
 
-function weekPictureOf(
+/** What stood out, as code picks it: the minutes with no trip when they
+ * are past their bar, and the groups furthest from their usual, biggest
+ * first, MAX_STANDOUTS in all. */
+function standoutsOf(facts: readonly Fact[]): readonly Fact[] {
+  const past = facts.filter((fact) => fact.standsOut);
+  const ofTheWeek = past.filter((fact) => fact.groupId === null);
+  const ofGroups = past
+    .filter((fact) => fact.groupId !== null)
+    .sort((a, b) => b.value - a.value)
+    .slice(0, Math.max(0, MAX_STANDOUTS - ofTheWeek.length));
+  return [...ofGroups, ...ofTheWeek];
+}
+
+function recordPictureOf(
   dimension: RankingDimension,
+  standing: RecordStanding,
   groups: readonly SheetGroup[],
   facts: readonly Fact[],
-): WeekPicture {
+): RecordPicture {
   const ofDimension = groups.filter((group) => group.dimension === dimension);
-  const leader = ofDimension.find((group) => group.rank === 1);
+  const factOf = (group: SheetGroup, says: string): Fact | undefined =>
+    facts.find((fact) => fact.groupId === group.id && fact.says === says);
+  const leaderGroup = ofDimension.find((group) => group.rank === 1);
+  const rate = leaderGroup && factOf(leaderGroup, GROUP_RECORD_RATE);
+  const trips = leaderGroup && factOf(leaderGroup, GROUP_RECORD_TRIPS);
+  const week =
+    leaderGroup && (factOf(leaderGroup, GROUP_WEEK_RATE) ?? factOf(leaderGroup, GROUP_WEEK_TRIPS));
+  const leader =
+    leaderGroup && rate && trips && week ? { group: leaderGroup, rate, trips, week } : null;
+  const changes =
+    standing.changes?.flatMap((change): PlaceMove[] => {
+      const group = ofDimension.find((candidate) => candidate.name === groupNameOf(change.group));
+      const now = group && factOf(group, GROUP_PLACE_NOW);
+      return group && now
+        ? [{ group, before: factOf(group, GROUP_PLACE_BEFORE) ?? null, now }]
+        : [];
+    }) ?? null;
   return {
-    leader:
-      weekFigureOf(leader, GROUP_WEEK_RATE, facts) ?? weekFigureOf(leader, GROUP_WEEK_TRIPS, facts),
-    mostDollars: weekFigureOf(
-      ofDimension.find((group) => group.hasMostDollarsThisWeek),
-      GROUP_WEEK_DOLLARS,
-      facts,
-    ),
-    top: weekFigureOf(
-      ofDimension.find((group) => group.weekRank?.place === 1),
-      GROUP_WEEK_RATE,
-      facts,
-    ),
+    leader,
+    changes: leader === null ? null : changes,
+    subjects:
+      leader === null
+        ? ofDimension.filter((group) => group.status === 'no ranking')
+        : [...new Set([leader.group, ...(changes ?? []).map((change) => change.group)])],
   };
 }
 
@@ -359,50 +397,56 @@ export function factSheetOf(summary: WeeklySummary): FactSheet {
     type: summary.types,
     band: summary.bands,
   };
+  const standings: Readonly<Record<RankingDimension, RecordStanding>> = {
+    zone: recordStandingOf(summary.zones),
+    type: recordStandingOf(summary.types),
+    band: recordStandingOf(summary.bands),
+  };
   const entries = entriesOf([
     ...weekDrafts(numbers),
     ...trendDrafts(numbers, summary.trend),
-    ...DIMENSIONS.flatMap((words) => dimensionDrafts(rankings[words.dimension], words)),
+    ...DIMENSIONS.flatMap((words) =>
+      dimensionDrafts(rankings[words.dimension], standings[words.dimension], words),
+    ),
   ]);
   const facts = entries.flatMap((entry) => (entry.kind === 'fact' ? [entry.fact] : []));
   const groups = entries.flatMap((entry) => (entry.kind === 'group' ? [entry.group] : []));
+  const pictureOf = (dimension: RankingDimension): RecordPicture =>
+    recordPictureOf(dimension, standings[dimension], groups, facts);
   return {
     weekStart: numbers.weekStart,
     weekEnd: numbers.weekEnd,
     daysWorked: numbers.daysWorked,
+    weeksOnRecord: summary.weeksOnRecord,
     entries,
     facts,
     groups,
     notes: entries.flatMap((entry) => (entry.kind === 'note' ? [entry.text] : [])),
-    weekPicture: {
-      zone: weekPictureOf('zone', groups, facts),
-      type: weekPictureOf('type', groups, facts),
-      band: weekPictureOf('band', groups, facts),
-    },
+    made: madeOf(facts),
+    standouts: standoutsOf(facts),
+    keep: groups.filter((group) => group.isKept),
+    record: { zone: pictureOf('zone'), type: pictureOf('type'), band: pictureOf('band') },
   };
 }
 
 // --- the sheet as the model reads it ---
 
-function factLine(fact: Fact): string {
+/** What a fact code picked as standing out is marked with. */
+const STOOD_OUT_MARK = '[STOOD OUT: say it in "standout"]';
+
+function factLine(fact: Fact, sheet: FactSheet): string {
   const direction = fact.direction === null ? '' : `, direction ${fact.direction}`;
-  const hint = fact.hint === null ? '' : ` [HINT: ${fact.hint}]`;
+  const mark = sheet.standouts.includes(fact) ? ` ${STOOD_OUT_MARK}` : '';
   const indent = fact.groupId === null ? '' : '  ';
-  return `${indent}${fact.id} ${fact.says}: ${fact.shown}${direction}${hint}`;
+  return `${indent}${fact.id} ${fact.says}: ${fact.shown}${direction}${mark}`;
 }
 
 function groupLine(group: SheetGroup): string {
   const marks = [
     group.rank === null ? group.status : `ranked ${String(group.rank)}`,
     ...(group.weekWords === null ? [] : [group.weekWords]),
-    ...(group.weekRank === null
-      ? []
-      : [`this week ranked ${String(group.weekRank.place)} of ${String(group.weekRank.of)}`]),
-    ...(group.hasMostDollarsThisWeek ? ['the most dollars this week'] : []),
-    ...(group.canKeep ? ['can be named to keep doing'] : []),
   ];
-  const hint = group.hint === null ? '' : ` [HINT: ${group.hint}]`;
-  return `${group.id} ${group.name} [${marks.join(', ')}]${hint}`;
+  return `${group.id} ${group.name} [${marks.join(', ')}]`;
 }
 
 /** The sheet as text: a heading per part, an id before every fact and
@@ -412,7 +456,7 @@ export function sheetTextOf(sheet: FactSheet): string {
     .map((entry) => {
       if (entry.kind === 'heading') return `\n${entry.text}`;
       if (entry.kind === 'note') return `NOTE: ${entry.text}`;
-      return entry.kind === 'fact' ? factLine(entry.fact) : groupLine(entry.group);
+      return entry.kind === 'fact' ? factLine(entry.fact, sheet) : groupLine(entry.group);
     })
     .join('\n')
     .trimStart();

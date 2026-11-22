@@ -81,36 +81,34 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
   passing replay prints the landed week's plain summary under its report
   (what `weekly-brief` prints for that week).
 - `weekly-brief`: one week's summary in plain English, the latest stored
-  week when none is named. Six short answers: how much you made, what is
-  trending, where you make the most, which delivery types and which time of
-  day rank highest, what stands out and what to keep doing. The where, type
-  and time answers carry both pictures: what leads your record, and this
-  week alone (where the most dollars came from, what it made, and which
-  group ranked highest this week when two or more had over 5 trips in it).
-  Code works out every figure and every gap from your usual and hands them
-  to the model as a fact sheet; the model runs no query, picks what is
-  worth saying and words it in one call. Code then holds the reply before a
-  word of it prints: every number must be a figure of the sheet the answer
-  cites, of its own kind (dollars, percent or a count), money to the cent;
-  a percent must come with the two figures it compares; a figure of a zone,
-  type or time of day must be said of that group by name; the where, type
-  and time answers must each say where the week's most dollars came from
-  and what it made, and which group ranked highest that week with its rate;
-  an answer of those three that names the leader of your record must say
-  what this week held for it (its trips when 5 or fewer, that it had none,
-  or its rate that week);
-  a count right before its unit ("12 trips", or "two days" for one to ten
-  written as a word) is held to a fact that counts that same unit; the
-  direction the reply
-  declares for each gap it cites must be the sheet's own; and the keep-doing
-  list it declares, printed by name under the last answer, may hold only a
-  group with more than 5 trips that week in a place you can choose. What
+  week when none is named, in two layers. **This week**, kept narrow: how
+  much you made (held against a usual week), and what stood out, with a
+  keep-doing line under it. **Your record, updated with this week**: where
+  you make the most, which delivery types and which time of day rank
+  highest. Each of those three names the leader of your whole record with
+  its rate, the trips that rate rests on and what this week held for it,
+  then what the week changed at the top of the ranking (the old leader when
+  it no longer leads, a group new to the top three), or that nothing
+  changed.
+  Code decides what is said and the model only words it, in one call with
+  no query. Code picks what stood out: a zone, type or time of day 15% or
+  more from its usual, and the minutes online with no trip an hour or more
+  off a usual week, at most three. Code builds the keep-doing list: every
+  group with more than 5 trips that week, at or above its usual, in a place
+  you can choose. Code then holds the reply before a word of it prints:
+  every number must be a figure of the sheet the answer cites, of its own
+  kind and unit (dollars to the cent, a percent, "12 trips", a place such
+  as "4th"); a gap must come with the two figures it compares; a figure of
+  a group must be said of that group by name, a whole borough as "all of
+  Brooklyn"; each answer must say what it owes and speak of nothing else
+  (no "best this week" or "most dollars this week" lines); and the
+  direction the reply declares for each gap must be the sheet's own. What
   code cannot hold is the wording around those: a sentence that says "up"
   against its own declared "down", a second group named beside the figure's
-  own, or a number word with no unit after it.
-  That part is yours to read. A reply that fails is sent back with the
-  reasons, at most 3 tries. With no key, or when the model step fails, the numbers report
-  prints instead, under one line saying why; the exit code stays 0.
+  own, or a number word with no unit after it. That part is yours to read.
+  A reply that fails is sent back with the reasons, at most 3 tries. With no
+  key, or when the model step fails, the numbers report prints instead,
+  under one line saying why; the exit code stays 0.
 - `weekly-summary`: one week's numbers report, the latest stored week when none is
   named, computed by code from the read model the chat queries (no model
   call, keyless, the same text for the same store). Five sections, each

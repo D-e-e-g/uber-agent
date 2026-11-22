@@ -13,6 +13,18 @@ export function money(cents: number): string {
   return `$${formatCentsToDisplayDollars(Math.round(cents))}`;
 }
 
+const TEENS_FROM = 11;
+const TEENS_TO = 13;
+const ORDINAL_ENDINGS: Readonly<Record<number, string>> = { 1: 'st', 2: 'nd', 3: 'rd' };
+
+/** A place as he reads it: 1st, 2nd, 3rd, 4th, 11th. */
+export function ordinal(place: number): string {
+  const lastTwo = place % 100;
+  const ending =
+    lastTwo >= TEENS_FROM && lastTwo <= TEENS_TO ? 'th' : (ORDINAL_ENDINGS[place % 10] ?? 'th');
+  return `${String(place)}${ending}`;
+}
+
 export function counted(count: number, singular: string): string {
   return `${String(count)} ${singular}${count === 1 ? '' : 's'}`;
 }
