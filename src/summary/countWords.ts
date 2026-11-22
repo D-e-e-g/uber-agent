@@ -1,4 +1,5 @@
 import type { PrintedNumber } from '../agent/numbersInText.js';
+import { PLACE_UNIT } from './sheetDrafts.js';
 
 // A small count written as a word (his words of 2026-11-22: "the number can
 // be written as a word but this is usually for one and two ... we just
@@ -43,9 +44,13 @@ const COUNT_WORD_PATTERN = new RegExp(
   'giu',
 );
 
-/** A plain number (no dollar sign, no percent), then its unit. */
-const DIGIT_COUNT_PATTERN = new RegExp(
-  String.raw`(?<![\w$.,-])(\d+(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)${UNIT_TAIL}`,
+/** A place in a ranking as it is printed: "4th". */
+const ORDINAL_TAIL = String.raw`(?:st|nd|rd|th)(?!${LETTER})`;
+
+/** A plain number (no dollar sign, no percent), then, when it has one, its
+ * unit or the ending of an ordinal: a place. */
+const PLAIN_NUMBER_PATTERN = new RegExp(
+  String.raw`(?<![\w$.,-])(\d+(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?![\d%])(?:${ORDINAL_TAIL}|${UNIT_TAIL})?`,
   'giu',
 );
 
@@ -69,11 +74,22 @@ export function countWordsIn(text: string): readonly CountWord[] {
   });
 }
 
-/** Every plain number the text prints right before a unit, in printed
- * order: "5 trips" counts trips, so it is held by a fact that does. */
-export function digitCountsIn(text: string): readonly UnitCount[] {
-  return [...text.matchAll(DIGIT_COUNT_PATTERN)].map((match) => {
-    const [, raw = '', unit = ''] = match;
-    return { raw, unit: unit.toLowerCase() };
+/** A plain number as printed, with the unit after it when it has one. */
+export interface PlainNumber {
+  /** The digits as written. */
+  readonly raw: string;
+  /** Singular, as the fact sheet names a count's unit; null when no unit
+   * follows the number. */
+  readonly unit: string | null;
+}
+
+/** Every plain number the text prints, in printed order, each with the
+ * unit right after it: "5 trips" counts trips, so it is held by a fact
+ * that does; an ordinal ("4th") counts places (sheetDrafts.ts PLACE_UNIT). */
+export function plainNumbersIn(text: string): readonly PlainNumber[] {
+  return [...text.matchAll(PLAIN_NUMBER_PATTERN)].map((match) => {
+    const [whole, raw = '', unit] = match;
+    if (unit !== undefined) return { raw, unit: unit.toLowerCase() };
+    return { raw, unit: whole.length > raw.length ? PLACE_UNIT : null };
   });
 }

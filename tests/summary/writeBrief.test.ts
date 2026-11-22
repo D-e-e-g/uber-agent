@@ -6,7 +6,7 @@ import { factSheetOf, sheetTextOf, type FactSheet } from '../../src/summary/fact
 import { weeklySummaryOf } from '../../src/summary/weeklySummary.js';
 import { writeBrief } from '../../src/summary/writeBrief.js';
 import { ScriptedAdapter, type ScriptedToolCall } from '../agent/scriptedAdapter.js';
-import { factIdOf, PAY_GAP, validBriefInput } from './briefFixture.js';
+import { factIdOf, NO_TRIP_GAP, validBriefInput } from './briefFixture.js';
 import { FIXTURE_WEEK, openFixtureDb } from './weeksFixture.js';
 
 // The writing loop (M6 PR 2 task 11): one model call with one tool and no
@@ -30,15 +30,16 @@ describe('the writing loop (unit: the loop)', () => {
   /** A reply with a made-up figure and a gap declared the wrong way. */
   function bad(): ScriptedToolCall {
     const input = validBriefInput(sheet);
-    const gap = factIdOf(sheet, PAY_GAP);
+    const gap = factIdOf(sheet, NO_TRIP_GAP);
     return {
       tool: BRIEF_TOOL_NAME,
       input: {
         ...input,
         answers: input.answers.map((answer) => {
-          if (answer.item === 'made') return { ...answer, text: 'You made $999 this week.' };
-          if (answer.item === 'trending') {
-            return { ...answer, directions: [{ fact: gap, direction: 'up' }] };
+          if (answer.item === 'made')
+            return { ...answer, text: `${answer.text} Tips were $999.00.` };
+          if (answer.item === 'standout') {
+            return { ...answer, directions: [{ fact: gap, direction: 'down' }] };
           }
           return answer;
         }),
@@ -52,7 +53,7 @@ describe('the writing loop (unit: the loop)', () => {
     const outcome = await writeBrief({ adapter, sheet });
 
     if (outcome.kind !== 'written') throw new Error(outcome.reason);
-    expect(outcome.brief.answers).toHaveLength(6);
+    expect(outcome.brief.answers).toHaveLength(5);
     expect(outcome.rejections).toStrictEqual([]);
     expect(adapter.calls).toHaveLength(1);
     const [call] = adapter.calls;
@@ -62,21 +63,21 @@ describe('the writing loop (unit: the loop)', () => {
 
   it('sends a failing reply back with every reason, and accepts the next one', async () => {
     const adapter = new ScriptedAdapter([bad(), good()]);
-    const gap = factIdOf(sheet, PAY_GAP);
+    const gap = factIdOf(sheet, NO_TRIP_GAP);
 
     const outcome = await writeBrief({ adapter, sheet });
 
     if (outcome.kind !== 'written') throw new Error(outcome.reason);
     expect(outcome.rejections).toStrictEqual([
       [
-        '"made" prints $999, which is not the value of a fact of that kind it cites: cite the fact it comes from, or leave the number out',
-        `"trending" declares ${gap} as up, the sheet says down`,
+        '"made" prints $999.00, which is not the value of a fact of that kind it cites: cite the fact it comes from, or leave the number out',
+        `"standout" declares ${gap} as down, the sheet says up`,
       ],
     ]);
     const feedback = adapter.calls[1]?.messages.at(-1);
     expect(feedback?.toolResult?.isError).toBe(true);
     expect(feedback?.toolResult?.content).toContain('- "made" prints $999');
-    expect(feedback?.toolResult?.content).toContain(`- "trending" declares ${gap} as up`);
+    expect(feedback?.toolResult?.content).toContain(`- "standout" declares ${gap} as down`);
   });
 
   it('sends back a reply that calls no tool, or a tool that is not write_summary', async () => {

@@ -10,7 +10,7 @@ import { factSheetOf, type FactSheet } from '../../src/summary/factSheet.js';
 import { weeklySummaryCommand } from '../../src/summary/summaryCommand.js';
 import { weeklySummaryOf } from '../../src/summary/weeklySummary.js';
 import { ScriptedAdapter, type ScriptedReply } from '../agent/scriptedAdapter.js';
-import { validBriefInput } from './briefFixture.js';
+import { VALID_TEXTS, validBriefInput } from './briefFixture.js';
 import { FIXTURE_WEEK, fixtureSource, openFixtureDb } from './weeksFixture.js';
 
 // weekly-brief over a store on disk (M6 PR 2 task 12): the plain summary
@@ -38,38 +38,31 @@ describe('weekly-brief over a store on disk', () => {
   const scripted = (replies: readonly ScriptedReply[]) => (): LlmAdapter =>
     new ScriptedAdapter(replies);
 
-  it("prints the plain summary and not the numbers report: his six questions, the model's checked text, the kept groups by name", async () => {
+  it("prints the plain summary and not the numbers report, in two layers: this week, then his record updated with it, the model's checked text under each question", async () => {
     const { report } = await brief(
       scripted([{ tool: BRIEF_TOOL_NAME, input: validBriefInput(sheet) }]),
     );
 
+    // No group held up in the fixture week, so there is no keep-doing line.
     expect(report).toBe(
       [
         'Your week, 2026-04-06 to 2026-04-13 (5 days worked)',
         '',
+        'THIS WEEK',
         'How much did I make?',
-        '  You made $450.00 this week, $18.00 for each hour online.',
-        'What is trending?',
-        '  Pay is down 10% on a usual week: $450.00 against $500.00.',
+        `  ${VALID_TEXTS.made}`,
+        'What stood out?',
+        `  ${VALID_TEXTS.standout}`,
+        '',
+        'YOUR RECORD, UPDATED WITH THIS WEEK (5 weeks)',
         'Where do I make the most?',
-        '  Astoria leads your record at $30.00 an hour on a trip, and made you the most this week: $72.00.',
+        `  ${VALID_TEXTS.where}`,
         'Which delivery types rank highest?',
-        '  Courier ranks highest at $27.00 an hour on a trip, with 2 trips this week. This week the most came from EATS Delivery: $82.00.',
+        `  ${VALID_TEXTS.types}`,
         'Which time of day ranks highest?',
-        '  Mornings rank highest at $27.00 an hour on a trip, with only two trips this week. This week the most came from lunch: $82.00.',
-        'What stands out, and what should I keep doing?',
-        '  The time online with no trip stands out: 300 minutes. Keep taking EATS Delivery trips.',
-        '  Keep doing: EATS Delivery.',
+        `  ${VALID_TEXTS.time}`,
       ].join('\n'),
     );
-  });
-
-  it('prints no keep-doing line when the model names nothing to keep', async () => {
-    const { report } = await brief(
-      scripted([{ tool: BRIEF_TOOL_NAME, input: { ...validBriefInput(sheet), keep: [] } }]),
-    );
-
-    expect(report).not.toContain('Keep doing:');
   });
 
   it('with no key, prints the numbers report under one line saying why', async () => {

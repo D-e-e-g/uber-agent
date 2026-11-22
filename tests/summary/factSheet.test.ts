@@ -93,7 +93,7 @@ describe('the fact sheet (unit: fact sheet)', () => {
     });
   });
 
-  it('judges the minutes online with no trip in minutes, and hints at an hour or more off usual (his N3)', () => {
+  it('judges the minutes online with no trip in minutes: an hour or more off usual stands out (his N3), with the two figures it compares', () => {
     expect(
       factOf(sheet, 'how far the minutes online with no trip are from a usual week'),
     ).toMatchObject({
@@ -101,8 +101,19 @@ describe('the fact sheet (unit: fact sheet)', () => {
       kind: 'count',
       shown: '200 minutes',
       direction: 'up',
-      hint: 'an hour or more off your usual: worth a sentence',
+      standsOut: true,
+      basis: [
+        factOf(sheet, 'minutes online with no trip').id,
+        factOf(sheet, 'minutes online with no trip in a usual week').id,
+      ],
     });
+    // Code picks what is said to have stood out, and marks it for the model.
+    expect(sheet.standouts.map((fact) => fact.says)).toStrictEqual([
+      'how far the minutes online with no trip are from a usual week',
+    ]);
+    expect(sheetTextOf(sheet)).toContain(
+      '200 minutes, direction up [STOOD OUT: say it in "standout"]',
+    );
   });
 
   it("a group's usual is his record before the week, not the record the week is part of (G1)", () => {
@@ -114,7 +125,12 @@ describe('the fact sheet (unit: fact sheet)', () => {
     ).toBeCloseTo(2470.59, 2);
     const gap = factOf(sheet, 'how far this week is from its usual', 'EATS Delivery');
     expect(gap.value).toBeCloseTo(8.48, 2);
-    expect(gap).toMatchObject({ kind: 'percent', shown: '8%', direction: 'down', hint: null });
+    expect(gap).toMatchObject({
+      kind: 'percent',
+      shown: '8%',
+      direction: 'down',
+      standsOut: false,
+    });
   });
 
   it('a group of 5 or fewer trips has its trips and no rate, in the week and on the record', () => {
@@ -126,6 +142,8 @@ describe('the fact sheet (unit: fact sheet)', () => {
       'trips on your record',
       'trips this week',
       'dollars this week',
+      // New to the ranking this week, so it carries its place.
+      'place on your record now',
     ]);
     // Order and pay: 3 trips on the record.
     expect(
@@ -134,24 +152,19 @@ describe('the fact sheet (unit: fact sheet)', () => {
     expect(groupOf(sheet, 'Order and pay').status).toBe('too few trips');
   });
 
-  it('only a thick-in-the-week group he can choose may be named to keep doing', () => {
-    const canKeep = (name: string): boolean => groupOf(sheet, name).canKeep;
-
-    expect(canKeep('Astoria (neighborhood)')).toBe(true);
-    expect(canKeep('Hollis (neighborhood)')).toBe(false);
-    expect(canKeep('Brooklyn (borough-wide: the whole borough as one zone)')).toBe(false);
+  it('says a group as a sentence does: the brackets left off, a whole borough as "all of Brooklyn" (his round 8)', () => {
     expect(groupOf(sheet, 'NYC (borough unknown)')).toMatchObject({
       status: 'reported, never recommend',
-      canKeep: false,
-      // As a sentence says it: the brackets left off, as for a zone or a band.
       saidAs: 'NYC',
     });
     expect(groupOf(sheet, 'lunch (11-13)').saidAs).toBe('lunch');
     expect(groupOf(sheet, 'Astoria (neighborhood)').saidAs).toBe('Astoria');
-    expect(canKeep('EATS Delivery')).toBe(true);
+    expect(groupOf(sheet, 'Brooklyn (borough-wide: the whole borough as one zone)').saidAs).toBe(
+      'all of Brooklyn',
+    );
   });
 
-  it('hints at a group 15% or more from its usual (his N2) and at one that held up (his N4)', () => {
+  it('picks a group 15% or more from its usual as standing out (his N2), and keeps one that held up (his N4): code decides both', () => {
     const [first, ...rest] = summary.types.ranked;
     if (first === undefined) throw new Error('the fixture ranks trip types');
     const figures = (cents: number): RankedGroup['record'] => ({
@@ -171,26 +184,39 @@ describe('the fact sheet (unit: fact sheet)', () => {
     expect(factOf(altered, 'how far this week is from its usual', name)).toMatchObject({
       value: 20,
       direction: 'up',
-      hint: '15% or more from its usual: worth pointing out',
+      standsOut: true,
     });
-    expect(groupOf(altered, name).hint).toBe(
-      'held up this week (at or above its usual): a candidate for keep doing',
-    );
+    // The group gap first, then the minutes with no trip.
+    expect(altered.standouts.map((fact) => fact.says)).toStrictEqual([
+      'how far this week is from its usual',
+      'how far the minutes online with no trip are from a usual week',
+    ]);
+    expect(altered.keep.map((group) => group.name)).toStrictEqual([name]);
+    // The fixture week itself: no group at or above its usual, so no keep list.
+    expect(sheet.keep).toStrictEqual([]);
   });
 
-  it('says so when the best-paying group on his record had no trips that week (his N4)', () => {
-    const [first, ...rest] = summary.zones.ranked;
-    if (first === undefined) throw new Error('the fixture ranks zones');
-
-    const altered = factSheetOf({
-      ...summary,
-      zones: { ...summary.zones, ranked: [{ ...first, week: null }, ...rest] },
+  it('picks at most three things that stood out: the groups furthest from their usual, biggest first, the minutes with no trip kept', () => {
+    const figures = (cents: number): RankedGroup['record'] => ({
+      trips: 10,
+      perHrOnTripCents: cents,
+      perHrOnTripNoTipCents: cents,
+      totalCents: 10000,
     });
+    // Three trip types 20%, 50% and 30% over a usual $20.00.
+    const moved = summary.types.ranked.map((group, index): RankedGroup => ({
+      ...group,
+      before: figures(2000),
+      week: figures([2400, 3000, 2600][index] ?? 2000),
+    }));
 
-    expect(altered.notes).toContain(
-      'Your best-paying zone on your record, Astoria (neighborhood), had no trips this week.',
-    );
-    expect(sheet.notes.some((note) => note.includes('best-paying zone'))).toBe(false);
+    const altered = factSheetOf({ ...summary, types: { ...summary.types, ranked: moved } });
+
+    expect(altered.standouts.map((fact) => [fact.shown, fact.groupId === null])).toStrictEqual([
+      ['50%', false],
+      ['30%', false],
+      ['200 minutes', true],
+    ]);
   });
 
   it('a week of 3 or fewer days and a first week are said as notes, with no trend figure', () => {
@@ -216,12 +242,12 @@ describe('the fact sheet (unit: fact sheet)', () => {
       'dollars this week',
       'trips this week',
     ]);
-    expect(groupOf(sheet, 'Astoria (neighborhood)').hint).toBeNull();
+    expect(groupOf(sheet, 'Astoria (neighborhood)').isKept).toBe(false);
   });
 
-  it('a group under its usual carries no held-up hint; one within a rounding of it reads level and held up, either side', () => {
+  it('a group under its usual is not kept; one within a rounding of it reads level and is kept, either side', () => {
     // EATS Delivery: 8% under its usual in the fixture.
-    expect(groupOf(sheet, 'EATS Delivery').hint).toBeNull();
+    expect(groupOf(sheet, 'EATS Delivery').isKept).toBe(false);
     const [first, ...rest] = summary.types.ranked;
     if (first === undefined) throw new Error('the fixture ranks trip types');
     const figures = (cents: number): RankedGroup['record'] => ({
@@ -240,9 +266,7 @@ describe('the fact sheet (unit: fact sheet)', () => {
       });
 
       expect(factOf(altered, 'how far this week is from its usual', name).direction).toBe('level');
-      expect(groupOf(altered, name).hint).toBe(
-        'held up this week (at or above its usual): a candidate for keep doing',
-      );
+      expect(groupOf(altered, name).isKept).toBe(true);
     }
   });
 
@@ -306,19 +330,39 @@ describe('the fact sheet (unit: fact sheet)', () => {
     ).toStrictEqual([['trips this week', '0 trips']]);
   });
 
-  it("carries what this week held for the record's leader: its rate when it had more than 5 trips, its trips when fewer, 0 when none (his note of round 3)", () => {
-    const { zone, type, band } = sheet.weekPicture;
+  it('carries the leader of each ranking over his record: its rate, the trips it rests on, and what this week held for it (his rounds 3 and 8)', () => {
+    const { zone, type, band } = sheet.record;
+    const lineOf = (picture: typeof zone): unknown =>
+      picture.leader && [
+        picture.leader.group.name,
+        picture.leader.rate.shown,
+        picture.leader.trips.shown,
+        picture.leader.week.says,
+        picture.leader.week.shown,
+      ];
 
-    // Astoria: 6 trips this week, so a rate.
-    expect(zone.leader?.group.name).toBe('Astoria (neighborhood)');
-    expect(zone.leader?.fact).toMatchObject({
-      says: 'pay for each hour on a trip, this week',
-      shown: '$24.00',
-    });
-    // Courier and morning: 2 trips this week, so the trips and no rate.
-    expect(type.leader?.group.name).toBe('Courier');
-    expect(type.leader?.fact).toMatchObject({ says: 'trips this week', shown: '2 trips' });
-    expect(band.leader?.fact).toMatchObject({ says: 'trips this week', shown: '2 trips' });
+    // Astoria: 6 trips this week, so a rate. Courier and morning: 2 trips, so the trips.
+    expect(lineOf(zone)).toStrictEqual([
+      'Astoria (neighborhood)',
+      '$30.00',
+      '8 trips',
+      'pay for each hour on a trip, this week',
+      '$24.00',
+    ]);
+    expect(lineOf(type)).toStrictEqual([
+      'Courier',
+      '$27.00',
+      '6 trips',
+      'trips this week',
+      '2 trips',
+    ]);
+    expect(lineOf(band)).toStrictEqual([
+      'morning (4-10)',
+      '$27.00',
+      '6 trips',
+      'trips this week',
+      '2 trips',
+    ]);
 
     const [first, ...rest] = summary.zones.ranked;
     if (first === undefined) throw new Error('the fixture ranks zones');
@@ -326,96 +370,65 @@ describe('the fact sheet (unit: fact sheet)', () => {
       ...summary,
       zones: { ...summary.zones, ranked: [{ ...first, week: null }, ...rest] },
     });
-    expect(none.weekPicture.zone.leader?.fact).toMatchObject({
+    expect(none.record.zone.leader?.week).toMatchObject({
       says: 'trips this week',
       value: 0,
       shown: '0 trips',
     });
-    // The week's own picture beside it: one thick zone is no week ranking.
-    expect(zone.top).toBeNull();
-    expect(zone.mostDollars?.fact).toMatchObject({ says: 'dollars this week', shown: '$72.00' });
-    expect(type.mostDollars?.group.name).toBe('EATS Delivery');
-    // One thick group is no ranking, so there is no leader to speak of.
+    // One thick group is no ranking, so there is no leader: the lone group is the subject.
     const lone = factSheetOf({ ...summary, types: { ...summary.types, ranked: [first] } });
-    expect(lone.weekPicture.type.leader).toBeNull();
-  });
-
-  it('marks where the most dollars came from this week, worked out by code over every place he can choose (his note 2)', () => {
-    const tops = sheet.groups.filter((group) => group.hasMostDollarsThisWeek);
-
-    expect(tops.map((group) => group.name)).toStrictEqual([
+    expect(lone.record.type).toMatchObject({ leader: null, changes: null });
+    expect(lone.record.type.subjects.map((group) => group.name)).toStrictEqual([
       'Astoria (neighborhood)',
-      'EATS Delivery',
-      'lunch (11-13)',
     ]);
-    const astoria = groupOf(sheet, 'Astoria (neighborhood)');
-    expect(sheetTextOf(sheet)).toContain(
-      `${astoria.id} Astoria (neighborhood) [ranked 1, the most dollars this week, can be named to keep doing]`,
-    );
   });
 
-  it('says so in a note when the most dollars this week came from a group too thin on his record to list with a rate', () => {
-    const [thin] = summary.zones.thin;
-    if (thin === undefined) throw new Error('the fixture has a thin zone');
-    const big = {
-      ...thin,
-      week: { trips: 3, perHrOnTripCents: 6000, perHrOnTripNoTipCents: 6000, totalCents: 9000 },
-    };
+  it('carries what the week changed at the top of each ranking, the places as facts of the groups that moved and of no other', () => {
+    const movesOf = (picture: (typeof sheet.record)['zone']): unknown =>
+      picture.changes?.map((move) => [move.group.name, move.before?.shown ?? null, move.now.shown]);
 
-    const altered = factSheetOf({ ...summary, zones: { ...summary.zones, thin: [big] } });
-
-    const zones = altered.groups.filter((group) => group.dimension === 'zone');
-    expect(zones.some((group) => group.hasMostDollarsThisWeek)).toBe(false);
-    expect(altered.notes).toContain(
-      'The most dollars this week by zone came from Forest Hills (neighborhood), which has too few trips on your record to rate.',
-    );
-  });
-
-  it("ranks this week alone among the groups with more than 5 trips in it, by the week's own rate (his note 3)", () => {
-    const figures = (cents: number): RankedGroup['record'] => ({
-      trips: 10,
-      perHrOnTripCents: cents,
-      perHrOnTripNoTipCents: cents,
-      totalCents: 10000,
+    // Types before the week: EATS Delivery, Shop and pay. Courier had 4 trips then.
+    expect(movesOf(sheet.record.type)).toStrictEqual([
+      ['EATS Delivery', '1st', '2nd'],
+      ['Courier', null, '1st'],
+    ]);
+    expect(sheet.record.type.subjects.map((group) => group.name)).toStrictEqual([
+      'Courier',
+      'EATS Delivery',
+    ]);
+    expect(factOf(sheet, 'place on your record now', 'EATS Delivery')).toMatchObject({
+      value: 2,
+      kind: 'count',
+      unit: 'place',
+      shown: '2nd',
     });
-    const [first, second, third] = summary.bands.ranked;
-    if (first === undefined || second === undefined || third === undefined) {
-      throw new Error('the fixture ranks three bands');
-    }
-    const bands = {
-      ...summary.bands,
-      ranked: [
-        { ...first, week: figures(2100) },
-        { ...second, week: figures(2600) },
-        { ...third, week: { ...figures(9900), trips: 2 } },
-      ],
-    };
-
-    const altered = factSheetOf({ ...summary, bands });
-
-    expect(groupOf(altered, 'lunch (11-13)').weekRank).toStrictEqual({ place: 1, of: 2 });
-    expect(groupOf(altered, 'morning (4-10)').weekRank).toStrictEqual({ place: 2, of: 2 });
-    expect(groupOf(altered, 'dinner (17-20)').weekRank).toBeNull();
-    expect(sheetTextOf(altered)).toContain('this week ranked 1 of 2');
-    expect(altered.notes).toContain(
-      'This week alone, by pay for each hour on a trip: lunch (11-13), then morning (4-10).',
+    expect(factsOfGroup(sheet, 'Shop and pay').some((fact) => fact.says.startsWith('place'))).toBe(
+      false,
     );
-  });
-
-  it('says there is no ranking for this week alone when fewer than two groups had more than 5 trips in it', () => {
-    expect(groupOf(sheet, 'Astoria (neighborhood)').weekRank).toBeNull();
     expect(sheet.notes).toContain(
-      'This week alone: only Astoria (neighborhood) had more than 5 trips, so there is no ranking of zones for this week.',
+      'Changed at the top of this ranking this week: EATS Delivery (was 1st, now 2nd); Courier (new to the ranking, now 1st).',
     );
-    const [first, ...rest] = summary.zones.ranked;
-    if (first === undefined) throw new Error('the fixture ranks zones');
-    const none = factSheetOf({
-      ...summary,
-      zones: { ...summary.zones, ranked: [{ ...first, week: null }, ...rest] },
-    });
-    expect(none.notes).toContain(
-      'This week alone: no zone had more than 5 trips, so there is no ranking of zones for this week.',
+    // Zones: only Brooklyn had more than 5 trips before the week, so nothing to hold it against.
+    expect(sheet.record.zone.changes).toBeNull();
+    expect(sheet.notes).toContain(
+      'No ranking before this week to hold this one against: say nothing of change.',
     );
+  });
+
+  it('holds what "How much did I make?" owes: the pay and the pay for each hour online, each with its gap from a usual week when there is one (his call 4)', () => {
+    expect(sheet.made.map((fact) => fact.says)).toStrictEqual([
+      'pay for the week',
+      'how far pay for the week is from a usual week',
+      'pay for each hour online',
+      'how far pay for each hour online is from usual',
+    ]);
+    const first = factSheetOf(weeklySummaryOf(db, '2026-03-02'));
+    expect(first.made.map((fact) => fact.says)).toStrictEqual([
+      'pay for the week',
+      'pay for each hour online',
+    ]);
+    expect(first.weeksOnRecord).toBe(1);
+    expect(sheet.weeksOnRecord).toBe(5);
   });
 
   it('a percent gap names the two figures it compares, so an answer can be held to printing them (his note 4)', () => {
@@ -431,12 +444,9 @@ describe('the fact sheet (unit: fact sheet)', () => {
       factOf(sheet, 'pay in a usual week').id,
     ]);
     expect(factOf(sheet, 'pay for the week').basis).toStrictEqual([]);
-    expect(
-      factOf(sheet, 'how far the minutes online with no trip are from a usual week').basis,
-    ).toStrictEqual([]);
   });
 
-  it('prints the sheet for the model: an id before every fact, the direction and the hint beside a gap, no rate for a thin group', () => {
+  it('prints the sheet for the model: an id before every fact, the direction beside a gap, no rate for a thin group', () => {
     const text = sheetTextOf(sheet);
     const payGap = factOf(sheet, 'how far pay for the week is from a usual week');
     const orderAndPay = groupOf(sheet, 'Order and pay');
