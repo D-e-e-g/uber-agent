@@ -21,10 +21,9 @@ interface Reading {
   readonly said: readonly string[];
 }
 
-/** The names the text says, in the order the names were given. */
-export function namesSaidIn(text: string, names: readonly string[]): readonly string[] {
+function readingOf(text: string, names: readonly string[]): Reading {
   const longestFirst = [...new Set(names)].sort((a, b) => b.length - a.length);
-  const { said } = longestFirst.reduce<Reading>(
+  return longestFirst.reduce<Reading>(
     (reading, name) => {
       const pattern = patternOf(name);
       return pattern.test(reading.rest)
@@ -33,5 +32,16 @@ export function namesSaidIn(text: string, names: readonly string[]): readonly st
     },
     { rest: text, said: [] },
   );
+}
+
+/** The names the text says, in the order the names were given. */
+export function namesSaidIn(text: string, names: readonly string[]): readonly string[] {
+  const { said } = readingOf(text, names);
   return names.filter((name) => said.includes(name));
+}
+
+/** The text with every name it says taken out, a space in its place: "two
+ * Courier trips" is then a count before its unit (countWords.ts). */
+export function withoutNames(text: string, names: readonly string[]): string {
+  return readingOf(text, names).rest;
 }

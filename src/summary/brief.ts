@@ -1,19 +1,10 @@
 import { z } from 'zod';
-import {
-  DATE_PATTERNS,
-  isMoney,
-  isPercent,
-  isWithinPrintedPrecision,
-  numbersInText,
-  type PrintedNumber,
-} from '../agent/numbersInText.js';
 import { boundedModelText, stripControlCharacters, toolInputSchemaOf } from '../agent/protocol.js';
 import type { ToolSpec } from '../llm/adapter.js';
 import { describeZodIssues } from '../schemas.js';
-import { countWordsIn } from './countWords.js';
-import { namesSaidIn } from './groupNames.js';
-import type { Fact, FactKind, FactSheet, SheetGroup, WeekFigure } from './factSheet.js';
-import type { RankingDimension } from './rankings.js';
+import { basisProblems, numberProblems, printedNumbersOf } from './briefNumbers.js';
+import { groupsNamedIn, nameProblems, weekPictureProblems } from './briefWeek.js';
+import type { Fact, FactSheet, SheetGroup } from './factSheet.js';
 
 // The plain-English weekly summary as the model hands it over, and the
 // checks that hold it (M6 PR 2, his choices of 2026-11-21: the model words
@@ -40,14 +31,15 @@ import type { RankingDimension } from './rankings.js';
 //   read by the chat's own reader (agent/numbersInText.ts) with one
 //   exemption kept, a date: a clock time, an hour window or an ordinal in a
 //   weekly summary would be a claim. A group's name printed whole is a
-//   name, not a figure. What it cannot hold is which group a number is
-//   said of: a figure cited from one zone and worded as another's passes.
-//   His read is the last line there.
+//   name, not a figure. A plain number right before a unit ("5 trips") is
+//   held only by a fact that counts that unit.
 // - said of its own group (his test plan of 2026-11-22: "a wrong
 //   neighborhood is a wrong fact"): an answer that cites a figure of a
 //   zone, a type or a time of day must name that group (groupNames.ts), so
-//   a figure of one place cannot be worded as another's. A count word is
-//   held only by a fact that counts its unit.
+//   a figure of one place cannot be worded as another's. What it cannot
+//   hold is a second group named in the same answer: the sentence is not
+//   parsed for which of two named groups a figure is hung on. His read is
+//   the last line there.
 // - this week's own picture (his notes 2 and 3 on PR 15): the where, type
 //   and time answers each name the group the most dollars of the week came
 //   from and print what it made, and name the group ranked highest in the
@@ -97,8 +89,6 @@ export const MAX_FACTS_PER_ANSWER = 10;
 const MAX_PROBLEMS = 20;
 const MAX_QUOTED_ID_CHARACTERS = 24;
 const MAX_SHAPE_PROBLEM_CHARACTERS = 600;
-const CENTS_PER_DOLLAR = 100;
-const CENT_DECIMALS = 2;
 
 const DirectionSchema = z.enum(['up', 'down', 'level']);
 const AnswerSchema = z.object({
@@ -138,7 +128,8 @@ export type BriefCheck =
   | { readonly ok: true; readonly brief: Brief }
   | { readonly ok: false; readonly problems: readonly string[] };
 
-// --- the checks ---
+// --- the checks (the number checks are in briefNumbers.ts, the name and
+// week checks in briefWeek.ts) ---
 
 function itemProblems(answers: readonly AnswerInput[]): string[] {
   return BRIEF_ITEMS.flatMap((item) => {
@@ -162,201 +153,6 @@ function textProblems(answer: AnswerInput): string[] {
         `"${answer.item}" is ${String(text.length)} characters long: one to three short sentences, at most ${String(MAX_ANSWER_CHARACTERS)} characters`,
       ]
     : [];
-}
-
-function kindOf(printed: PrintedNumber): FactKind {
-  if (isMoney(printed)) return 'money';
-  return isPercent(printed) ? 'percent' : 'count';
-}
-
-/** A number the text states; a count word also carries its unit. */
-type Printed = PrintedNumber & { readonly unit?: string };
-
-/** The cited fact of the number's own kind that holds it, at the precision
- * printed: money as dollars of the fact's cents, a percent and a count as
- * shown; a count word only by a fact that counts its unit. Undefined when
- * none does. */
-function holderOf(printed: Printed, cited: readonly Fact[]): Fact | undefined {
-  const kind = kindOf(printed);
-  return cited.find(
-    (fact) =>
-      fact.kind === kind &&
-      (printed.unit === undefined || fact.unit === printed.unit) &&
-      isWithinPrintedPrecision(
-        kind === 'money' ? fact.value / CENTS_PER_DOLLAR : fact.value,
-        printed,
-      ),
-  );
-}
-
-/** The text with every group name that holds digits set aside: a name
- * printed whole is a name ("morning (4-10)"), longest first so one name
- * inside another is not cut in two. */
-function withoutGroupNames(text: string, sheet: FactSheet): string {
-  return sheet.groups
-    .map((group) => group.name)
-    .filter((name) => /\d/.test(name))
-    .sort((a, b) => b.length - a.length)
-    .reduce((kept, name) => kept.replaceAll(name, ' '), text);
-}
-
-/** The numbers the text states: every digit figure, and every small count
- * written as a word before its unit (countWords.ts). */
-function printedNumbersOf(answer: AnswerInput, sheet: FactSheet): readonly Printed[] {
-  const text = withoutGroupNames(stripControlCharacters(answer.text), sheet);
-  return [...numbersInText(text, DATE_PATTERNS), ...countWordsIn(text)];
-}
-
-function numberProblems(
-  answer: AnswerInput,
-  cited: readonly Fact[],
-  printed: readonly Printed[],
-): string[] {
-  return printed.flatMap((number) => {
-    const holder = holderOf(number, cited);
-    if (holder === undefined) {
-      return [
-        `"${answer.item}" prints ${number.raw}, which is not the value of a fact of that kind it cites: cite the fact it comes from, or leave the number out`,
-      ];
-    }
-    // His note 1 on PR 15: "I'd rather just show $21.47 an hour".
-    return isMoney(number) && number.decimals !== CENT_DECIMALS
-      ? [
-          `"${answer.item}" prints ${number.raw}: print money to the cent, as the sheet shows it (${holder.shown})`,
-        ]
-      : [];
-  });
-}
-
-/** Whether the text prints the fact's own value. */
-function isPrinted(fact: Fact, printed: readonly Printed[]): boolean {
-  return printed.some((number) => holderOf(number, [fact]) !== undefined);
-}
-
-/** The groups the answer's text says by name. */
-function groupsNamedIn(answer: AnswerInput, sheet: FactSheet): readonly SheetGroup[] {
-  const said = namesSaidIn(
-    stripControlCharacters(answer.text),
-    sheet.groups.map((group) => group.saidAs),
-  );
-  return sheet.groups.filter((group) => said.includes(group.saidAs));
-}
-
-/** His test plan of 2026-11-22: "a wrong neighborhood is a wrong fact". A
- * figure of a group must be said of that group: an answer that cites a
- * group's fact names the group. */
-function nameProblems(
-  answer: AnswerInput,
-  cited: readonly Fact[],
-  named: readonly SheetGroup[],
-  sheet: FactSheet,
-): string[] {
-  return sheet.groups
-    .filter((group) => !named.includes(group))
-    .flatMap((group) => {
-      const fact = cited.find((candidate) => candidate.groupId === group.id);
-      return fact === undefined
-        ? []
-        : [
-            `"${answer.item}" cites ${fact.id}, a figure of ${group.id} (${group.name}), without naming it: say a figure of the group it belongs to, by the name the sheet gives it`,
-          ];
-    });
-}
-
-/** The answers that are about one dimension, and so owe this week's own
- * picture of it. */
-const ITEM_DIMENSION: Partial<Record<BriefItem, RankingDimension>> = {
-  where: 'zone',
-  types: 'type',
-  time: 'band',
-};
-
-/** A week with no trip may be said in words: "no trips there this week". */
-const SAYS_NONE_PATTERN =
-  /(?<![\p{L}\p{M}])(?:no|none|zero|not|never|without)(?![\p{L}\p{M}])|n['\u2019]t/iu;
-
-/** His note of round 3 on PR 15 ("the record is this, but this week
- * actually there was only three trips of it"): an answer that names the
- * record's leader says what this week held for it, the one figure the sheet
- * carries for that (factSheet.ts weekPicture). A leader with a rate this
- * week that is also where the week's most dollars came from owes nothing
- * more: the answer already says what it made. */
-function leaderProblems(
-  answer: AnswerInput,
-  cited: readonly Fact[],
-  printed: readonly Printed[],
-  named: readonly SheetGroup[],
-  leader: WeekFigure | null,
-  mostDollars: WeekFigure | null,
-): string[] {
-  if (leader === null || !named.includes(leader.group)) return [];
-  const { group, fact } = leader;
-  if (fact.kind === 'money' && group === mostDollars?.group) return [];
-  const hadNone = fact.value === 0;
-  const isSaid =
-    cited.includes(fact) &&
-    (isPrinted(fact, printed) ||
-      (hadNone && SAYS_NONE_PATTERN.test(stripControlCharacters(answer.text))));
-  if (isSaid) return [];
-  const ask = hadNone ? 'say it had no trips this week and cite' : 'print and cite';
-  return [
-    `"${answer.item}" names the record's leader ${group.id} (${group.name}) without what this week held for it: ${ask} ${fact.id} (${fact.shown})`,
-  ];
-}
-
-/** His notes 2 and 3 on PR 15, as checks on every summary: the where, type
- * and time answers each say where the most dollars came from this week and
- * what it made, and which group ranked highest this week with its rate,
- * whenever the sheet has them. */
-function weekPictureProblems(
-  answer: AnswerInput,
-  cited: readonly Fact[],
-  printed: readonly Printed[],
-  named: readonly SheetGroup[],
-  sheet: FactSheet,
-): string[] {
-  const dimension = ITEM_DIMENSION[answer.item];
-  if (dimension === undefined) return [];
-  const { mostDollars, top, leader } = sheet.weekPicture[dimension];
-  const isSaid = (figure: WeekFigure): boolean =>
-    named.includes(figure.group) && cited.includes(figure.fact) && isPrinted(figure.fact, printed);
-  const ask = (figure: WeekFigure, what: string): string =>
-    `name ${figure.group.id} (${figure.group.name}) and print ${what}, ${figure.fact.id} (${figure.fact.shown})`;
-  return [
-    ...leaderProblems(answer, cited, printed, named, leader, mostDollars),
-    ...(mostDollars === null || isSaid(mostDollars)
-      ? []
-      : [
-          `"${answer.item}" leaves out where the most dollars came from this week: ${ask(mostDollars, 'what it made')}`,
-        ]),
-    ...(top === null || isSaid(top)
-      ? []
-      : [
-          `"${answer.item}" leaves out which ranked highest this week: ${ask(top, 'its rate this week')}`,
-        ]),
-  ];
-}
-
-/** His note 4 on PR 15: a percent alone says little ("what is the usual
- * ... and then what was I paid this week"). An answer that prints a gap's
- * percent must cite and print the two figures the gap compares. */
-function basisProblems(
-  answer: AnswerInput,
-  cited: readonly Fact[],
-  printed: readonly Printed[],
-  sheet: FactSheet,
-): string[] {
-  return cited
-    .filter((gap) => gap.basis.length > 0 && isPrinted(gap, printed))
-    .flatMap((gap) => {
-      const basis = sheet.facts.filter((fact) => gap.basis.includes(fact.id));
-      const isShown = basis.every((fact) => cited.includes(fact) && isPrinted(fact, printed));
-      return isShown
-        ? []
-        : [
-            `"${answer.item}" prints the ${gap.shown} of ${gap.id} without the two figures it compares: print and cite ${basis.map((fact) => `${fact.id} (${fact.shown})`).join(' and ')}`,
-          ];
-    });
 }
 
 function directionProblems(answer: AnswerInput, cited: readonly Fact[]): string[] {
@@ -407,7 +203,7 @@ function answerProblems(answer: AnswerInput, sheet: FactSheet): string[] {
     ...citationProblems(answer, sheet),
     ...numberProblems(answer, cited, printed),
     ...nameProblems(answer, cited, named, sheet),
-    ...weekPictureProblems(answer, cited, printed, named, sheet),
+    ...weekPictureProblems(answer, { cited, printed, named }, sheet),
     ...basisProblems(answer, cited, printed, sheet),
     ...directionProblems(answer, cited),
   ];

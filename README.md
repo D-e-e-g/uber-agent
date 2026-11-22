@@ -99,9 +99,9 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
   an answer of those three that names the leader of your record must say
   what this week held for it (its trips when 5 or fewer, that it had none,
   or its rate that week);
-  a count from one to ten written as a word before its unit ("two days") is
-  held like a digit, to a fact that counts the same unit; the direction the
-  reply
+  a count right before its unit ("12 trips", or "two days" for one to ten
+  written as a word) is held to a fact that counts that same unit; the
+  direction the reply
   declares for each gap it cites must be the sheet's own; and the keep-doing
   list it declares, printed by name under the last answer, may hold only a
   group with more than 5 trips that week in a place you can choose. What

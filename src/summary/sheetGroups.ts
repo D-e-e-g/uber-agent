@@ -71,6 +71,15 @@ export const DIMENSIONS: readonly DimensionWords[] = [
   },
 ];
 
+/** Brackets closing a name: "NYC (borough unknown)". */
+const CLOSING_BRACKETS_PATTERN = /\s*\([^()]*\)\s*$/;
+
+/** A group's name as a sentence says it: the zone, type or band alone, any
+ * closing brackets left off. */
+function saidAsOf(group: RankedGroup): string {
+  return (group.name ?? groupNameOf(group)).replace(CLOSING_BRACKETS_PATTERN, '');
+}
+
 function isThick(figures: GroupFigures | null): boolean {
   return thickOf(figures) !== null;
 }
@@ -145,7 +154,7 @@ function rankedDraft(
     group: {
       dimension: words.dimension,
       name: groupNameOf(group),
-      saidAs: group.name ?? groupNameOf(group),
+      saidAs: saidAsOf(group),
       status: rank === null ? 'no ranking' : 'ranked',
       rank,
       weekWords: weekWordsOf(group),
@@ -183,7 +192,7 @@ function reportedDrafts(
       group: {
         dimension: words.dimension,
         name: groupNameOf(group),
-        saidAs: group.name ?? groupNameOf(group),
+        saidAs: saidAsOf(group),
         status,
         rank: null,
         weekWords: null,

@@ -6,7 +6,9 @@ import type { PrintedNumber } from '../agent/numbersInText.js';
 // summary may say "two days" or "one trip"; the word is then read as the
 // number it names and held to a cited fact that counts the same unit. One
 // to ten only, an exact map, no fuzzy matching (his test plan of
-// 2026-11-22).
+// 2026-11-22). A digit right before a unit ("5 trips") is bound to that unit the
+// same way, so five days cannot stand in for five trips either way it is
+// written.
 //
 // Only a word with a unit right after it is read: "two days" is a figure,
 // "the two that held up" and "this one" are prose, and telling those apart
@@ -30,18 +32,33 @@ const WORD_VALUES: Readonly<Record<string, number>> = {
 /** The units the fact sheet counts in (factSheet.ts), singular or plural. */
 const UNITS = ['trip', 'day', 'week', 'hour', 'minute'];
 
+const LETTER = String.raw`[\p{L}\p{M}]`;
+/** The unit after a count, "worked" allowed between them. */
+const UNIT_TAIL = String.raw`\s+(?:worked\s+)?(${UNITS.join('|')})s?(?!${LETTER})`;
+
 /** A number word standing as its own word (never the end of a compound
- * like "twenty-one"), then its unit, "worked" allowed between them. */
+ * like "twenty-one"), then its unit. */
 const COUNT_WORD_PATTERN = new RegExp(
-  String.raw`(?<![\p{L}\p{M}-])(${Object.keys(WORD_VALUES).join('|')})\s+(?:worked\s+)?(${UNITS.join('|')})s?(?![\p{L}\p{M}])`,
+  String.raw`(?<!${LETTER}|-)(${Object.keys(WORD_VALUES).join('|')})${UNIT_TAIL}`,
   'giu',
 );
 
-/** A count written as a word: the number it names and the unit after it. */
-export interface CountWord extends PrintedNumber {
+/** A plain number (no dollar sign, no percent), then its unit. */
+const DIGIT_COUNT_PATTERN = new RegExp(
+  String.raw`(?<![\w$.,-])(\d+(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)${UNIT_TAIL}`,
+  'giu',
+);
+
+/** A count with the unit after it. */
+export interface UnitCount {
+  /** The count as written: the word, or the digits. */
+  readonly raw: string;
   /** Singular, as the fact sheet names a count's unit. */
   readonly unit: string;
 }
+
+/** A count written as a word: the number it names and the unit after it. */
+export type CountWord = PrintedNumber & UnitCount;
 
 /** Every count the text writes as a word before a unit, in printed order. */
 export function countWordsIn(text: string): readonly CountWord[] {
@@ -49,5 +66,14 @@ export function countWordsIn(text: string): readonly CountWord[] {
     const [, word = '', unit = ''] = match;
     const value = WORD_VALUES[word.toLowerCase()];
     return value === undefined ? [] : [{ raw: word, value, decimals: 0, unit: unit.toLowerCase() }];
+  });
+}
+
+/** Every plain number the text prints right before a unit, in printed
+ * order: "5 trips" counts trips, so it is held by a fact that does. */
+export function digitCountsIn(text: string): readonly UnitCount[] {
+  return [...text.matchAll(DIGIT_COUNT_PATTERN)].map((match) => {
+    const [, raw = '', unit = ''] = match;
+    return { raw, unit: unit.toLowerCase() };
   });
 }

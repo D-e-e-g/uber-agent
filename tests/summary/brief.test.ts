@@ -199,6 +199,10 @@ describe('the plain summary checks (unit: brief checks)', () => {
     ]);
     // The unit is part of the match: five days is not five trips.
     expect(made('You made $450.00 over five trips.')).toStrictEqual([notCited('made', 'five')]);
+    // A digit before its unit is held the same way.
+    expect(made('You made $450.00 over 5 trips.')).toStrictEqual([notCited('made', '5')]);
+    expect(made('You made $450.00 over 5 days.')).toStrictEqual([]);
+    expect(made('You made $450.00 over 5 worked days.')).toStrictEqual([]);
     // One to ten only: a larger count written out is not read.
     expect(made('Eleven trips is a guess.', [])).toStrictEqual([]);
     // With no unit after it, a number word is prose, not a figure: it is left to his read.
@@ -389,6 +393,125 @@ describe('the plain summary checks (unit: brief checks)', () => {
     ).toStrictEqual([]);
     // An answer that does not name the leader owes nothing about it.
     expect(types(most, [eats])).toStrictEqual([]);
+    // The group's name may stand between the count and its unit.
+    expect(
+      types(
+        `Courier leads your record at $27.00 an hour on a trip, but you had only two Courier trips this week. ${most}`,
+        [rate, trips, eats],
+      ),
+    ).toStrictEqual([]);
+    expect(
+      types(
+        `Courier leads your record at $27.00 an hour on a trip, with 2 Courier trips this week. ${most}`,
+        [rate, trips, eats],
+      ),
+    ).toStrictEqual([]);
+    expect(
+      types(
+        `Courier leads your record at $27.00 an hour on a trip, though it felt like nine Courier trips. ${most}`,
+        [rate, trips, eats],
+      ),
+    ).toContain(notCited('types', 'nine'));
+    // The count of another unit is not the leader's trips.
+    expect(
+      types(`Courier leads your record at $27.00 an hour on a trip, over 2 days. ${most}`, [
+        rate,
+        trips,
+        eats,
+      ]),
+    ).toStrictEqual([
+      notCited('types', '2'),
+      `"types" names the record's leader ${courier} (Courier) without what this week held for it: print and cite ${trips} (2 trips)`,
+    ]);
+  });
+
+  it("wants the leader's trips even when the most dollars of the week came from it, and its week rate when it had one and the week's picture does not already owe it", () => {
+    const [first, second, ...rest] = summary.types.ranked;
+    if (first?.week == null || second === undefined) throw new Error('the fixture ranks two types');
+    const figures = (cents: number, totalCents: number): RankedGroup['week'] => ({
+      trips: 10,
+      perHrOnTripCents: cents,
+      perHrOnTripNoTipCents: cents,
+      totalCents,
+    });
+    const check = (
+      sheetOf: FactSheet,
+      text: string,
+      facts: readonly string[],
+    ): readonly string[] => {
+      const reply = validBriefInput(sheetOf);
+      const result = checkBrief(
+        {
+          ...reply,
+          answers: reply.answers.map((answer) =>
+            answer.item === 'types' ? { ...answer, text, facts: [...facts] } : answer,
+          ),
+        },
+        sheetOf,
+      );
+      return result.ok ? [] : result.problems;
+    };
+
+    // Courier: 2 trips this week, yet the most dollars of the week.
+    const rich = factSheetOf({
+      ...summary,
+      types: {
+        ...summary.types,
+        ranked: [{ ...first, week: { ...first.week, totalCents: 20000 } }, second, ...rest],
+      },
+    });
+    const richTrips = factIdOf(rich, WEEK_TRIPS, 'Courier');
+    const richFacts = [
+      factIdOf(rich, RECORD_RATE, 'Courier'),
+      factIdOf(rich, WEEK_DOLLARS, 'Courier'),
+    ];
+    expect(
+      check(
+        rich,
+        'Courier leads your record at $27.00 an hour on a trip, and made the most this week: $200.00.',
+        richFacts,
+      ),
+    ).toStrictEqual([
+      `"types" names the record's leader ${groupIdOf(rich, 'Courier')} (Courier) without what this week held for it: print and cite ${richTrips} (2 trips)`,
+    ]);
+    expect(
+      check(
+        rich,
+        'Courier leads your record at $27.00 an hour on a trip, and made the most this week: $200.00 over 2 trips.',
+        [...richFacts, richTrips],
+      ),
+    ).toStrictEqual([]);
+
+    // Courier: enough trips for a rate this week, but neither the week's top nor its most dollars.
+    const busy = factSheetOf({
+      ...summary,
+      types: {
+        ...summary.types,
+        ranked: [{ ...first, week: figures(2000, 5000) }, second, ...rest],
+      },
+    });
+    const busyRate = factIdOf(busy, 'pay for each hour on a trip, this week', 'Courier');
+    const eatsFacts = [
+      factIdOf(busy, WEEK_DOLLARS, 'EATS Delivery'),
+      factIdOf(busy, 'pay for each hour on a trip, this week', 'EATS Delivery'),
+    ];
+    const picture =
+      'EATS Delivery made the most this week, $82.00, and ranked highest at $23.43 an hour.';
+    expect(
+      check(busy, `Courier leads your record at $27.00 an hour on a trip. ${picture}`, [
+        factIdOf(busy, RECORD_RATE, 'Courier'),
+        ...eatsFacts,
+      ]),
+    ).toStrictEqual([
+      `"types" names the record's leader ${groupIdOf(busy, 'Courier')} (Courier) without what this week held for it: print and cite ${busyRate} ($20.00)`,
+    ]);
+    expect(
+      check(
+        busy,
+        `Courier leads your record at $27.00 an hour on a trip, $20.00 this week. ${picture}`,
+        [factIdOf(busy, RECORD_RATE, 'Courier'), busyRate, ...eatsFacts],
+      ),
+    ).toStrictEqual([]);
   });
 
   it("holds the leader's week when it had no trips: the answer says so in words and cites the 0", () => {
@@ -440,6 +563,33 @@ describe('the plain summary checks (unit: brief checks)', () => {
         [...cited, zero],
       ),
     ).toStrictEqual([]);
+    // Other ways to say none.
+    for (const clause of [
+      'but you didn\u2019t take any Courier trips this week',
+      "but you didn't run a single trip of it this week",
+      'but it had none this week',
+      'with zero trips this week',
+    ]) {
+      expect(
+        types(`Courier leads your record at $27.00 an hour on a trip, ${clause}. ${most}`, [
+          ...cited,
+          zero,
+        ]),
+      ).toStrictEqual([]);
+    }
+    // A "no" about something else is not the leader's week.
+    expect(
+      types(
+        `Courier leads your record at $27.00 an hour on a trip. There is no ranking for this week alone. ${most}`,
+        [...cited, zero],
+      ),
+    ).toStrictEqual([problem]);
+    expect(
+      types(
+        `Courier leads your record at $27.00 an hour on a trip and is not to be missed. ${most}`,
+        [...cited, zero],
+      ),
+    ).toStrictEqual([problem]);
   });
 
   it("asks nothing more when the record's leader is already this week's own picture", () => {

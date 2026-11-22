@@ -143,7 +143,11 @@ describe('the fact sheet (unit: fact sheet)', () => {
     expect(groupOf(sheet, 'NYC (borough unknown)')).toMatchObject({
       status: 'reported, never recommend',
       canKeep: false,
+      // As a sentence says it: the brackets left off, as for a zone or a band.
+      saidAs: 'NYC',
     });
+    expect(groupOf(sheet, 'lunch (11-13)').saidAs).toBe('lunch');
+    expect(groupOf(sheet, 'Astoria (neighborhood)').saidAs).toBe('Astoria');
     expect(canKeep('EATS Delivery')).toBe(true);
   });
 
@@ -327,6 +331,10 @@ describe('the fact sheet (unit: fact sheet)', () => {
       value: 0,
       shown: '0 trips',
     });
+    // The week's own picture beside it: one thick zone is no week ranking.
+    expect(zone.top).toBeNull();
+    expect(zone.mostDollars?.fact).toMatchObject({ says: 'dollars this week', shown: '$72.00' });
+    expect(type.mostDollars?.group.name).toBe('EATS Delivery');
     // One thick group is no ranking, so there is no leader to speak of.
     const lone = factSheetOf({ ...summary, types: { ...summary.types, ranked: [first] } });
     expect(lone.weekPicture.type.leader).toBeNull();
