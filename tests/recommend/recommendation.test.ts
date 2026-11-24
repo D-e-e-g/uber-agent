@@ -40,7 +40,7 @@ describe('the recommendation for a day (unit: one test per rule)', () => {
         place: 1,
         ratedDays: 3,
         promotions: null,
-        allDays: { days: RECORD_DAYS, rateCents: 2000 },
+        allDaysRateCents: 2000,
       });
     });
 
@@ -59,6 +59,31 @@ describe('the recommendation for a day (unit: one test per rule)', () => {
       expect(day.ratedDays).toBe(3);
     });
 
+    it('rates a day of the week at 4 days and not at 3: the thin limit is 3 days or fewer', () => {
+      const cut = openRecordDb({ withoutDays: ['2026-03-25'] });
+      try {
+        expect(recommendationOf(cut, A_WEDNESDAY).day).toMatchObject({
+          days: 3,
+          rateCents: null,
+          place: null,
+          ratedDays: 2,
+        });
+      } finally {
+        cut.close();
+      }
+    });
+
+    it('gives two days of the week with the same rate the same place', () => {
+      const tied = openRecordDb({ fridayPayCents: 22000 });
+      try {
+        expect(recommendationOf(tied, A_SATURDAY).day.place).toBe(1);
+        expect(recommendationOf(tied, '2026-04-17').day.place).toBe(1);
+        expect(recommendationOf(tied, A_WEDNESDAY).day.place).toBe(3);
+      } finally {
+        tied.close();
+      }
+    });
+
     it('says a day of the week he never worked has no day on record', () => {
       const { day } = recommendationOf(db, A_TUESDAY);
 
@@ -67,31 +92,68 @@ describe('the recommendation for a day (unit: one test per rule)', () => {
   });
 
   describe('the times of day', () => {
-    it('ranks the times he drives now by pay for each hour on a trip over that day of the week, with the median wait after a trip', () => {
+    it('ranks the times he drives now by pay for each hour on a trip over that day of the week, each with its trips in the last 4 worked weeks', () => {
       const { times } = recommendationOf(db, A_SATURDAY);
 
       expect(times.scope).toBe('day of week');
+      expect(times.recentWeeks).toBe(4);
       expect(times.ranked).toStrictEqual([
-        { name: 'morning', trips: 8, rateCents: 2400, waits: 4, medianWaitMin: 10 },
-        { name: 'lunch', trips: 6, rateCents: 2000, waits: 4, medianWaitMin: 10 },
+        {
+          name: 'morning',
+          trips: 12,
+          recentTrips: 9,
+          rateCents: 2400,
+          waits: 8,
+          medianWaitMin: 11,
+        },
+        { name: 'lunch', trips: 6, recentTrips: 6, rateCents: 2000, waits: 4, medianWaitMin: 10 },
       ]);
+    });
+
+    it('reads the wait as the middle one: of 8 waits from 0 to 20 minutes, 11, not their average of 10.25', () => {
+      const [morning] = recommendationOf(db, A_SATURDAY).times.ranked;
+
+      expect(morning?.medianWaitMin).toBe(11);
     });
 
     it('leaves a time with 5 trips or fewer on that day out of the ranking, and says it', () => {
       const { times } = recommendationOf(db, A_SATURDAY);
 
       expect(times.tooFew).toStrictEqual([
-        { name: 'afternoon', trips: 3, rateCents: 3000, waits: 2, medianWaitMin: 0 },
+        {
+          name: 'afternoon',
+          trips: 3,
+          recentTrips: 7,
+          rateCents: 3000,
+          waits: 2,
+          medianWaitMin: 0,
+        },
       ]);
     });
 
-    it('sets apart a time with 5 trips or fewer in the last 4 worked weeks, however well it paid (his mornings: "no more nights")', () => {
+    it('leaves out a time with 5 trips or fewer in the last 4 worked weeks, however well it paid, with how many it had (his mornings: "no more nights")', () => {
       const { times } = recommendationOf(db, A_SATURDAY);
 
-      expect(times.recentWeeks).toBe(4);
-      expect(times.notDriven).toStrictEqual([
-        { name: 'dinner', trips: 7, rateCents: 2800, waits: 5, medianWaitMin: 0 },
+      expect(times.leftOut).toStrictEqual([
+        { name: 'dinner', trips: 7, recentTrips: 0, rateCents: 2800, waits: 5, medianWaitMin: 0 },
       ]);
+    });
+
+    it('draws that line at 5: lunch with 6 trips in those weeks is ranked, with 5 it is left out and its 5 are counted', () => {
+      const cut = openRecordDb({ withoutTrips: [['2026-04-11', '1:20 PM']] });
+      try {
+        const { times } = recommendationOf(cut, A_SATURDAY);
+
+        expect(times.ranked.map((time) => time.name)).toStrictEqual(['morning']);
+        expect(
+          times.leftOut.map(({ name, trips, recentTrips }) => [name, trips, recentTrips]),
+        ).toStrictEqual([
+          ['lunch', 5, 5],
+          ['dinner', 7, 0],
+        ]);
+      } finally {
+        cut.close();
+      }
     });
 
     it('falls back to every day when the day of the week cannot be rated, and says which it reads', () => {
@@ -99,11 +161,17 @@ describe('the recommendation for a day (unit: one test per rule)', () => {
 
       expect(times.scope).toBe('all days');
       expect(
-        times.ranked.map(({ name, trips, rateCents }) => [name, trips, rateCents]),
+        times.ranked.map(({ name, trips, rateCents, waits, medianWaitMin }) => [
+          name,
+          trips,
+          rateCents,
+          waits,
+          medianWaitMin,
+        ]),
       ).toStrictEqual([
-        ['afternoon', 7, 3000],
-        ['morning', 11, 2400],
-        ['lunch', 12, 2000],
+        ['afternoon', 7, 3000, 4, 0],
+        ['morning', 15, 2400, 10, 10],
+        ['lunch', 12, 2000, 8, 10],
       ]);
       expect(times.tooFew).toStrictEqual([]);
     });
@@ -116,7 +184,7 @@ describe('the recommendation for a day (unit: one test per rule)', () => {
       expect(zones.map((zone) => [zone.name, zone.quality, zone.record.trips])).toStrictEqual([
         ['Forest Hills', 'neighborhood', 7],
         ['Brooklyn', 'borough-wide', 7],
-        ['Astoria', 'neighborhood', 11],
+        ['Astoria', 'neighborhood', 15],
       ]);
       expect(zones.map((zone) => Math.round(zone.record.perHrOnTripCents ?? 0))).toStrictEqual([
         3000, 2800, 2400,
@@ -125,37 +193,45 @@ describe('the recommendation for a day (unit: one test per rule)', () => {
   });
 
   describe('rain', () => {
-    it('gives the record its rain line as a fact: trips in rain and dry, with the days the rain rests on', () => {
+    it('gives the record its rain line as a fact: trips in rain and dry, each with its days', () => {
       const { rain } = recommendationOf(db, A_SATURDAY);
 
       expect(rain).toStrictEqual({
-        rain: { trips: 11, days: 2, rateCents: 2711 },
-        dry: { trips: 26, rateCents: 2377 },
+        kind: 'figures',
+        rain: { trips: 19, days: 4, rateCents: 2523 },
+        dry: { trips: 22, days: 5, rateCents: 2482 },
       });
     });
 
-    it('has no rain line for a record with no weather', () => {
-      const dry = openRecordDb({ hasWeather: false });
+    it('tells a record with no weather stored from one where it never rained on a trip', () => {
+      const bare = openRecordDb({ hasWeather: false });
+      const sunny = openRecordDb({ rainDays: [] });
       try {
-        expect(recommendationOf(dry, A_SATURDAY).rain).toBeNull();
+        expect(recommendationOf(bare, A_SATURDAY).rain).toStrictEqual({ kind: 'no weather' });
+        expect(recommendationOf(sunny, A_SATURDAY).rain).toStrictEqual({
+          kind: 'figures',
+          rain: { trips: 0, days: 0, rateCents: null },
+          dry: { trips: RECORD_TRIPS, days: 9, rateCents: 2504 },
+        });
       } finally {
-        dry.close();
+        bare.close();
+        sunny.close();
       }
     });
   });
 
   describe('the record it rests on', () => {
-    it('says how much record there is and how old it is on the day asked about, in whole weeks', () => {
+    it('says how much record there is and how many days it stops before the day asked about', () => {
       expect(recommendationOf(db, A_SATURDAY).record).toStrictEqual({
         days: RECORD_DAYS,
         trips: RECORD_TRIPS,
         firstDay: RECORD_FIRST_DAY,
         lastDay: RECORD_LAST_DAY,
-        ageWeeks: 1,
+        ageDays: 7,
       });
-      expect(recommendationOf(db, '2026-05-30').record.ageWeeks).toBe(7);
+      expect(recommendationOf(db, '2026-05-30').record.ageDays).toBe(49);
       // A day inside the record is not ahead of it.
-      expect(recommendationOf(db, '2026-03-21').record.ageWeeks).toBe(0);
+      expect(recommendationOf(db, '2026-03-21').record.ageDays).toBe(0);
     });
 
     it('refuses a store with nothing landed, and a day that is not a date', () => {

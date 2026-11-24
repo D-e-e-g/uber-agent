@@ -1,5 +1,7 @@
 import { measureExpressionOf } from '../agent/meaning.js';
-import type { QueryDb } from '../agent/queryDb.js';
+import type { QueryDb, QueryRow } from '../agent/queryDb.js';
+import { weekdayOf } from '../pipeline/assemble.js';
+import { ISO_DATE_PATTERN } from '../schemas.js';
 import { allRowsOf, numberOf, rowOf, textOf, wholeOf } from '../summary/read.js';
 import { rankingOf, MIN_RANKED, type RankedGroup } from '../summary/rankings.js';
 import { weekStartsOf } from '../summary/weekFacts.js';
@@ -23,10 +25,7 @@ import { timesOfDayOf, type TimesOfDay } from './timesOfDay.js';
 /** How many zones are named. */
 export const MAX_ZONES = 3;
 
-const DAYS_OF_WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
-const DAYS_PER_WEEK = 7;
 const MS_PER_DAY = 86_400_000;
-const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 export interface RecordSpan {
   /** Worked days with online time. */
@@ -34,16 +33,30 @@ export interface RecordSpan {
   readonly trips: number;
   readonly firstDay: string;
   readonly lastDay: string;
-  /** Whole weeks from the last day on record to the day asked about; 0
-   * when that day is not ahead of the record. */
-  readonly ageWeeks: number;
+  /** Days from the last day on record to the day asked about; 0 when
+   * that day is not ahead of the record. */
+  readonly ageDays: number;
 }
 
-export interface RainFigures {
-  /** Trips whose wettest hour was rain, and the days they fell on. */
-  readonly rain: { readonly trips: number; readonly days: number; readonly rateCents: number };
-  readonly dry: { readonly trips: number; readonly rateCents: number };
+/** Trips of one rain class, the days they fell on, and what they paid
+ * for each hour on a trip (null with no trip). */
+export interface RainClassFigures {
+  readonly trips: number;
+  readonly days: number;
+  readonly rateCents: number | null;
 }
+
+/** What the record holds about rain: nothing when no weather is stored
+ * for any trip, else the trips whose wettest hour was rain against the
+ * dry ones. Drizzle is left out: it is the weather model's own and often
+ * measured dry (prompts.ts). */
+export type RainFigures =
+  | { readonly kind: 'no weather' }
+  | {
+      readonly kind: 'figures';
+      readonly rain: RainClassFigures;
+      readonly dry: RainClassFigures;
+    };
 
 export interface Recommendation {
   /** The day asked about, YYYY-MM-DD. */
@@ -53,9 +66,7 @@ export interface Recommendation {
   readonly times: TimesOfDay;
   /** The first zones of the record's ranking; empty when it has none. */
   readonly zones: readonly RankedGroup[];
-  /** Null when the record holds no trip in rain or none dry (no weather
-   * stored, or it never rained on a trip). */
-  readonly rain: RainFigures | null;
+  readonly rain: RainFigures;
 }
 
 /** A store with no worked day: nothing to recommend from. */
@@ -69,10 +80,8 @@ export class NoRecordError extends Error {
 /** The date as UTC midnight; anything that is not a calendar date is
  * refused by name. */
 function epochOf(date: string): number {
-  const match = ISO_DATE_PATTERN.exec(date);
-  const [year, month, day] = (match ?? []).slice(1).map(Number);
-  const epoch = Date.UTC(year ?? 0, (month ?? 1) - 1, day ?? 1);
-  if (match === null || new Date(epoch).toISOString().slice(0, date.length) !== date) {
+  const epoch = ISO_DATE_PATTERN.test(date) ? Date.parse(`${date}T00:00:00Z`) : Number.NaN;
+  if (Number.isNaN(epoch) || new Date(epoch).toISOString().slice(0, date.length) !== date) {
     throw new Error(`not a date: ${JSON.stringify(date)}`);
   }
   return epoch;
@@ -88,13 +97,13 @@ function recordSpanOf(db: QueryDb, forDate: string): RecordSpan {
   if (firstDay === null || lastDay === null) {
     throw new NoRecordError();
   }
-  const ahead = Math.floor((epochOf(forDate) - epochOf(lastDay)) / MS_PER_DAY / DAYS_PER_WEEK);
+  const ahead = Math.round((epochOf(forDate) - epochOf(lastDay)) / MS_PER_DAY);
   return {
     days: wholeOf(days, 'days'),
     trips: wholeOf(rowOf(db, 'SELECT COUNT(*) AS trips FROM trips'), 'trips'),
     firstDay,
     lastDay,
-    ageWeeks: Math.max(0, ahead),
+    ageDays: Math.max(0, ahead),
   };
 }
 
@@ -107,29 +116,28 @@ function zonesOf(db: QueryDb): readonly RankedGroup[] {
   return ranked.length < MIN_RANKED ? [] : ranked.slice(0, MAX_ZONES);
 }
 
-function rainOf(db: QueryDb): RainFigures | null {
+function rainClassOf(rows: readonly QueryRow[], rainClass: string): RainClassFigures {
+  const row = rows.find((candidate) => textOf(candidate, 'rain_class') === rainClass);
+  const rate = row === undefined ? null : numberOf(row, 'rate');
+  return {
+    trips: row === undefined ? 0 : wholeOf(row, 'n'),
+    days: row === undefined ? 0 : wholeOf(row, 'n_days'),
+    rateCents: rate === null ? null : Math.round(rate),
+  };
+}
+
+function rainOf(db: QueryDb): RainFigures {
   const rows = allRowsOf(
     db,
-    `SELECT rain_class, COUNT(*) AS n, COUNT(DISTINCT earnings_date) AS n_days, ${measureExpressionOf('per_hr_on_trip')} AS rate FROM trips WHERE rain_class IN ('rain', 'dry') GROUP BY rain_class ORDER BY rain_class`,
+    `SELECT rain_class, COUNT(*) AS n, COUNT(DISTINCT earnings_date) AS n_days, ${measureExpressionOf('per_hr_on_trip')} AS rate FROM trips WHERE rain_class IS NOT NULL GROUP BY rain_class ORDER BY rain_class`,
   );
-  const figuresOf = (
-    rainClass: string,
-  ): { trips: number; days: number; rateCents: number } | null => {
-    const row = rows.find((candidate) => textOf(candidate, 'rain_class') === rainClass);
-    const rate = row === undefined ? null : numberOf(row, 'rate');
-    return row === undefined || rate === null
-      ? null
-      : { trips: wholeOf(row, 'n'), days: wholeOf(row, 'n_days'), rateCents: Math.round(rate) };
-  };
-  const rain = figuresOf('rain');
-  const dry = figuresOf('dry');
-  if (rain === null || dry === null) return null;
-  return { rain, dry: { trips: dry.trips, rateCents: dry.rateCents } };
+  if (rows.length === 0) return { kind: 'no weather' };
+  return { kind: 'figures', rain: rainClassOf(rows, 'rain'), dry: rainClassOf(rows, 'dry') };
 }
 
 export function recommendationOf(db: QueryDb, forDate: string): Recommendation {
-  const dayOfWeek = DAYS_OF_WEEK[new Date(epochOf(forDate)).getUTCDay()] ?? 'Mon';
   const record = recordSpanOf(db, forDate);
+  const dayOfWeek = weekdayOf(forDate);
   const day = dayStandingOf(db, dayOfWeek);
   return {
     forDate,

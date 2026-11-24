@@ -120,15 +120,17 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
     added is said beside.
   - **When**: the times of day you drive now, by pay for each hour on a
     trip over that day of the week (over every day when the day of the
-    week has too few days), with the wait after a trip that half the waits
-    stay under. "Now" is more than 5 trips in the last 4 worked weeks on
-    record; the other times are said in one line. No time is named as the
-    pick: the record is too short to check one yet.
+    week has too few days). Beside a time, the wait after a trip that half
+    its waits stay under, with how many waits that is, and nothing on 5
+    waits or fewer. "Now" is more than 5 trips in the last 4 worked weeks
+    on record; the other times are left out and said in one line, with the
+    trips they did have in those weeks. No time is named as the pick: the
+    record is too short to check one yet.
   - **Where orders went**: the first three zones of the record's ranking
     (dropoff zones). Where you were waiting when an offer came is not on
     record, so nothing says where to wait.
-  - **Rain**: what trips in rain paid against dry, as a fact. There is no
-    forecast.
+  - **Rain**: what trips in rain paid against dry, as a fact, when each
+    rests on more than 5 trips and more than 3 days. There is no forecast.
   - **How sure**: how much record there is and how old it is on that day.
 - `weekly-summary`: one week's numbers report, the latest stored week when none is
   named, computed by code from the read model the chat queries (no model

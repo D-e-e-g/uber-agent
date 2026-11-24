@@ -32,14 +32,16 @@ export interface DayStanding {
   /** Cents for each hour online without promotions; null when the day is
    * not rated. */
   readonly rateCents: number | null;
-  /** Its place among the rated days, 1 the best; null when not rated. */
+  /** Its place among the rated days, 1 the best, days with the same rate
+   * sharing a place; null when not rated. */
   readonly place: number | null;
   /** How many days of the week are rated. */
   readonly ratedDays: number;
   /** Null when the day is not rated or had no promotions. */
   readonly promotions: DayPromotions | null;
-  /** Every worked day, for the day to be held against. */
-  readonly allDays: { readonly days: number; readonly rateCents: number | null };
+  /** Cents for each hour online without promotions over every worked
+   * day, for the day to be held against. */
+  readonly allDaysRateCents: number | null;
 }
 
 const RATE_SQL = `${measureExpressionOf('per_hr_online_no_promo')} AS rate, ${measureExpressionOf('per_hr_online')} AS rate_with, SUM(promotions_cents) AS promotions, SUM(total_cents) AS total, COUNT(*) AS n_days`;
@@ -67,15 +69,17 @@ export function dayStandingOf(db: QueryDb, dayOfWeek: string): DayStanding {
   );
   const all = rowOf(db, `SELECT ${RATE_SQL} FROM day_rates`);
   const row = rows.find((candidate) => textOf(candidate, 'day_of_week') === dayOfWeek);
-  const place = row === undefined ? -1 : rated.indexOf(row);
-  const isRated = row !== undefined && place !== -1;
+  const isRated = row !== undefined && rated.includes(row);
+  const rateCents = isRated ? roundedOf(row, 'rate') : null;
+  // The place is read from the cents he is shown, so a tie is a tie.
+  const ahead = rated.filter((other) => (roundedOf(other, 'rate') ?? 0) > (rateCents ?? 0));
   return {
     dayOfWeek,
     days: row === undefined ? 0 : wholeOf(row, 'n_days'),
-    rateCents: isRated ? roundedOf(row, 'rate') : null,
-    place: isRated ? place + 1 : null,
+    rateCents,
+    place: rateCents === null ? null : ahead.length + 1,
     ratedDays: rated.length,
     promotions: isRated ? promotionsOf(row) : null,
-    allDays: { days: wholeOf(all, 'n_days'), rateCents: roundedOf(all, 'rate') },
+    allDaysRateCents: roundedOf(all, 'rate'),
   };
 }

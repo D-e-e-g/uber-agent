@@ -24,7 +24,7 @@ describe('recommend over a store on disk', () => {
     });
 
     expect(report.split('\n').slice(0, 4)).toStrictEqual([
-      'Going out Saturday 2026-04-18? Your record stops 2026-04-11, 1 week before.',
+      'Going out Saturday 2026-04-18? Your record stops 2026-04-11, 7 days before.',
       '',
       'THE DAY',
       '  $22.00 for each hour online on Saturdays, over 4 days. All days: $20.00.',
@@ -42,7 +42,7 @@ describe('recommend over a store on disk', () => {
     });
 
     expect(report.split('\n')[0]).toBe(
-      'Going out Friday 2026-04-17? Your record runs to 2026-04-11.',
+      'Going out Friday 2026-04-17? Your record stops 2026-04-11, 6 days before.',
     );
   });
 

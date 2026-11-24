@@ -13,14 +13,15 @@ import { TREND_WEEKS, weekStartsOf } from '../summary/weekFacts.js';
 // - driven now (his addition of 2026-11-23: "i work mornings evry day now
 //   and no more nights"): a time of day with more than the thin limit of
 //   trips in the last TREND_WEEKS worked weeks on record. Only those are
-//   ranked; the others are set apart, however well they paid, and said in
-//   one line.
+//   ranked; the others are left out, however well they paid, and said in
+//   one line with the trips they did have in those weeks.
 // - too few: a time he drives now with too few trips in the scope to rate.
 // - no pick (his call 7): the ranking is printed, no time is named as the
 //   one to take. Checking a pick against later weeks comes when the record
 //   has the weeks for it.
 // - the wait beside a time is the median of the waits view (waitRule.ts):
-//   a few long waits drag an average.
+//   a few long waits drag an average. It is said with its count, and not
+//   at all when the waits are too few (meaning.ts: the waits' limits).
 
 export type TimesScope = 'day of week' | 'all days';
 
@@ -28,6 +29,8 @@ export interface TimeFigures {
   /** The band's name (meaning.ts). */
   readonly name: string;
   readonly trips: number;
+  /** Its trips in the last worked weeks, over every day. */
+  readonly recentTrips: number;
   /** Cents for each hour on a trip; null with no time on a trip. */
   readonly rateCents: number | null;
   /** The waits after a trip that started in the band. */
@@ -42,8 +45,9 @@ export interface TimesOfDay {
   readonly ranked: readonly TimeFigures[];
   /** Driven now, too few trips in the scope to rate. */
   readonly tooFew: readonly TimeFigures[];
-  /** Not driven in the last worked weeks, with a trip in the scope. */
-  readonly notDriven: readonly TimeFigures[];
+  /** Too few trips in the last worked weeks to count as driven now, with
+   * a trip in the scope; in the order of the day. */
+  readonly leftOut: readonly TimeFigures[];
   /** How many worked weeks "now" reads. */
   readonly recentWeeks: number;
 }
@@ -68,7 +72,11 @@ function waitsByBand(db: QueryDb, where: string): ReadonlyMap<string, readonly n
 }
 
 /** The bands of the scope with a trip, best rate first. */
-function figuresIn(db: QueryDb, where: string): readonly TimeFigures[] {
+function figuresIn(
+  db: QueryDb,
+  where: string,
+  recent: ReadonlyMap<string, number>,
+): readonly TimeFigures[] {
   const waits = waitsByBand(db, where);
   return allRowsOf(
     db,
@@ -80,6 +88,7 @@ function figuresIn(db: QueryDb, where: string): readonly TimeFigures[] {
     return {
       name,
       trips: wholeOf(row, 'n'),
+      recentTrips: recent.get(name) ?? 0,
       rateCents: rate === null ? null : Math.round(rate),
       waits: bandWaits.length,
       medianWaitMin: medianOf(bandWaits),
@@ -87,19 +96,18 @@ function figuresIn(db: QueryDb, where: string): readonly TimeFigures[] {
   });
 }
 
-/** The bands he drives now: thick over the last worked weeks on record. */
-function drivenNow(db: QueryDb, recentWeekStarts: readonly string[]): ReadonlySet<string> {
+/** Each band's trips in the last worked weeks on record, over every day. */
+function recentTripsOf(
+  db: QueryDb,
+  recentWeekStarts: readonly string[],
+): ReadonlyMap<string, number> {
   const [from] = recentWeekStarts;
-  if (from === undefined) return new Set();
+  if (from === undefined) return new Map();
   const rows = allRowsOf(
     db,
     `SELECT time_of_day AS name, COUNT(*) AS n FROM trips WHERE earnings_date >= ${dateLiteral(from)} GROUP BY time_of_day ORDER BY name`,
   );
-  return new Set(
-    rows
-      .filter((row) => !isThinCount(wholeOf(row, 'n'), 'runs'))
-      .map((row) => textOf(row, 'name') ?? ''),
-  );
+  return new Map(rows.map((row) => [textOf(row, 'name') ?? '', wholeOf(row, 'n')]));
 }
 
 const DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -111,18 +119,22 @@ export function timesOfDayOf(db: QueryDb, dayOfWeek: string | null): TimesOfDay 
     throw new Error(`not a day of the week: ${JSON.stringify(dayOfWeek)}`);
   }
   const recentWeekStarts = weekStartsOf(db).slice(-TREND_WEEKS);
-  const driven = drivenNow(db, recentWeekStarts);
-  const figures = figuresIn(db, dayOfWeek === null ? '1 = 1' : `day_of_week = '${dayOfWeek}'`);
-  const isKnown = (time: TimeFigures): boolean =>
-    TIME_OF_DAY_BANDS.some((band) => band.name === time.name);
-  const now = figures.filter((time) => isKnown(time) && driven.has(time.name));
+  const figures = figuresIn(
+    db,
+    dayOfWeek === null ? '1 = 1' : `day_of_week = '${dayOfWeek}'`,
+    recentTripsOf(db, recentWeekStarts),
+  );
+  const isDrivenNow = (time: TimeFigures): boolean => !isThinCount(time.recentTrips, 'runs');
   const isThick = (time: TimeFigures): boolean =>
     !isThinCount(time.trips, 'runs') && time.rateCents !== null;
+  const now = figures.filter(isDrivenNow);
   return {
     scope: dayOfWeek === null ? 'all days' : 'day of week',
     ranked: now.filter(isThick),
     tooFew: now.filter((time) => !isThick(time)),
-    notDriven: figures.filter((time) => isKnown(time) && !driven.has(time.name)),
+    leftOut: TIME_OF_DAY_BANDS.flatMap((band) =>
+      figures.filter((time) => time.name === band.name && !isDrivenNow(time)),
+    ),
     recentWeeks: recentWeekStarts.length,
   };
 }

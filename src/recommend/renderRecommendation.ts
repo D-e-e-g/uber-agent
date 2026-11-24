@@ -1,7 +1,12 @@
 import { THIN_LIMITS, isThinCount } from '../agent/sampleSize.js';
 import { counted, groupNameOf, money, ordinal } from '../summary/words.js';
 import type { DayStanding } from './dayStanding.js';
-import type { RainFigures, Recommendation, RecordSpan } from './recommendation.js';
+import type {
+  RainClassFigures,
+  RainFigures,
+  Recommendation,
+  RecordSpan,
+} from './recommendation.js';
 import type { TimeFigures, TimesOfDay } from './timesOfDay.js';
 
 // The recommendation as he reads it (M7): short plain sentences, his own
@@ -20,22 +25,33 @@ const DAY_NAMES: Readonly<Record<string, string>> = {
   Sun: 'Sunday',
 };
 const RATE_WORDS = 'an hour on a trip';
+const DAYS_PER_WEEK = 7;
+/** Under this many days the age of the record is said in days. */
+const WEEKS_FROM_DAYS = 14;
 
 const dayNameOf = (dayOfWeek: string): string => DAY_NAMES[dayOfWeek] ?? dayOfWeek;
 const rateOf = (cents: number | null): string => (cents === null ? 'no rate' : money(cents));
 const bandNameOf = (time: TimeFigures): string => groupNameOf({ name: time.name, quality: null });
 
+/** How far the record stops before the day asked about: days at first,
+ * whole weeks from two weeks on. */
+function ageWordsOf(ageDays: number): string {
+  return ageDays < WEEKS_FROM_DAYS
+    ? counted(ageDays, 'day')
+    : counted(Math.floor(ageDays / DAYS_PER_WEEK), 'week');
+}
+
 function headingOf(forDate: string, dayName: string, record: RecordSpan): string {
   const age =
-    record.ageWeeks === 0
+    record.ageDays === 0
       ? `Your record runs to ${record.lastDay}.`
-      : `Your record stops ${record.lastDay}, ${counted(record.ageWeeks, 'week')} before.`;
+      : `Your record stops ${record.lastDay}, ${ageWordsOf(record.ageDays)} before.`;
   return `Going out ${dayName} ${forDate}? ${age}`;
 }
 
 function dayLines(day: DayStanding): string[] {
   const dayName = dayNameOf(day.dayOfWeek);
-  const allDays = rateOf(day.allDays.rateCents);
+  const allDays = rateOf(day.allDaysRateCents);
   if (day.rateCents === null || day.place === null) {
     const has =
       day.days === 0
@@ -49,32 +65,42 @@ function dayLines(day: DayStanding): string[] {
       : `Promotions are left out. With them: ${money(day.promotions.rateWithCents)}. They were ${String(day.promotions.percent)}% of ${dayName} pay.`;
   return [
     `${money(day.rateCents)} for each hour online on ${dayName}s, over ${counted(day.days, 'day')}. All days: ${allDays}.`,
-    `${dayName} is ${ordinal(day.place)} of the ${String(day.ratedDays)} days of the week with enough days to rate.`,
+    day.ratedDays === 1
+      ? `${dayName} is the only day of the week with enough days to rate.`
+      : `${dayName} is ${ordinal(day.place)} of the ${String(day.ratedDays)} days of the week with enough days to rate.`,
     promotions,
   ];
 }
 
-function figuresOf(time: TimeFigures): string {
-  return `${bandNameOf(time)}, ${rateOf(time.rateCents)} ${RATE_WORDS}, ${counted(time.trips, 'trip')}`;
-}
-
-/** The middle wait after a trip, in his words; nothing with no wait to
- * read. */
-function waitWordsOf(medianWaitMin: number | null): string {
-  if (medianWaitMin === null) return '';
-  const minutes = Math.round(medianWaitMin);
-  return minutes === 0
-    ? ' No wait after a trip half the time.'
-    : ` Wait after a trip: ${counted(minutes, 'minute')} or less half the time.`;
+/** The middle wait after a trip, with the waits it is read from; nothing
+ * when they are too few to say. */
+function waitWordsOf(time: TimeFigures): string {
+  if (time.medianWaitMin === null || isThinCount(time.waits, 'runs')) return '';
+  const minutes = Math.round(time.medianWaitMin);
+  const half = minutes === 0 ? 'no wait at all' : `${counted(minutes, 'minute')} or less`;
+  return ` Of ${String(time.waits)} waits after a trip, half were ${half}.`;
 }
 
 function rankedLine(time: TimeFigures, index: number): string {
-  const wait = waitWordsOf(time.medianWaitMin);
-  return `${String(index + 1)}. ${bandNameOf(time)}: ${rateOf(time.rateCents)} ${RATE_WORDS}, ${counted(time.trips, 'trip')}.${wait}`;
+  return `${String(index + 1)}. ${bandNameOf(time)}: ${rateOf(time.rateCents)} ${RATE_WORDS}, ${counted(time.trips, 'trip')}.${waitWordsOf(time)}`;
 }
 
-function recentWordsOf(weeks: number): string {
-  return weeks === 1 ? 'your last week' : `your last ${String(weeks)} weeks`;
+/** A time left out of the ranking: its figures in the scope (no rate on
+ * too few trips), and the trips it did have in the last weeks. */
+function leftOutWords(time: TimeFigures, those: string): string {
+  const rate = isThinCount(time.trips, 'runs') ? '' : `${rateOf(time.rateCents)} ${RATE_WORDS}, `;
+  const recent = time.recentTrips === 0 ? 'none' : String(time.recentTrips);
+  return `${bandNameOf(time)}, ${rate}${counted(time.trips, 'trip')}, ${recent} in ${those}`;
+}
+
+function leftOutLine(times: TimesOfDay): string[] {
+  if (times.leftOut.length === 0) return [];
+  const isOneWeek = times.recentWeeks === 1;
+  const span = isOneWeek ? 'your last week' : `your last ${String(times.recentWeeks)} weeks`;
+  const those = isOneWeek ? 'that week' : 'those weeks';
+  return [
+    `Left out, ${String(THIN_LIMITS.runs)} trips or fewer in ${span}: ${times.leftOut.map((time) => leftOutWords(time, those)).join('; ')}.`,
+  ];
 }
 
 function timeLines(times: TimesOfDay, day: DayStanding): string[] {
@@ -90,11 +116,7 @@ function timeLines(times: TimesOfDay, day: DayStanding): string[] {
     ...(tooFew.length === 0
       ? []
       : [`Too few ${isOneDay ? `${dayName} ` : ''}trips to rate: ${tooFew.join('; ')}.`]),
-    ...(times.notDriven.length === 0
-      ? []
-      : [
-          `Not driven in ${recentWordsOf(times.recentWeeks)}: ${times.notDriven.map(figuresOf).join('; ')}.`,
-        ]),
+    ...leftOutLine(times),
     'No time is picked for you yet. Your record is too short to check a pick.',
   ];
 }
@@ -114,15 +136,33 @@ function zoneLines({ zones }: Recommendation): string[] {
   ];
 }
 
-function rainLines(rain: RainFigures | null): string[] {
+/** Whether trips of a rain class are enough to rate: more than the thin
+ * limit of trips, on more than the thin limit of days. */
+function isRated(figures: RainClassFigures): boolean {
+  return (
+    figures.rateCents !== null &&
+    !isThinCount(figures.trips, 'runs') &&
+    !isThinCount(figures.days, 'days')
+  );
+}
+
+function rainLines(rain: RainFigures): string[] {
   const forecast = 'No forecast here. Check yours.';
-  if (rain === null) return ['No trips in rain on your record to compare.', forecast];
-  const on = `${counted(rain.rain.trips, 'trip')} on ${counted(rain.rain.days, 'day')}`;
-  if (isThinCount(rain.rain.trips, 'runs')) {
-    return [`${on} in rain on your record. That is too few to rate.`, forecast];
+  if (rain.kind === 'no weather') {
+    return ['No weather on your record. Run fetch-weather to add it.', forecast];
+  }
+  const { rain: wet, dry } = rain;
+  if (wet.trips === 0) return ['No trip in rain on your record.', forecast];
+  const on = (figures: RainClassFigures): string =>
+    `${counted(figures.trips, 'trip')} on ${counted(figures.days, 'day')}`;
+  if (!isRated(wet) || !isRated(dry)) {
+    return [
+      `${on(wet)} in rain and ${on(dry)} dry on your record. That is too few to compare.`,
+      forecast,
+    ];
   }
   return [
-    `${money(rain.rain.rateCents)} ${RATE_WORDS} in rain, ${on}. Dry: ${money(rain.dry.rateCents)}, ${counted(rain.dry.trips, 'trip')}.`,
+    `${rateOf(wet.rateCents)} ${RATE_WORDS} in rain, ${on(wet)}. Dry: ${rateOf(dry.rateCents)}, ${on(dry)}.`,
     forecast,
   ];
 }
@@ -130,10 +170,10 @@ function rainLines(rain: RainFigures | null): string[] {
 function sureLines(record: RecordSpan): string[] {
   return [
     `Your record is ${counted(record.days, 'day')} and ${counted(record.trips, 'trip')}, ${record.firstDay} to ${record.lastDay}.`,
-    ...(record.ageWeeks === 0
+    ...(record.ageDays === 0
       ? []
       : [
-          `It stops ${counted(record.ageWeeks, 'week')} before this day. Land the weeks since to keep this current.`,
+          `It stops ${ageWordsOf(record.ageDays)} before this day. Land the weeks since to keep this current.`,
         ]),
     'Not on record: online time by hour, where you waited, offers you declined.',
   ];

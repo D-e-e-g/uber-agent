@@ -23,9 +23,11 @@ describe('recommend, as a subprocess', () => {
     expect(first.stderr).toBe('');
     expect(first.code).toBe(0);
     expect(first.stdout).toBe(again.stdout);
-    expect(first.stdout).toContain(
+    // The whole page but its last line: a line the record does not carry
+    // out would show here (code review of 2026-11-23).
+    expect(first.stdout.trimEnd()).toBe(
       [
-        'Going out Saturday 2026-06-20? Your record stops 2026-06-07, 1 week before.',
+        'Going out Saturday 2026-06-20? Your record stops 2026-06-07, 13 days before.',
         '',
         'THE DAY',
         '  1 Saturday on your record. That is too few to rate (more than 3 are needed).',
@@ -33,11 +35,23 @@ describe('recommend, as a subprocess', () => {
         '',
         'WHEN',
         '  The times of day you drive now, over every day (too few Saturdays to split):',
-        '  1. dinner (17-20): $33.56 an hour on a trip, 15 trips.',
+        '  1. dinner (17-20): $33.56 an hour on a trip, 15 trips. Of 14 waits after a trip, half were 1 minute or less.',
+        '  2. late (21-3): $29.96 an hour on a trip, 25 trips. Of 19 waits after a trip, half were 1 minute or less.',
+        '  Left out, 5 trips or fewer in your last week: morning (4-10), 2 trips, 2 in that week; lunch (11-13), 2 trips, 2 in that week; afternoon (14-16), 4 trips, 4 in that week.',
+        '  No time is picked for you yet. Your record is too short to check a pick.',
+        '',
+        'WHERE ORDERS WENT',
+        '  No zone ranking yet: it takes two zones with more than 5 trips.',
+        '',
+        'RAIN',
+        '  4 trips on 1 day in rain and 37 trips on 5 days dry on your record. That is too few to compare.',
+        '  No forecast here. Check yours.',
+        '',
+        'HOW SURE',
+        '  Your record is 6 days and 48 trips, 2026-06-02 to 2026-06-07.',
+        '  It stops 13 days before this day. Land the weeks since to keep this current.',
+        '  Not on record: online time by hour, where you waited, offers you declined.',
       ].join('\n'),
-    );
-    expect(first.stdout).toContain(
-      '  No time is picked for you yet. Your record is too short to check a pick.',
     );
   });
 
