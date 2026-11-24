@@ -31,7 +31,7 @@ import { formatCentsToDisplayDollars } from './money.js';
 import { describeStoreTarget, loadDataStore, mergeDataset, saveDataStore } from './store/csv.js';
 import { parseWholeNumber } from './store/csvFormat.js';
 import { extractAndShow, showCache } from './viewer.js';
-import { describeZodIssues } from './schemas.js';
+import { describeZodIssues, ISO_DATE_PATTERN } from './schemas.js';
 import { DayMinutesRowSchema } from './store/minutes.js';
 import { fetchWeather, type WeatherDateRange } from './weather/fetchWeather.js';
 import { createBridgeRunner, createEarningsRpc, readPageUrl } from './web/bridge.js';
@@ -40,6 +40,8 @@ import { ingestWeb } from './web/ingestWeb.js';
 import { errorMessageOf } from './errors.js';
 import { weeklyBriefCommand } from './summary/briefCommand.js';
 import { weeklySummaryCommand } from './summary/summaryCommand.js';
+import { KNOWN_COMMANDS, USAGE, type KnownCommand } from './cliUsage.js';
+import { recommendCommand } from './recommend/recommendCommand.js';
 import { setDayMinutes } from './web/setDayMinutes.js';
 
 // Command-line surface: argument parsing and dispatch.
@@ -157,42 +159,6 @@ export async function ingest(options: IngestOptions): Promise<IngestResult> {
   };
 }
 
-const USAGE = [
-  'usage: node dist/cli.js capture-week --week <YYYY-MM-DD, a Monday> [--out <dir>]   (attaches to your signed-in Chrome)',
-  '       node dist/cli.js set-day-minutes <YYYY-MM-DD> <online-min> <active-min> [--data <data-dir>]',
-  '       node dist/cli.js ingest-web <captures-web/week-dir> [--data <data-dir>]',
-  "       node dist/cli.js weekly-brief [--week <YYYY-MM-DD, a Monday>] [--data <data-dir>]   (one week's summary in plain English, the latest stored week when none is named; ingest-web prints it for the week it lands; with no model key it prints the numbers report and says why)",
-  "       node dist/cli.js weekly-summary [--week <YYYY-MM-DD, a Monday>] [--data <data-dir>]   (one week's numbers report, keyless)",
-  '       node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]',
-  '       node dist/cli.js chat [--data <data-dir>]...   (default: ./data; type why after an answer, exit to quit)',
-  '       node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>] [--set capability|meaning] [--question <n>]...   (same --data default as chat; --set picks the question set, capability by default; --question runs only those questions of it)',
-  '       node dist/cli.js pin-references [--data <data-dir>] [--set capability|meaning]   (writes <data-dir>/references.json, or references-meaning.json for the meaning set: the reference pins derived from that data)',
-  '       node dist/cli.js tally-verdicts <transcript.md> <verdicts.json>   (writes his verdicts into the transcript and prints how often the checks agreed with him)',
-  '     fallback path (screenshots):',
-  '       node dist/cli.js ingest <captures-dir> [--data <data-dir>] [--cache <cache-dir>]',
-  '       node dist/cli.js extract <image-or-folder>... [--cache <cache-dir>]',
-  '       node dist/cli.js show-cache [captures-dir] [--cache <cache-dir>]',
-  '       node dist/cli.js eval-golden [captures-dir] [--data <data-dir>] [--cache <cache-dir>] [--cache-only]',
-].join('\n');
-
-const KNOWN_COMMANDS = [
-  'ingest',
-  'eval-golden',
-  'show-cache',
-  'extract',
-  'fetch-weather',
-  'set-day-minutes',
-  'capture-week',
-  'ingest-web',
-  'weekly-summary',
-  'weekly-brief',
-  'chat',
-  'eval-capability',
-  'pin-references',
-  'tally-verdicts',
-] as const;
-type KnownCommand = (typeof KNOWN_COMMANDS)[number];
-
 function isKnownCommand(value: string | undefined): value is KnownCommand {
   return KNOWN_COMMANDS.some((known) => known === value);
 }
@@ -215,6 +181,7 @@ export type ParsedArgs =
   | { command: 'ingest-web'; capturesDir: string; dataDir: string }
   | { command: 'weekly-summary'; dataDir: DataDirArg; weekStart: string | null }
   | { command: 'weekly-brief'; dataDir: DataDirArg; weekStart: string | null }
+  | { command: 'recommend'; dataDir: DataDirArg; forDate: string | null }
   | {
       command: 'set-day-minutes';
       dataDir: string;
@@ -518,6 +485,21 @@ function parseWeeklySummaryArgs(
   };
 }
 
+/** recommend takes at most one --for (a date) and one --data. */
+function parseRecommendArgs(rest: readonly string[]): ParsedArgs {
+  const pairs = pairsOf(rest, ['--for', '--data']);
+  const dates = pairs.get('--for') ?? [];
+  const dataDirs = pairs.get('--data') ?? [];
+  if (dates.length > 1 || dataDirs.length > 1) throw new Error(USAGE);
+  const [forDate = null] = dates;
+  const [dataDir] = dataDirsOf(dataDirs);
+  if (dataDir === undefined) throw new Error(USAGE);
+  if (forDate !== null && !ISO_DATE_PATTERN.test(forDate)) {
+    throw new Error(`--for ${forDate}: expected a date, YYYY-MM-DD`);
+  }
+  return { command: 'recommend', dataDir, forDate };
+}
+
 /** ingest-web takes one captured week dir and --data. */
 function parseIngestWebArgs(scanned: ScannedFlags): ParsedArgs {
   const { positional, dataDirFlag, cacheDirFlag, fromFlag, toFlag, cacheOnly } = scanned;
@@ -542,6 +524,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   if (command === 'weekly-summary' || command === 'weekly-brief') {
     return parseWeeklySummaryArgs(command, rest);
   }
+  if (command === 'recommend') return parseRecommendArgs(rest);
   if (command === 'pin-references') return parsePinReferencesArgs(rest);
   if (command === 'tally-verdicts') return parseTallyVerdictsArgs(rest);
   const scanned = scanFlags(rest);
@@ -692,6 +675,11 @@ async function main(argv: readonly string[]): Promise<number> {
     }
     if (args.command === 'weekly-summary') {
       const result = await weeklySummaryCommand(args);
+      console.log(result.report);
+      return 0;
+    }
+    if (args.command === 'recommend') {
+      const result = await recommendCommand(args);
       console.log(result.report);
       return 0;
     }
