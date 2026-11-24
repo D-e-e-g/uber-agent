@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { QueryDb } from '../../src/agent/queryDb.js';
 import {
   factSheetOf,
+  NO_ONLINE_MINUTES_NOTE,
   sheetTextOf,
   type Fact,
   type FactSheet,
@@ -70,6 +71,27 @@ describe('the fact sheet (unit: fact sheet)', () => {
     });
     expect(factOf(sheet, 'trips')).toMatchObject({ value: 9, kind: 'count' });
     expect(factOf(sheet, 'pay for each hour on a trip').value).toBe(2400);
+  });
+
+  it('a week landed with no online minutes carries no hourly online fact, says so in a note, and owes "made" its pay alone', () => {
+    const db = openFixtureDb(undefined, [FIXTURE_WEEK]);
+    try {
+      const sheet = factSheetOf(weeklySummaryOf(db, FIXTURE_WEEK));
+      const said = sheet.facts.map((fact) => fact.says);
+
+      expect(said.filter((says) => /online/.test(says))).toStrictEqual([
+        'pay for each hour online in a usual week',
+        'minutes online with no trip in a usual week',
+      ]);
+      expect(sheet.notes).toContain(NO_ONLINE_MINUTES_NOTE);
+      expect(sheet.made.map((fact) => fact.says)).toStrictEqual([
+        'pay for the week',
+        'how far pay for the week is from a usual week',
+      ]);
+      expect(sheet.standouts.every((fact) => fact.groupId !== null)).toBe(true);
+    } finally {
+      db.close();
+    }
   });
 
   it('gives every fact its own id', () => {

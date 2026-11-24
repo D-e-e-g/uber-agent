@@ -105,9 +105,17 @@ const breakdownSumsToTotal = (s: MoneyBreakdown) =>
   s.netFareCents + s.otherEarningsCents + s.tipCents === s.totalCents;
 const BREAKDOWN_MESSAGE = 'net fare + other earnings + tip must equal total';
 
-type MinuteFields = { onlineMin: number; activeMin: number };
-export const activeWithinOnline = (s: MinuteFields) => s.activeMin <= s.onlineMin;
+type MinuteFields = { onlineMin: number | null; activeMin: number | null };
+export const activeWithinOnline = (s: MinuteFields) =>
+  s.onlineMin === null || s.activeMin === null || s.activeMin <= s.onlineMin;
 export const ACTIVE_WITHIN_ONLINE_MESSAGE = 'active minutes cannot exceed online minutes';
+
+/** The minutes of a stored day or week: null when they were never captured
+ * (a week pulled from the website with no minutes typed for a day). Unknown
+ * is never 0: a rate over it is unknown too. */
+const StoredMinutesSchema = WholeMinutesSchema.nullable();
+const minutesKnownTogether = (s: MinuteFields) => (s.onlineMin === null) === (s.activeMin === null);
+const MINUTES_TOGETHER_MESSAGE = 'online and active minutes are known together or not at all';
 
 // Shared by the storage AND extraction weekly schemas: a swapped-dates misread
 // must be refused at extraction time (so it is retried, not cached as good),
@@ -164,12 +172,13 @@ export const DaySummarySchema = z
   .object({
     date: IsoDateSchema,
     dayOfWeek: z.enum(DAYS_OF_WEEK),
-    onlineMin: WholeMinutesSchema,
-    activeMin: WholeMinutesSchema,
+    onlineMin: StoredMinutesSchema,
+    activeMin: StoredMinutesSchema,
     uberTripCount: wholeCount,
     completedRuns: wholeCount,
     ...summaryMoneyFields,
   })
+  .refine(minutesKnownTogether, { message: MINUTES_TOGETHER_MESSAGE })
   .refine(activeWithinOnline, { message: ACTIVE_WITHIN_ONLINE_MESSAGE })
   .refine(breakdownSumsToTotal, { message: BREAKDOWN_MESSAGE });
 export type DaySummary = z.infer<typeof DaySummarySchema>;
@@ -179,13 +188,14 @@ export const WeekSummarySchema = z
   .object({
     weekStart: IsoDateSchema,
     weekEnd: IsoDateSchema,
-    onlineMin: WholeMinutesSchema,
-    activeMin: WholeMinutesSchema,
+    onlineMin: StoredMinutesSchema,
+    activeMin: StoredMinutesSchema,
     uberTripCount: wholeCount,
     points: wholeCount,
     ...summaryMoneyFields,
   })
   .refine(weekEndsAfterStart, { message: WEEK_ORDER_MESSAGE })
+  .refine(minutesKnownTogether, { message: MINUTES_TOGETHER_MESSAGE })
   .refine(activeWithinOnline, { message: ACTIVE_WITHIN_ONLINE_MESSAGE })
   .refine(breakdownSumsToTotal, { message: BREAKDOWN_MESSAGE });
 export type WeekSummary = z.infer<typeof WeekSummarySchema>;

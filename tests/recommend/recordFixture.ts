@@ -89,11 +89,12 @@ function dayRows(options: RecordOptions): DaySummary[] {
   return DAY_SHAPES.flatMap((shape) => {
     const payCents =
       shape.dayOfWeek === 'Fri' ? (options.fridayPayCents ?? shape.payCents) : shape.payCents;
+    const hasMinutes = (date: string): boolean => !(options.withoutMinutes ?? []).includes(date);
     return shape.dates.map((date): DaySummary => ({
       date,
       dayOfWeek: shape.dayOfWeek,
-      onlineMin: ONLINE_MIN,
-      activeMin: ACTIVE_MIN,
+      onlineMin: hasMinutes(date) ? ONLINE_MIN : null,
+      activeMin: hasMinutes(date) ? ACTIVE_MIN : null,
       uberTripCount: 0,
       completedRuns: 0,
       netFareCents: payCents,
@@ -111,12 +112,14 @@ function weekRows(days: readonly DaySummary[]): WeekSummary[] {
     if (inWeek.length === 0) return [];
     const sum = (pick: (day: DaySummary) => number): number =>
       inWeek.reduce((total, day) => total + pick(day), 0);
+    // As a week lands: its minutes are unknown when any day's are.
+    const isKnown = inWeek.every((day) => day.onlineMin !== null);
     return [
       {
         weekStart,
         weekEnd,
-        onlineMin: sum((day) => day.onlineMin),
-        activeMin: sum((day) => day.activeMin),
+        onlineMin: isKnown ? sum((day) => day.onlineMin ?? 0) : null,
+        activeMin: isKnown ? sum((day) => day.activeMin ?? 0) : null,
         uberTripCount: 0,
         points: 0,
         netFareCents: sum((day) => day.netFareCents),
@@ -230,6 +233,9 @@ export interface RecordOptions {
   readonly rainDays?: readonly string[];
   /** Worked days left out, with their trips. */
   readonly withoutDays?: readonly string[];
+  /** Worked days landed with no online or active minutes: pay and trips
+   * only. */
+  readonly withoutMinutes?: readonly string[];
   /** Trips left out, as [day, start time]. */
   readonly withoutTrips?: readonly (readonly [string, string])[];
   /** What a Friday paid; $200.00 when not given. */

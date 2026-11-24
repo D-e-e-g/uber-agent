@@ -92,8 +92,8 @@ const RUN_FIELDS: readonly FieldSpec<Run>[] = [
 
 const DAY_FIELDS: readonly FieldSpec<DaySummary>[] = [
   { field: 'day_of_week', display: (day) => day.dayOfWeek },
-  { field: 'online_min', display: (day) => String(day.onlineMin) },
-  { field: 'active_min', display: (day) => String(day.activeMin) },
+  { field: 'online_min', display: (day) => String(day.onlineMin ?? '') },
+  { field: 'active_min', display: (day) => String(day.activeMin ?? '') },
   { field: 'uber_trip_count', display: (day) => String(day.uberTripCount) },
   { field: 'completed_runs', display: (day) => String(day.completedRuns) },
   { field: 'net_fare', display: (day) => dollars(day.netFareCents) },
@@ -104,8 +104,8 @@ const DAY_FIELDS: readonly FieldSpec<DaySummary>[] = [
 
 const WEEK_FIELDS: readonly FieldSpec<WeekSummary>[] = [
   { field: 'week_end', display: (week) => week.weekEnd },
-  { field: 'online_min', display: (week) => String(week.onlineMin) },
-  { field: 'active_min', display: (week) => String(week.activeMin) },
+  { field: 'online_min', display: (week) => String(week.onlineMin ?? '') },
+  { field: 'active_min', display: (week) => String(week.activeMin ?? '') },
   { field: 'uber_trip_count', display: (week) => String(week.uberTripCount) },
   { field: 'net_fare', display: (week) => dollars(week.netFareCents) },
   { field: 'other_earnings', display: (week) => dollars(week.otherEarningsCents) },

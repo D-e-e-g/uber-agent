@@ -1,4 +1,4 @@
-import { measureExpressionOf } from '../agent/meaning.js';
+import { measureExpressionOf, WORKED_DAY_SQL } from '../agent/meaning.js';
 import type { QueryDb, QueryRow } from '../agent/queryDb.js';
 import { weekdayOf } from '../pipeline/assemble.js';
 import { ISO_DATE_PATTERN } from '../schemas.js';
@@ -28,8 +28,12 @@ export const MAX_ZONES = 3;
 const MS_PER_DAY = 86_400_000;
 
 export interface RecordSpan {
-  /** Worked days with online time. */
+  /** Worked days: with online time, or with a trip and no minutes
+   * captured. */
   readonly days: number;
+  /** Those of them with online minutes: the days a rate for each hour
+   * online reads. */
+  readonly daysWithMinutes: number;
   readonly trips: number;
   readonly firstDay: string;
   readonly lastDay: string;
@@ -90,7 +94,7 @@ function epochOf(date: string): number {
 function recordSpanOf(db: QueryDb, forDate: string): RecordSpan {
   const days = rowOf(
     db,
-    'SELECT COUNT(*) AS days, MIN(date) AS first_day, MAX(date) AS last_day FROM day_rates',
+    `SELECT COUNT(*) AS days, COUNT(online_min) AS timed, MIN(date) AS first_day, MAX(date) AS last_day FROM days WHERE ${WORKED_DAY_SQL}`,
   );
   const firstDay = textOf(days, 'first_day');
   const lastDay = textOf(days, 'last_day');
@@ -100,6 +104,7 @@ function recordSpanOf(db: QueryDb, forDate: string): RecordSpan {
   const ahead = Math.round((epochOf(forDate) - epochOf(lastDay)) / MS_PER_DAY);
   return {
     days: wholeOf(days, 'days'),
+    daysWithMinutes: wholeOf(days, 'timed'),
     trips: wholeOf(rowOf(db, 'SELECT COUNT(*) AS trips FROM trips'), 'trips'),
     firstDay,
     lastDay,

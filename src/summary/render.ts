@@ -48,9 +48,53 @@ function trustLine(label: TrustLabel, n: number, unit: SampleUnit, slice: string
 
 // --- section 1: the week ---
 
-function weekSection(numbers: WeekNumbers): string[] {
+/** Said of a week landed without its online minutes: unknown, never 0. */
+const NO_ONLINE_MINUTES = 'no online minutes captured';
+
+/** The week's online clock in two lines; one line saying it is unknown
+ * when the minutes were never captured. */
+function onlineLines(numbers: WeekNumbers): string[] {
+  if (numbers.onlineMin === null || numbers.deadMin === null) {
+    return [
+      `${INDENT}Hours online and pay for each hour online: unknown, ${NO_ONLINE_MINUTES} for this week.`,
+    ];
+  }
   const hours = Math.floor(numbers.onlineMin / MINUTES_PER_HOUR);
   const minutes = numbers.onlineMin % MINUTES_PER_HOUR;
+  return [
+    `${INDENT}${String(hours)} h ${String(minutes)} m online, ${rate(numbers.perHrOnlineCents)} for each hour online (${rate(numbers.perHrOnlineNoPromoCents)} without promotions).`,
+    `${INDENT}${counted(numbers.deadMin, 'minute')} online with no trip.`,
+  ];
+}
+
+/** The trend's two online lines; each says it is unknown when this week
+ * or every week before it has no online minutes. */
+function onlineTrendLines(
+  numbers: WeekNumbers,
+  trend: Extract<Trend, { kind: 'trend' }>,
+): string[] {
+  const untimed = trend.weeksWithoutMinutes.length;
+  const reads =
+    untimed === 0 || untimed === trend.weeksBefore.length
+      ? []
+      : [
+          `${INDENT}The usual for each hour online reads ${String(trend.weeksBefore.length - untimed)} of those weeks: ${trend.weeksWithoutMinutes.join(', ')} ${untimed === 1 ? 'has' : 'have'} ${NO_ONLINE_MINUTES}.`,
+        ];
+  if (numbers.deadMin === null || trend.deadMin === null) {
+    const where = numbers.deadMin === null ? 'for this week' : 'in the weeks before';
+    return [
+      `${INDENT}For each hour online, and online with no trip: unknown, ${NO_ONLINE_MINUTES} ${where}.`,
+      ...reads,
+    ];
+  }
+  return [
+    againstLine('For each hour online', numbers.perHrOnlineCents, trend.perHrOnlineCents, ''),
+    `${INDENT}Online with no trip: ${counted(numbers.deadMin, 'minute')} against ${String(Math.round(trend.deadMin))} a week.`,
+    ...reads,
+  ];
+}
+
+function weekSection(numbers: WeekNumbers): string[] {
   const isThin = isThinCount(numbers.daysWorked, 'days');
   // The same rule the rankings keep: 5 or fewer trips carry no rate.
   const isThinOnTrips = isThinCount(numbers.trips, 'runs');
@@ -60,8 +104,7 @@ function weekSection(numbers: WeekNumbers): string[] {
   return [
     '1. The week',
     `${INDENT}${money(numbers.totalCents)}: fare ${money(numbers.fareCents)}, promotions ${money(numbers.promotionsCents)}, tips ${money(numbers.tipCents)}.`,
-    `${INDENT}${String(hours)} h ${String(minutes)} m online, ${rate(numbers.perHrOnlineCents)} for each hour online (${rate(numbers.perHrOnlineNoPromoCents)} without promotions).`,
-    `${INDENT}${counted(numbers.deadMin, 'minute')} online with no trip.`,
+    ...onlineLines(numbers),
     `${INDENT}${counted(numbers.trips, 'trip')}, ${onTrip}.`,
     ...(isThin
       ? [
@@ -128,8 +171,7 @@ function trendSection(numbers: WeekNumbers, trend: Trend): string[] {
   return [
     `2. Trending (against the ${weeks}: ${trend.weeksBefore.join(', ')}${missing})`,
     againstLine('Pay for the week', numbers.totalCents, trend.payCents, ' a week'),
-    againstLine('For each hour online', numbers.perHrOnlineCents, trend.perHrOnlineCents, ''),
-    `${INDENT}Online with no trip: ${counted(numbers.deadMin, 'minute')} against ${String(Math.round(trend.deadMin))} a week.`,
+    ...onlineTrendLines(numbers, trend),
     trustLine(
       trustFromCounts(thin, 2),
       numbers.daysWorked + trend.daysBefore,

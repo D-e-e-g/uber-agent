@@ -1,4 +1,4 @@
-import { measureExpressionOf } from '../agent/meaning.js';
+import { measureExpressionOf, WORKED_DAY_SQL } from '../agent/meaning.js';
 import type { QueryDb, QueryRow } from '../agent/queryDb.js';
 import { isThinCount } from '../agent/sampleSize.js';
 import { allRowsOf, numberOf, rowOf, textOf, wholeOf } from '../summary/read.js';
@@ -27,8 +27,12 @@ export interface DayPromotions {
 export interface DayStanding {
   /** Mon..Sun, as the day table writes it. */
   readonly dayOfWeek: string;
-  /** The days of that day of the week on record. */
+  /** The days of that day of the week on record with online minutes: the
+   * days its rate reads. */
   readonly days: number;
+  /** Worked days of that day of the week landed with no online minutes:
+   * on record, and in no rate. */
+  readonly daysWithoutMinutes: number;
   /** Cents for each hour online without promotions; null when the day is
    * not rated. */
   readonly rateCents: number | null;
@@ -73,9 +77,14 @@ export function dayStandingOf(db: QueryDb, dayOfWeek: string): DayStanding {
   const rateCents = isRated ? roundedOf(row, 'rate') : null;
   // The place is read from the cents he is shown, so a tie is a tie.
   const ahead = rated.filter((other) => (roundedOf(other, 'rate') ?? 0) > (rateCents ?? 0));
+  const untimed = allRowsOf(
+    db,
+    `SELECT day_of_week, COUNT(*) AS n_days FROM days WHERE online_min IS NULL AND ${WORKED_DAY_SQL} GROUP BY day_of_week ORDER BY day_of_week`,
+  ).find((candidate) => textOf(candidate, 'day_of_week') === dayOfWeek);
   return {
     dayOfWeek,
     days: row === undefined ? 0 : wholeOf(row, 'n_days'),
+    daysWithoutMinutes: untimed === undefined ? 0 : wholeOf(untimed, 'n_days'),
     rateCents,
     place: rateCents === null ? null : ahead.length + 1,
     ratedDays: rated.length,

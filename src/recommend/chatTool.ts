@@ -184,14 +184,25 @@ function dayLines({ day, record }: Recommendation): Line[] {
     line(
       {
         line: 'all days',
-        n: record.days,
+        n: record.daysWithMinutes,
         counted: 'days',
         section: 'the day',
         per_hr_cents: day.allDaysRateCents,
-        note: 'pay for each hour online over every worked day, without promotions',
+        note: 'pay for each hour online over every worked day with online minutes, without promotions',
       },
-      isThinCount(record.days, 'days'),
+      isThinCount(record.daysWithMinutes, 'days'),
     ),
+    ...(day.daysWithoutMinutes === 0
+      ? []
+      : [
+          line({
+            line: `${dayName}s with no online minutes`,
+            n: day.daysWithoutMinutes,
+            counted: 'days',
+            section: 'the day',
+            note: `worked ${dayName}s landed without online minutes: on his record, in no rate for each hour online; a count, not a group to rank`,
+          }),
+        ]),
   ];
 }
 
@@ -265,6 +276,11 @@ function recordLines({ record, times }: Recommendation): Line[] {
       isThinCount(record.days, 'days'),
     ),
     count('trips on record', record.trips, 'trips'),
+    ...(record.daysWithMinutes === record.days
+      ? []
+      : [
+          count('worked days with no online minutes', record.days - record.daysWithMinutes, 'days'),
+        ]),
     ...(record.ageDays === 0
       ? []
       : [count('days the record stops before that day', record.ageDays, 'days')]),

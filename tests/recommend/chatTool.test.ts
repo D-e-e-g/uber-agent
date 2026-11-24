@@ -179,6 +179,21 @@ describe('the recommendation as a result the answer checks read', () => {
     }
   });
 
+  it('gives days landed with no online minutes their own count rows, and reads the all-days rate over the days that have them', () => {
+    const untimed = openRecordDb({ withoutMinutes: ['2026-04-06', '2026-04-10', '2026-04-11'] });
+    try {
+      const rows = tableOf(A_SATURDAY, untimed).rows.map((row) => [row.line, row.n, row.counted]);
+
+      expect(rows).toContainEqual(['Saturday', 3, 'days']);
+      expect(rows).toContainEqual(['all days', 10, 'days']);
+      expect(rows).toContainEqual(['Saturdays with no online minutes', 1, 'days']);
+      expect(rows).toContainEqual(['record', 13, 'days']);
+      expect(rows).toContainEqual(['worked days with no online minutes', 3, 'days']);
+    } finally {
+      untimed.close();
+    }
+  });
+
   describe('in a turn', () => {
     const turn = (
       adapter: ScriptedAdapter,

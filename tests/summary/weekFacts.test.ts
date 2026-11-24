@@ -129,8 +129,67 @@ describe('trending (unit: trend)', () => {
       missingWeeks: [FIXTURE_MISSING_WEEK],
       daysBefore: 16,
       payCents: 50000,
+      weeksWithoutMinutes: [],
       perHrOnlineCents: 2000,
       deadMin: 100,
+    });
+  });
+
+  describe('weeks landed with no online minutes (his word of 2026-11-24)', () => {
+    it("reads such a week's online clock as unknown, never 0, and keeps its pay, days and trips", () => {
+      const db = openFixtureDb(undefined, [FIXTURE_WEEK]);
+      try {
+        const timed = weekNumbersOf(fixture, FIXTURE_WEEK);
+        const untimed = weekNumbersOf(db, FIXTURE_WEEK);
+
+        // With no minutes, a day counts as worked when it has a trip: the
+        // fixture week has trips on 2 of its 5 days.
+        expect(untimed).toStrictEqual({
+          ...timed,
+          daysWorked: 2,
+          onlineMin: null,
+          deadMin: null,
+          perHrOnlineCents: null,
+          perHrOnlineNoPromoCents: null,
+        });
+        expect(untimed.totalCents).toBe(45000);
+        expect(timed.daysWorked).toBe(5);
+      } finally {
+        db.close();
+      }
+    });
+
+    it('pools the usual hourly rate over the weeks that have minutes, and averages pay over all of them', () => {
+      // Without 2026-03-16 the three timed weeks made $1,400.00 over 70 hours:
+      // $20.00. Its $600.00 over those same 70 hours would read $28.57.
+      const db = openFixtureDb(undefined, ['2026-03-16']);
+      try {
+        expect(trendOf(db, FIXTURE_WEEK)).toMatchObject({
+          payCents: 50000,
+          // 12 days with minutes, and the 2 days of 2026-03-16 that have a trip.
+          daysBefore: 14,
+          weeksWithoutMinutes: ['2026-03-16'],
+          perHrOnlineCents: 2000,
+          deadMin: 100,
+        });
+      } finally {
+        db.close();
+      }
+    });
+
+    it('has no usual hourly rate when none of the weeks before has minutes', () => {
+      const before = ['2026-03-02', '2026-03-09', '2026-03-16', '2026-03-30'];
+      const db = openFixtureDb(undefined, before);
+      try {
+        expect(trendOf(db, FIXTURE_WEEK)).toMatchObject({
+          payCents: 50000,
+          weeksWithoutMinutes: before,
+          perHrOnlineCents: null,
+          deadMin: null,
+        });
+      } finally {
+        db.close();
+      }
     });
   });
 

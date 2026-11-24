@@ -69,6 +69,38 @@ describe('the weekly summary as he reads it', () => {
     expect(textOf(FIXTURE_WEEK)).toBe(FIXTURE_WEEK_TEXT);
   });
 
+  it('a week landed with no online minutes says its hourly rate is unknown, never $0.00, and still prints the money and the trips', () => {
+    const db = openFixtureDb(undefined, [FIXTURE_WEEK]);
+    try {
+      const text = renderWeeklySummary(weeklySummaryOf(db, FIXTURE_WEEK));
+
+      expect(text).toContain('$450.00: fare $300.00, promotions $50.00, tips $100.00.');
+      expect(text).toContain(
+        'Hours online and pay for each hour online: unknown, no online minutes captured for this week.',
+      );
+      expect(text).toContain(
+        'For each hour online, and online with no trip: unknown, no online minutes captured for this week.',
+      );
+      expect(text).not.toContain('0 h 0 m online');
+      expect(text).not.toContain('no rate for each hour online');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('says which weeks the usual hourly rate leaves out when one of them has no online minutes', () => {
+    const db = openFixtureDb(undefined, ['2026-03-16']);
+    try {
+      const text = renderWeeklySummary(weeklySummaryOf(db, FIXTURE_WEEK));
+
+      expect(text).toContain(
+        'The usual for each hour online reads 3 of those weeks: 2026-03-16 has no online minutes captured.',
+      );
+    } finally {
+      db.close();
+    }
+  });
+
   it('the first week of a record reads as a first week: no trend, and the rankings are that week alone', () => {
     const text = textOf('2026-03-02');
 

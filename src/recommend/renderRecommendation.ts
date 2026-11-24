@@ -49,16 +49,30 @@ function headingOf(forDate: string, dayName: string, record: RecordSpan): string
   return `Going out ${dayName} ${forDate}? ${age}`;
 }
 
+/** What a day of the week too thin to rate has on record. Days landed
+ * with no online minutes are on record and in no rate, so they are said
+ * apart: "1 Monday" would be wrong of a man who drove eight. */
+function thinDayLine(day: DayStanding, dayName: string): string {
+  const needed = `more than ${String(THIN_LIMITS.days)}`;
+  if (day.daysWithoutMinutes > 0) {
+    const all = counted(day.days + day.daysWithoutMinutes, dayName);
+    return `${all} on your record, ${String(day.days)} with online minutes. That is too few to rate (${needed} with minutes are needed).`;
+  }
+  return day.days === 0
+    ? `No ${dayName} on your record.`
+    : `${counted(day.days, dayName)} on your record. That is too few to rate (${needed} are needed).`;
+}
+
 function dayLines(day: DayStanding): string[] {
   const dayName = dayNameOf(day.dayOfWeek);
   const allDays = rateOf(day.allDaysRateCents);
   if (day.rateCents === null || day.place === null) {
-    const has =
-      day.days === 0
-        ? `No ${dayName} on your record.`
-        : `${counted(day.days, dayName)} on your record. That is too few to rate (more than ${String(THIN_LIMITS.days)} are needed).`;
-    return [has, `All days: ${allDays} for each hour online, promotions left out.`];
+    return [
+      thinDayLine(day, dayName),
+      `All days: ${allDays} for each hour online, promotions left out.`,
+    ];
   }
+  const untimed = day.daysWithoutMinutes;
   const promotions =
     day.promotions === null
       ? 'Promotions are left out.'
@@ -69,6 +83,11 @@ function dayLines(day: DayStanding): string[] {
       ? `${dayName} is the only day of the week with enough days to rate.`
       : `${dayName} is ${ordinal(day.place)} of the ${String(day.ratedDays)} days of the week with enough days to rate.`,
     promotions,
+    ...(untimed === 0
+      ? []
+      : [
+          `${String(untimed)} more ${dayName}${untimed === 1 ? ' has' : 's have'} no online minutes and ${untimed === 1 ? 'is' : 'are'} not in this rate.`,
+        ]),
   ];
 }
 
@@ -170,6 +189,11 @@ function rainLines(rain: RainFigures): string[] {
 function sureLines(record: RecordSpan): string[] {
   return [
     `Your record is ${counted(record.days, 'day')} and ${counted(record.trips, 'trip')}, ${record.firstDay} to ${record.lastDay}.`,
+    ...(record.daysWithMinutes === record.days
+      ? []
+      : [
+          `${String(record.days - record.daysWithMinutes)} of those days have no online minutes: pay for each hour online reads the other ${String(record.daysWithMinutes)}.`,
+        ]),
     ...(record.ageDays === 0
       ? []
       : [

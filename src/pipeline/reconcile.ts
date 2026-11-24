@@ -147,6 +147,13 @@ interface WeekFieldCheck {
   pick: (summary: SummaryFields) => number;
 }
 
+interface WeekMinuteCheck {
+  check: ReconcileCheckId;
+  label: string;
+  /** Null when the minutes were never captured. */
+  pick: (summary: SummaryFields) => number | null;
+}
+
 const WEEK_MONEY_CHECKS: readonly WeekFieldCheck[] = [
   { check: 'week_net_fare', label: 'net fare', pick: (summary) => summary.netFareCents },
   {
@@ -158,15 +165,40 @@ const WEEK_MONEY_CHECKS: readonly WeekFieldCheck[] = [
   { check: 'week_total', label: 'total', pick: (summary) => summary.totalCents },
 ];
 
-const WEEK_MINUTE_CHECKS: readonly WeekFieldCheck[] = [
+const WEEK_MINUTE_CHECKS: readonly WeekMinuteCheck[] = [
   { check: 'week_online_min', label: 'online minutes', pick: (summary) => summary.onlineMin },
   { check: 'week_active_min', label: 'active minutes', pick: (summary) => summary.activeMin },
 ];
 
+/** A minutes pick with unknown read as nothing to add. */
+const known =
+  (pick: WeekMinuteCheck['pick']) =>
+  (summary: SummaryFields): number =>
+    pick(summary) ?? 0;
+
+/** The week and its days disagree on whether the minutes are known. */
+function minutesKnownFailure(
+  scope: string,
+  check: ReconcileCheckId,
+  label: string,
+  weekMin: number | null,
+  daysWithout: readonly string[],
+  daysSum: number,
+): ReconcileFailure {
+  const message =
+    weekMin === null
+      ? `${scope}: every day has ${label} but the week states none`
+      : `${scope}: the week states ${label} but ${daysWithout.join(', ')} has none`;
+  return { scope, check, expected: weekMin ?? 0, actual: daysSum, unit: 'minutes', message };
+}
+
 /**
  * Week = Σ(days). Money and trip count must match exactly; each day's screen
  * rounds minutes to the whole minute, so minute fields tolerate a drift of up
- * to half a minute per captured day: |week − Σ(days)| ≤ dayCount / 2.
+ * to half a minute per captured day: |week − Σ(days)| ≤ dayCount / 2. A week's
+ * minutes are known exactly when every day's are: unknown on both sides is
+ * nothing to check, and one side alone is a failure (a week stating minutes
+ * over a day with none would be a short sum).
  */
 export function reconcileWeek(days: readonly DaySummary[], week: WeekSummary): ReconcileFailure[] {
   const scope = `week ${week.weekStart} to ${week.weekEnd}`;
@@ -196,7 +228,15 @@ export function reconcileWeek(days: readonly DaySummary[], week: WeekSummary): R
 
   for (const { check, label, pick } of WEEK_MINUTE_CHECKS) {
     const expectedMin = pick(week);
-    const actualMin = sumBy(days, pick);
+    const without = days.filter((day) => pick(day) === null).map((day) => day.date);
+    if (expectedMin === null && without.length > 0) continue;
+    if (expectedMin === null || without.length > 0) {
+      failures.push(
+        minutesKnownFailure(scope, check, label, expectedMin, without, sumBy(days, known(pick))),
+      );
+      continue;
+    }
+    const actualMin = sumBy(days, known(pick));
     // ±(dayCount/2) in pure integers: |expected − actual| × 2 ≤ dayCount.
     if (Math.abs(expectedMin - actualMin) * 2 > days.length) {
       failures.push({

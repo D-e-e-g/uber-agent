@@ -106,10 +106,11 @@ export interface RunRow {
 export interface DayRow {
   date: string;
   day_of_week: string;
-  online_min: number;
-  active_min: number;
-  /** online_min - active_min. */
-  dead_min: number;
+  /** Null when the day's minutes were never captured. */
+  online_min: number | null;
+  active_min: number | null;
+  /** online_min - active_min; null with them. */
+  dead_min: number | null;
   uber_trip_count: number;
   completed_runs: number;
   net_fare_cents: number;
@@ -126,8 +127,9 @@ export interface DayRow {
 export interface WeekRow {
   week_start: string;
   week_end: string;
-  online_min: number;
-  active_min: number;
+  /** Null when any day of the week has no minutes. */
+  online_min: number | null;
+  active_min: number | null;
   uber_trip_count: number;
   net_fare_cents: number;
   other_earnings_cents: number;
@@ -316,7 +318,8 @@ function dayRowOf(day: DaySummary, index: WeatherIndex): DayRow {
     day_of_week: day.dayOfWeek,
     online_min: day.onlineMin,
     active_min: day.activeMin,
-    dead_min: day.onlineMin - day.activeMin,
+    dead_min:
+      day.onlineMin === null || day.activeMin === null ? null : day.onlineMin - day.activeMin,
     uber_trip_count: day.uberTripCount,
     completed_runs: day.completedRuns,
     net_fare_cents: day.netFareCents,

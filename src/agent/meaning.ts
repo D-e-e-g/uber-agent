@@ -203,12 +203,19 @@ const PER_HR_ON_TRIP_NO_TIP: MeasureEntry = {
   limits: `as per_hr_on_trip; the answer names it as pay for each hour on a trip before tips. An offer is held against it over every trip and over the trips of about its length (duration_min within ${String(LIKE_LENGTH_MINUTES)} minutes of the offer's time, either way), both rates named in the answer`,
 };
 
+/** A worked day, over the days table: one with online time, or one whose
+ * minutes were never captured that has a trip (a week landed from the
+ * website with no minutes typed: his word of 2026-11-24). day_rates holds
+ * only the first kind, because a rate needs the minutes. */
+export const WORKED_DAY_SQL =
+  '(online_min > 0 OR (online_min IS NULL AND date IN (SELECT earnings_date FROM trips)))';
+
 const DAY_RATES_VIEW: ViewEntry = {
   kind: 'view',
   name: 'day_rates',
   words: ["a day's numbers", 'a worked day', 'by day of week', 'online time', 'active time'],
   meaning:
-    "one earnings day with online time, from Uber's day summary, with its two per-hour-online rates (pooled over days, use the measures below) and, beside its dead_min, that day's waits summed (waits_min), so the two clocks compare over every worked day",
+    "one earnings day with online time, from Uber's day summary, with its two per-hour-online rates (pooled over days, use the measures below) and, beside its dead_min, that day's waits summed (waits_min), so the two clocks compare over every worked day; a day whose online minutes were never captured (days.online_min NULL) is not here: it has trips and pay but no per-hour-online rate, so a rate from this view rests on the days it counts and on no other",
   source: "Uber's day summary",
   select:
     'SELECT date, day_of_week, online_min, active_min, dead_min, completed_runs, uber_trip_count, net_fare_cents, tip_cents, other_earnings_cents AS promotions_cents, total_cents, total_cents * 60.0 / online_min AS per_hr_online, (total_cents - other_earnings_cents) * 60.0 / online_min AS per_hr_online_no_promo, COALESCE((SELECT SUM(wait_min) FROM waits WHERE waits.earnings_date = days.date), 0) AS waits_min FROM days WHERE online_min > 0',
