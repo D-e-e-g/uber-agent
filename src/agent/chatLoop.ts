@@ -31,7 +31,7 @@ import { RECOMMEND_TOOL, RECOMMEND_TOOL_NAME, runRecommendCall } from '../recomm
 import { guardSampleSize } from './sampleSize.js';
 
 // The chat: a session of turns over one read-only database. One turn is the
-// model and the two tools (query, answer: protocol.ts) going back and forth
+// model and its tools (query, recommend, answer: protocol.ts) going back and forth
 // until the model answers or the turn runs out of patience. Mirrors the
 // extraction retry loop: every reply is replayed as an assistant turn, and
 // what the harness has to say about it (a tool result or a refusal)

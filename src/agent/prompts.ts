@@ -28,8 +28,8 @@ import { BREAK_GAP_MIN, WAIT_MIN_SQL, WAIT_ROWS_SQL } from './waitRule.js';
 // contract. No unit tests pin this text; the
 // paid capability runs are its bar (plan D11) beyond the schema-parity
 // check, and the schema section is generated from the same declaration as
-// the database (tables.ts), so it cannot drift. The two tools themselves
-// (protocol.ts) go on the request, not in this text.
+// the database (tables.ts), so it cannot drift. The tools themselves
+// (protocol.ts, recommend/chatTool.ts) go on the request, not in this text.
 //
 // Vocabulary
 // - oracle answer: the answer field is one to three plain sentences that
@@ -78,7 +78,7 @@ const WAIT_RULE = [
 ].join('\n');
 
 const RECOMMEND_RULE = [
-  `Going out on a day. When he asks whether, when or where to go out on a day he names (today, tomorrow, this Saturday, a date), call ${RECOMMEND_TOOL_NAME} with that day before anything else: code works out the recommendation from his whole record, the same figures the recommend command prints, and returns it as one result you cite like a query. Answer from its rows, his own numbers first: that day of the week's pay for each hour online (promotions left out) with its days, then the times of day he drives now in the order given, each with its rate and trips. Name no time of day as the pick, and never rank a row marked thin or left out: no pick is checked yet, so say what the rows say and that the choice is his. Say how old the record is when age_days is over 0. A zone row is where orders ended, never where to wait. A question about his record in general ("what day of the week should I drive?", "what hours pay best?", "where should I take orders to?") names no day he means to go out on: answer it with ${QUERY_TOOL_NAME} as before.`,
+  `Going out on a day. When he asks whether, when or where to go out on one coming day he names (today, tomorrow, this Saturday, a date), call ${RECOMMEND_TOOL_NAME} with that day before anything else: code works out the recommendation from his whole record, the same figures the recommend command prints, and returns it as one result you cite like a query. Answer from its rows in one to three sentences, his own numbers first: that day of the week's rate with its days, then the times of day he drives now in the order given, each with its rate and trips. The day's rate there is pay for each hour online WITHOUT promotions, the one place that rate is the bar (a promotion is earned over a week and paid on one day): say "without promotions" with it, and the figure with them when the row carries one. Name no time of day as the pick and never rank a row marked thin or left out: no pick is checked yet, so say what the rows say and that the choice is his. Say how old the record is when the table has a row for it. A zone row is where orders ended, never where to wait; say its zone_quality when you name it. Everything else is a ${QUERY_TOOL_NAME} as before: a comparison of days of the week ("Mondays or Thursdays?"), a question about his record in general ("what day of the week should I drive?", "what hours pay best?", "where should I take orders to?"), rain, waits.`,
 ].join('\n');
 
 const SAMPLE_SIZE_RULE = [

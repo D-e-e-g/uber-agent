@@ -168,8 +168,13 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
   wherever you ask it. The checks that hold an answer to a query's cells
   hold it to that table too: every number a cell, the sample a count, and
   a row marked thin (a day of the week with too few days, a time of day
-  left out or with too few trips) reported, never ranked. A question about
-  your record in general is still answered by SQL.
+  left out or with too few trips) reported, never ranked. Every count is
+  its own row (how old the record is, how many days of the week can be
+  rated), so a count can never stand in for dollars or a percent. The
+  table leaves out rain and the waits the command prints: in chat those
+  are a query, held to the chat's own rules for them. A day already past
+  is sent back. A question about your record in general is still answered
+  by SQL.
 - `chat`: a session over the read model built from every `--data` dir
   (default: `./data`, his own ingested weeks; `golden-web`, the golden week as
   the website serves it, is the offline fixture and is read only when named).

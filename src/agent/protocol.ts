@@ -256,8 +256,8 @@ export type ReadToolCall =
   | { readonly ok: true; readonly action: 'answer'; readonly answer: AnswerEnvelope }
   | { readonly ok: false; readonly problems: readonly string[] };
 
-/** The tool call read against the two tools' schemas (strict on the
- * request, checked again here: the harness trusts no provider). */
+/** A query or answer call read against its schema (strict on the request,
+ * checked again here); a recommend call is read by recommend/chatTool.ts. */
 export function readToolCall(call: ToolCall): ReadToolCall {
   if (call.name === QUERY_TOOL_NAME) {
     const parsed = QueryInputSchema.safeParse(call.input);
