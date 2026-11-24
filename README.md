@@ -23,7 +23,7 @@ npm run build
 ```
 
 Keyless commands (`capture-week`, `set-day-minutes`, `ingest-web`,
-`weekly-summary`, `fetch-weather`, `show-cache`, `eval-golden --cache-only`) never need the key. Every other command that calls the model refuses up front, naming
+`weekly-summary`, `recommend`, `fetch-weather`, `show-cache`, `eval-golden --cache-only`) never need the key. Every other command that calls the model refuses up front, naming
 the missing variable, before it reads or writes a file. The one exception
 is the plain weekly summary (`weekly-brief`, and `ingest-web` when a week
 lands): it makes one small model call when the key is set, and prints the
@@ -41,6 +41,7 @@ node dist/cli.js set-day-minutes <YYYY-MM-DD> <online-min> <active-min> [--data 
 node dist/cli.js ingest-web <captures-web/week-dir> [--data <data-dir>]
 node dist/cli.js weekly-brief [--week <YYYY-MM-DD, a Monday>] [--data <data-dir>]
 node dist/cli.js weekly-summary [--week <YYYY-MM-DD, a Monday>] [--data <data-dir>]
+node dist/cli.js recommend [--for <YYYY-MM-DD>] [--data <data-dir>]
 node dist/cli.js fetch-weather [--from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--data <data-dir>]
 node dist/cli.js chat [--data <data-dir>]...   (default: ./data)
 node dist/cli.js eval-capability [--data <data-dir>]... [--report <file>]   (same --data default as chat)
@@ -109,6 +110,26 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
   A reply that fails is sent back with the reasons, at most 3 tries. With no
   key, or when the model step fails, the numbers report prints instead,
   under one line saying why; the exit code stays 0.
+- `recommend`: before a shift, what your record says of one day (today on
+  the 4 AM day when none is named). Code works out and prints every line
+  (no model call, keyless, the same text for the same store and day):
+  - **The day**: that day of the week by pay for each hour online with
+    promotions left out, placed among the days of the week with more than
+    3 days. A promotion is earned over a week and paid on one day, so with
+    promotions in, that day would lead for the wrong reason; what they
+    added is said beside.
+  - **When**: the times of day you drive now, by pay for each hour on a
+    trip over that day of the week (over every day when the day of the
+    week has too few days), with the wait after a trip that half the waits
+    stay under. "Now" is more than 5 trips in the last 4 worked weeks on
+    record; the other times are said in one line. No time is named as the
+    pick: the record is too short to check one yet.
+  - **Where orders went**: the first three zones of the record's ranking
+    (dropoff zones). Where you were waiting when an offer came is not on
+    record, so nothing says where to wait.
+  - **Rain**: what trips in rain paid against dry, as a fact. There is no
+    forecast.
+  - **How sure**: how much record there is and how old it is on that day.
 - `weekly-summary`: one week's numbers report, the latest stored week when none is
   named, computed by code from the read model the chat queries (no model
   call, keyless, the same text for the same store). Five sections, each
