@@ -76,10 +76,10 @@ describe('the weekly summary as he reads it', () => {
 
       expect(text).toContain('$450.00: fare $300.00, promotions $50.00, tips $100.00.');
       expect(text).toContain(
-        'Hours online and pay for each hour online: unknown, no online minutes captured for this week.',
+        "Hours online and pay for each hour online: unknown, 5 of this week's days have no online minutes.",
       );
       expect(text).toContain(
-        'For each hour online, and online with no trip: unknown, no online minutes captured for this week.',
+        'For each hour online, and online with no trip: unknown this week, it has days with no online minutes.',
       );
       expect(text).not.toContain('0 h 0 m online');
       expect(text).not.toContain('no rate for each hour online');
@@ -94,8 +94,22 @@ describe('the weekly summary as he reads it', () => {
       const text = renderWeeklySummary(weeklySummaryOf(db, FIXTURE_WEEK));
 
       expect(text).toContain(
-        'The usual for each hour online reads 3 of those weeks: 2026-03-16 has no online minutes captured.',
+        'The usual for each hour online reads 3 of those weeks: 2026-03-16 has no online minutes.',
       );
+    } finally {
+      db.close();
+    }
+  });
+
+  it('holds the hourly rate to no usual when fewer than 3 of the weeks before have online minutes: one week is not a usual hour', () => {
+    const db = openFixtureDb(undefined, ['2026-03-09', '2026-03-16']);
+    try {
+      const text = renderWeeklySummary(weeklySummaryOf(db, FIXTURE_WEEK));
+
+      expect(text).toContain(
+        'For each hour online, and online with no trip: no usual to hold them to, only 2 of the weeks before have online minutes and it takes 3.',
+      );
+      expect(text).toContain('Pay for the week: down 10% ($450.00 against $500.00 a week).');
     } finally {
       db.close();
     }

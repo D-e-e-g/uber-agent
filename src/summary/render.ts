@@ -48,15 +48,13 @@ function trustLine(label: TrustLabel, n: number, unit: SampleUnit, slice: string
 
 // --- section 1: the week ---
 
-/** Said of a week landed without its online minutes: unknown, never 0. */
-const NO_ONLINE_MINUTES = 'no online minutes captured';
-
-/** The week's online clock in two lines; one line saying it is unknown
- * when the minutes were never captured. */
+/** The week's online clock in two lines; one line saying it is unknown,
+ * never 0, when a day of the week has no online minutes. */
 function onlineLines(numbers: WeekNumbers): string[] {
   if (numbers.onlineMin === null || numbers.deadMin === null) {
+    const untimed = numbers.daysWithoutMinutes;
     return [
-      `${INDENT}Hours online and pay for each hour online: unknown, ${NO_ONLINE_MINUTES} for this week.`,
+      `${INDENT}Hours online and pay for each hour online: unknown, ${String(untimed)} of this week's days ${untimed === 1 ? 'has' : 'have'} no online minutes.`,
     ];
   }
   const hours = Math.floor(numbers.onlineMin / MINUTES_PER_HOUR);
@@ -67,30 +65,34 @@ function onlineLines(numbers: WeekNumbers): string[] {
   ];
 }
 
-/** The trend's two online lines; each says it is unknown when this week
- * or every week before it has no online minutes. */
+const ONLINE_TREND = 'For each hour online, and online with no trip';
+
+/** The trend's two online lines. One line in their place when this week
+ * has a day with no online minutes, or when too few of the weeks before
+ * have them to be a usual; a line more when the usual leaves weeks out. */
 function onlineTrendLines(
   numbers: WeekNumbers,
   trend: Extract<Trend, { kind: 'trend' }>,
 ): string[] {
-  const untimed = trend.weeksWithoutMinutes.length;
-  const reads =
-    untimed === 0 || untimed === trend.weeksBefore.length
-      ? []
-      : [
-          `${INDENT}The usual for each hour online reads ${String(trend.weeksBefore.length - untimed)} of those weeks: ${trend.weeksWithoutMinutes.join(', ')} ${untimed === 1 ? 'has' : 'have'} ${NO_ONLINE_MINUTES}.`,
-        ];
-  if (numbers.deadMin === null || trend.deadMin === null) {
-    const where = numbers.deadMin === null ? 'for this week' : 'in the weeks before';
+  const untimed = trend.weeksWithoutMinutes;
+  const timed = trend.weeksBefore.length - untimed.length;
+  if (numbers.deadMin === null) {
+    return [`${INDENT}${ONLINE_TREND}: unknown this week, it has days with no online minutes.`];
+  }
+  if (trend.deadMin === null) {
+    const have = timed === 0 ? 'none' : `only ${String(timed)}`;
     return [
-      `${INDENT}For each hour online, and online with no trip: unknown, ${NO_ONLINE_MINUTES} ${where}.`,
-      ...reads,
+      `${INDENT}${ONLINE_TREND}: no usual to hold them to, ${have} of the weeks before ${timed === 1 ? 'has' : 'have'} online minutes and it takes ${String(MIN_TREND_WEEKS)}.`,
     ];
   }
   return [
     againstLine('For each hour online', numbers.perHrOnlineCents, trend.perHrOnlineCents, ''),
     `${INDENT}Online with no trip: ${counted(numbers.deadMin, 'minute')} against ${String(Math.round(trend.deadMin))} a week.`,
-    ...reads,
+    ...(untimed.length === 0
+      ? []
+      : [
+          `${INDENT}The usual for each hour online reads ${String(timed)} of those weeks: ${untimed.join(', ')} ${untimed.length === 1 ? 'has' : 'have'} no online minutes.`,
+        ]),
   ];
 }
 

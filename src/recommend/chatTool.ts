@@ -16,6 +16,7 @@ import { shiftIsoDate } from '../weather/localTime.js';
 import { earningsDateOf } from '../web/normalize.js';
 import { NoRecordError, recommendationOf, type Recommendation } from './recommendation.js';
 import { DAY_NAMES } from './renderRecommendation.js';
+import type { DayStanding } from './dayStanding.js';
 import type { TimeFigures } from './timesOfDay.js';
 
 // Chat reaches the recommendation (M7 PR 2): a third tool beside query and
@@ -143,6 +144,21 @@ const ONLINE_RATE =
   'pay for each hour online on that day of the week WITHOUT promotions (per_hr_online_no_promo)';
 const TRIP_RATE = 'pay for each hour on a trip';
 
+/** Worked days of that day of the week landed with no online minutes: a
+ * count row of their own, so the day's row is never read as all of them. */
+function untimedDayLines(day: DayStanding, dayName: string): Line[] {
+  if (day.daysWithoutMinutes === 0) return [];
+  return [
+    line({
+      line: `${dayName}s with no online minutes`,
+      n: day.daysWithoutMinutes,
+      counted: 'days',
+      section: 'the day',
+      note: `worked ${dayName}s landed without online minutes: on his record, in no rate for each hour online; a count, not a group to rank`,
+    }),
+  ];
+}
+
 function dayLines({ day, record }: Recommendation): Line[] {
   const dayName = DAY_NAMES[day.dayOfWeek] ?? day.dayOfWeek;
   const isRated = day.rateCents !== null && day.place !== null;
@@ -166,7 +182,9 @@ function dayLines({ day, record }: Recommendation): Line[] {
         promotions_percent: day.promotions?.percent ?? null,
         note: isRated
           ? ratedNote
-          : 'too few days of that day of the week to rate: report the count, never rate it',
+          : day.daysWithoutMinutes === 0
+            ? 'too few days of that day of the week to rate: report the count, never rate it'
+            : `too few ${dayName}s with online minutes to rate (n counts those; the ${dayName}s with no online minutes have their own row): report both counts, never rate it`,
       },
       !isRated,
     ),
@@ -192,17 +210,7 @@ function dayLines({ day, record }: Recommendation): Line[] {
       },
       isThinCount(record.daysWithMinutes, 'days'),
     ),
-    ...(day.daysWithoutMinutes === 0
-      ? []
-      : [
-          line({
-            line: `${dayName}s with no online minutes`,
-            n: day.daysWithoutMinutes,
-            counted: 'days',
-            section: 'the day',
-            note: `worked ${dayName}s landed without online minutes: on his record, in no rate for each hour online; a count, not a group to rank`,
-          }),
-        ]),
+    ...untimedDayLines(day, dayName),
   ];
 }
 

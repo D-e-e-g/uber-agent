@@ -7,6 +7,7 @@ import {
   LIKE_LENGTH_MINUTES,
   TIME_OF_DAY_BANDS,
   TRIP_TYPES,
+  WORKED_DAY_SQL,
 } from '../agent/meaning.js';
 import type { QueryDb } from '../agent/queryDb.js';
 import type { Trust } from '../agent/protocol.js';
@@ -366,21 +367,21 @@ function snow(db: QueryDb): QuestionReference {
   return { number: 13, trust, facts: [] };
 }
 
-/** Promotions over the days with online time (day_rates), the view the
- * glossary sends the model to; a day with pay and no online time would
- * fall outside both, and neither stored data set has one (checked
- * 2026-10-27). */
+/** Promotions and pay in all, over every day of the store (days): a day
+ * landed with no online minutes has pay and is not in day_rates, so a
+ * total read there would be short of what he was paid. Trust rests on the
+ * worked days. */
 function promotions(db: QueryDb): QuestionReference {
-  const days = countOf(db, DAY_COUNT_SQL, 'n_days');
+  const days = countOf(db, `SELECT COUNT(*) AS n_days FROM days WHERE ${WORKED_DAY_SQL}`, 'n_days');
   const promo = pinCell(
     db,
-    'SELECT SUM(promotions_cents) AS promotions_cents FROM day_rates',
+    'SELECT SUM(other_earnings_cents) AS promotions_cents FROM days',
     'promotions_cents',
     COUNT_DECIMALS,
   );
   const total = pinCell(
     db,
-    'SELECT SUM(total_cents) AS total_cents FROM day_rates',
+    'SELECT SUM(total_cents) AS total_cents FROM days',
     'total_cents',
     COUNT_DECIMALS,
   );

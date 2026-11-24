@@ -192,6 +192,9 @@ function untypedMinutesNotes(outcome: ReplayOutcome): string[] {
   const kept = outcome.keptMinutesDates;
   const unknown = outcome.days.filter((day) => day.onlineMin === null).map((day) => day.date);
   const one = unknown.length === 1;
+  const noRun = unknown.filter(
+    (date) => !outcome.normalized.runs.some((run) => run.earningsDate === date),
+  );
   return [
     ...(kept.length === 0
       ? []
@@ -201,7 +204,12 @@ function untypedMinutesNotes(outcome: ReplayOutcome): string[] {
     ...(unknown.length === 0 || !outcome.gate.ok
       ? []
       : [
-          `No Online / Active minutes typed for ${unknown.join(', ')}: ${one ? 'that day lands' : 'those days land'} with trips and pay, and pay for each hour online is unknown for ${one ? 'it' : 'them'} and for the week. To fill them in, run set-day-minutes for each day, then ingest-web again.`,
+          `No Online / Active minutes typed for ${unknown.join(', ')}: ${one ? 'that day lands' : 'those days land'} with ${one ? 'its' : 'their'} pay and any trips, and pay for each hour online is unknown for ${one ? 'it' : 'them'} and for the week. To fill them in, run set-day-minutes for each day, then ingest-web again.`,
+        ]),
+    ...(noRun.length === 0 || !outcome.gate.ok
+      ? []
+      : [
+          `${noRun.join(', ')}: no run that day, only other earnings. If you were not online then, set-day-minutes <date> 0 0 says so.`,
         ]),
   ];
 }

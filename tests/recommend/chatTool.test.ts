@@ -185,6 +185,9 @@ describe('the recommendation as a result the answer checks read', () => {
       const rows = tableOf(A_SATURDAY, untimed).rows.map((row) => [row.line, row.n, row.counted]);
 
       expect(rows).toContainEqual(['Saturday', 3, 'days']);
+      expect(tableOf(A_SATURDAY, untimed).rows[0]?.note).toBe(
+        'too few Saturdays with online minutes to rate (n counts those; the Saturdays with no online minutes have their own row): report both counts, never rate it',
+      );
       expect(rows).toContainEqual(['all days', 10, 'days']);
       expect(rows).toContainEqual(['Saturdays with no online minutes', 1, 'days']);
       expect(rows).toContainEqual(['record', 13, 'days']);

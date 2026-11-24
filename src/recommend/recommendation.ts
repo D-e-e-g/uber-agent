@@ -1,5 +1,6 @@
 import { measureExpressionOf, WORKED_DAY_SQL } from '../agent/meaning.js';
 import type { QueryDb, QueryRow } from '../agent/queryDb.js';
+import { isThinCount } from '../agent/sampleSize.js';
 import { weekdayOf } from '../pipeline/assemble.js';
 import { ISO_DATE_PATTERN } from '../schemas.js';
 import { allRowsOf, numberOf, rowOf, textOf, wholeOf } from '../summary/read.js';
@@ -148,7 +149,12 @@ export function recommendationOf(db: QueryDb, forDate: string): Recommendation {
     forDate,
     record,
     day,
-    times: timesOfDayOf(db, day.place === null ? null : dayOfWeek),
+    // The times of day read trips, so the split needs worked days of that
+    // day of the week, with online minutes or without.
+    times: timesOfDayOf(
+      db,
+      isThinCount(day.days + day.daysWithoutMinutes, 'days') ? null : dayOfWeek,
+    ),
     zones: zonesOf(db),
     rain: rainOf(db),
   };

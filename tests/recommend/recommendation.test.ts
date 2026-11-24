@@ -282,6 +282,15 @@ describe('the recommendation for a day (unit: one test per rule)', () => {
         }
       });
 
+      it('still splits the times of day by that day of the week: 4 worked Saturdays are enough, whatever their minutes', () => {
+        const timed = recommendationOf(db, A_SATURDAY);
+        const sameDay = recommendationOf(untimed, A_SATURDAY);
+
+        expect(sameDay.day.place).toBeNull();
+        expect(sameDay.times.scope).toBe('day of week');
+        expect(sameDay.times).toStrictEqual(timed.times);
+      });
+
       it('still reads the times of day and the zones from every trip: an hour on a trip needs no online minutes', () => {
         const timed = recommendationOf(db, '2026-04-15');
         const sameDay = recommendationOf(untimed, '2026-04-15');

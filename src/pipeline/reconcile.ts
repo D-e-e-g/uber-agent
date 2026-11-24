@@ -188,8 +188,43 @@ function minutesKnownFailure(
   const message =
     weekMin === null
       ? `${scope}: every day has ${label} but the week states none`
-      : `${scope}: the week states ${label} but ${daysWithout.join(', ')} has none`;
+      : `${scope}: the week states ${label} but ${daysWithout.join(', ')} ${daysWithout.length === 1 ? 'has' : 'have'} none`;
   return { scope, check, expected: weekMin ?? 0, actual: daysSum, unit: 'minutes', message };
+}
+
+/** The week's minutes against its days': known on both sides or on
+ * neither, and within the rounding drift when known. */
+function weekMinuteFailures(
+  days: readonly DaySummary[],
+  week: WeekSummary,
+  scope: string,
+): ReconcileFailure[] {
+  const failures: ReconcileFailure[] = [];
+  for (const { check, label, pick } of WEEK_MINUTE_CHECKS) {
+    const expectedMin = pick(week);
+    const without = days.filter((day) => pick(day) === null).map((day) => day.date);
+    if (expectedMin === null && without.length > 0) continue;
+    if (expectedMin === null || without.length > 0) {
+      failures.push(
+        minutesKnownFailure(scope, check, label, expectedMin, without, sumBy(days, known(pick))),
+      );
+      continue;
+    }
+    const actualMin = sumBy(days, known(pick));
+    // ±(dayCount/2) in pure integers: |expected − actual| × 2 ≤ dayCount.
+    if (Math.abs(expectedMin - actualMin) * 2 > days.length) {
+      failures.push({
+        scope,
+        check,
+        expected: expectedMin,
+        actual: actualMin,
+        unit: 'minutes',
+        message: `${scope}: Σ(day ${label}) is ${String(actualMin)}, the weekly summary says ${String(expectedMin)} (allowed drift ±${String(days.length / 2)} min)`,
+      });
+    }
+  }
+
+  return failures;
 }
 
 /**
@@ -226,31 +261,7 @@ export function reconcileWeek(days: readonly DaySummary[], week: WeekSummary): R
     });
   }
 
-  for (const { check, label, pick } of WEEK_MINUTE_CHECKS) {
-    const expectedMin = pick(week);
-    const without = days.filter((day) => pick(day) === null).map((day) => day.date);
-    if (expectedMin === null && without.length > 0) continue;
-    if (expectedMin === null || without.length > 0) {
-      failures.push(
-        minutesKnownFailure(scope, check, label, expectedMin, without, sumBy(days, known(pick))),
-      );
-      continue;
-    }
-    const actualMin = sumBy(days, known(pick));
-    // ±(dayCount/2) in pure integers: |expected − actual| × 2 ≤ dayCount.
-    if (Math.abs(expectedMin - actualMin) * 2 > days.length) {
-      failures.push({
-        scope,
-        check,
-        expected: expectedMin,
-        actual: actualMin,
-        unit: 'minutes',
-        message: `${scope}: Σ(day ${label}) is ${String(actualMin)}, the weekly summary says ${String(expectedMin)} (allowed drift ±${String(days.length / 2)} min)`,
-      });
-    }
-  }
-
-  return failures;
+  return [...failures, ...weekMinuteFailures(days, week, scope)];
 }
 
 // An all-zero stray day moves no money checksum and widens the minute-drift

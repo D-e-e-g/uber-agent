@@ -194,7 +194,21 @@ export const MAX_STANDOUTS = 3;
 
 /** What the sheet says of a week landed without its online minutes. */
 export const NO_ONLINE_MINUTES_NOTE =
-  'No online minutes were captured for this week, so its hours online, its pay for each hour online and its minutes online with no trip are unknown. Say in "made" that the pay for each hour online is unknown this week, and print no figure for it.';
+  'This week has days with no online minutes captured, so its hours online, its pay for each hour online and its minutes online with no trip are unknown. Say in "made" that the pay for each hour online is unknown this week, and print no figure for it.';
+
+/** What the sheet says of the weeks before when some have no online
+ * minutes: nothing with a digit in it, so no count of weeks can be lifted
+ * into an answer. */
+function untimedTrendNotes(trend: Extract<Trend, { kind: 'trend' }>): Draft[] {
+  if (trend.weeksWithoutMinutes.length === 0) return [];
+  return [
+    note(
+      trend.deadMin === null
+        ? 'Too few of those weeks have online minutes captured for a usual pay for each hour online or usual minutes online with no trip: hold neither against a usual week.'
+        : 'Some of those weeks have no online minutes captured: the usual pay for each hour online and the usual minutes online with no trip read the others.',
+    ),
+  ];
+}
 
 /** The week's online clock: hours, the two hourly rates, minutes with no
  * trip; one note in their place when the minutes were never captured. */
@@ -270,22 +284,13 @@ function trendDrafts(numbers: WeekNumbers, trend: Trend): Draft[] {
   }
   const weeks = trend.weeksBefore.length;
   const usualMin = trend.deadMin === null ? null : Math.round(trend.deadMin);
-  const untimed = trend.weeksWithoutMinutes.length;
   return [
     heading(`TRENDING (a usual week is the ${String(weeks)} worked weeks before this one)`),
     entry(countFact('worked weeks it is held against', weeks, 'week')),
     ...(trend.missingWeeks.length === 0
       ? []
       : [note(`No week of ${trend.missingWeeks.join(', ')} in your record between them.`)]),
-    ...(untimed === 0
-      ? []
-      : [
-          note(
-            untimed === weeks
-              ? 'None of those weeks has online minutes captured: there is no usual pay for each hour online and no usual minutes online with no trip.'
-              : `${String(untimed)} of those weeks ${untimed === 1 ? 'has' : 'have'} no online minutes captured: the usual pay for each hour online and the usual minutes online with no trip read the other ${String(weeks - untimed)}.`,
-          ),
-        ]),
+    ...untimedTrendNotes(trend),
     ...[
       moneyFact(USUAL_PAY, trend.payCents),
       ...gapFacts(PAY_GAP, numbers.totalCents, trend.payCents, {

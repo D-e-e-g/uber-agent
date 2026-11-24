@@ -89,6 +89,7 @@ describe('the week (unit: the week)', () => {
       weekStart: FIXTURE_WEEK,
       weekEnd: '2026-04-13',
       daysWorked: 5,
+      daysWithoutMinutes: 0,
       totalCents: 45000,
       fareCents: 30000,
       promotionsCents: 5000,
@@ -147,6 +148,7 @@ describe('trending (unit: trend)', () => {
         expect(untimed).toStrictEqual({
           ...timed,
           daysWorked: 2,
+          daysWithoutMinutes: 5,
           onlineMin: null,
           deadMin: null,
           perHrOnlineCents: null,
@@ -177,18 +179,26 @@ describe('trending (unit: trend)', () => {
       }
     });
 
-    it('has no usual hourly rate when none of the weeks before has minutes', () => {
+    it('has no usual hourly rate when fewer than 3 of the weeks before have minutes, as a trend needs 3 weeks', () => {
       const before = ['2026-03-02', '2026-03-09', '2026-03-16', '2026-03-30'];
-      const db = openFixtureDb(undefined, before);
+      const none = openFixtureDb(undefined, before);
+      const two = openFixtureDb(undefined, before.slice(0, 2));
       try {
-        expect(trendOf(db, FIXTURE_WEEK)).toMatchObject({
+        expect(trendOf(none, FIXTURE_WEEK)).toMatchObject({
           payCents: 50000,
           weeksWithoutMinutes: before,
           perHrOnlineCents: null,
           deadMin: null,
         });
+        expect(trendOf(two, FIXTURE_WEEK)).toMatchObject({
+          payCents: 50000,
+          weeksWithoutMinutes: before.slice(0, 2),
+          perHrOnlineCents: null,
+          deadMin: null,
+        });
       } finally {
-        db.close();
+        none.close();
+        two.close();
       }
     });
   });

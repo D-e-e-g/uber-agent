@@ -139,6 +139,19 @@ describe('the recommendation as he reads it', () => {
     expect(renderRecommendation(rated)).not.toContain('no online minutes');
   });
 
+  it('says of a record with no online minutes at all that there is no hourly rate to read, and of one day that it has none', () => {
+    const rated = recommendationOf(db, A_SATURDAY);
+    const of = (daysWithMinutes: number): string =>
+      renderRecommendation({ ...rated, record: { ...rated.record, daysWithMinutes } });
+
+    expect(of(0)).toContain(
+      'None of those days has online minutes: there is no pay for each hour online to read.',
+    );
+    expect(of(12)).toContain(
+      '1 of those days has no online minutes: pay for each hour online reads the other 12.',
+    );
+  });
+
   it('says a wait with the waits it is read from, and not at all on 5 waits or fewer', () => {
     const base = recommendationOf(db, A_SATURDAY);
     const [morning, lunch] = base.times.ranked;

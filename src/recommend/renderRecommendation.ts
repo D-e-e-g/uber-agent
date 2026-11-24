@@ -186,14 +186,22 @@ function rainLines(rain: RainFigures): string[] {
   ];
 }
 
+/** How many days of the record a rate for each hour online can read. */
+function untimedRecordLines(record: RecordSpan): string[] {
+  const untimed = record.days - record.daysWithMinutes;
+  if (untimed === 0) return [];
+  if (record.daysWithMinutes === 0) {
+    return ['None of those days has online minutes: there is no pay for each hour online to read.'];
+  }
+  return [
+    `${String(untimed)} of those days ${untimed === 1 ? 'has' : 'have'} no online minutes: pay for each hour online reads the other ${String(record.daysWithMinutes)}.`,
+  ];
+}
+
 function sureLines(record: RecordSpan): string[] {
   return [
     `Your record is ${counted(record.days, 'day')} and ${counted(record.trips, 'trip')}, ${record.firstDay} to ${record.lastDay}.`,
-    ...(record.daysWithMinutes === record.days
-      ? []
-      : [
-          `${String(record.days - record.daysWithMinutes)} of those days have no online minutes: pay for each hour online reads the other ${String(record.daysWithMinutes)}.`,
-        ]),
+    ...untimedRecordLines(record),
     ...(record.ageDays === 0
       ? []
       : [

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pinnedAt": "2026-11-09T02:17:58.164Z",
+  "pinnedAt": "2026-11-24T17:45:28.259Z",
   "questions": [
     {
       "number": 1,
@@ -347,7 +347,7 @@
           "kind": "value",
           "anyOf": [
             {
-              "sql": "SELECT SUM(promotions_cents) AS promotions_cents FROM day_rates",
+              "sql": "SELECT SUM(other_earnings_cents) AS promotions_cents FROM days",
               "column": "promotions_cents",
               "value": 3523,
               "decimals": 0
@@ -359,7 +359,7 @@
           "kind": "value",
           "anyOf": [
             {
-              "sql": "SELECT SUM(total_cents) AS total_cents FROM day_rates",
+              "sql": "SELECT SUM(total_cents) AS total_cents FROM days",
               "column": "total_cents",
               "value": 115088,
               "decimals": 0

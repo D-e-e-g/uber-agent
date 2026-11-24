@@ -710,10 +710,10 @@ describe('ingest-web command', () => {
     // Assert
     expect(result.code).toBe(0);
     expect(result.stdout).toContain(
-      `  No Online / Active minutes typed for ${SYNTHETIC_DAY}: that day lands with trips and pay, and pay for each hour online is unknown for it and for the week. To fill them in, run set-day-minutes for each day, then ingest-web again.`,
+      `  No Online / Active minutes typed for ${SYNTHETIC_DAY}: that day lands with its pay and any trips, and pay for each hour online is unknown for it and for the week. To fill them in, run set-day-minutes for each day, then ingest-web again.`,
     );
     expect(result.stdout).toContain(
-      'Hours online and pay for each hour online: unknown, no online minutes captured for this week.',
+      "Hours online and pay for each hour online: unknown, 1 of this week's days has no online minutes.",
     );
     const untyped = await storeFiles(dataDir);
     expect(untyped['days.csv']).toBe(EXPECTED_DAYS_CSV.replace(',190,165,', ',,,'));

@@ -49,7 +49,9 @@ export interface WeekNumbers {
   readonly fareCents: number;
   readonly promotionsCents: number;
   readonly tipCents: number;
-  /** Null when the week's online minutes were never captured. */
+  /** Day rows of the week with no online minutes captured. */
+  readonly daysWithoutMinutes: number;
+  /** Null when any day of the week has no online minutes captured. */
   readonly onlineMin: number | null;
   /** Minutes online with no trip; null with onlineMin. */
   readonly deadMin: number | null;
@@ -79,11 +81,12 @@ export type Trend =
       /** Those of them with no online minutes captured: left out of the
        * two figures below, which read the others. */
       readonly weeksWithoutMinutes: readonly string[];
-      /** Their pay for each hour online, pooled; null when none of them
-       * has online minutes. */
+      /** Their pay for each hour online, pooled over those with online
+       * minutes; null when fewer than MIN_TREND_WEEKS of them have any (one
+       * week is no more a usual hour than it is a usual week). */
       readonly perHrOnlineCents: number | null;
-      /** Their minutes online with no trip, the average for a week; null
-       * when none of them has online minutes. */
+      /** Their minutes online with no trip, the average for a week over
+       * those with online minutes; null on the same rule. */
       readonly deadMin: number | null;
     };
 
@@ -165,6 +168,13 @@ export function weekNumbersOf(db: QueryDb, weekStart: string): WeekNumbers {
     weekStart,
     weekEnd: weekEndOf(weekStart),
     daysWorked: daysWorkedOf(db, [weekStart]),
+    daysWithoutMinutes: wholeOf(
+      rowOf(
+        db,
+        `SELECT COUNT(*) AS n_days FROM days WHERE online_min IS NULL AND ${inWeekSql('date', weekStart)}`,
+      ),
+      'n_days',
+    ),
     totalCents: wholeOf(week, 'total_cents'),
     fareCents: wholeOf(week, 'net_fare_cents'),
     promotionsCents: wholeOf(week, 'promotions_cents'),
@@ -196,6 +206,8 @@ export function trendOf(db: QueryDb, weekStart: string): Trend {
   const weeksBefore = before.slice(-TREND_WEEKS);
   const [first = weekStart] = weeksBefore;
   const pool = poolOf(db, weeksBefore);
+  const timedWeeks = weeksBefore.length - pool.weeksWithoutMinutes.length;
+  const hasUsualOnline = timedWeeks >= MIN_TREND_WEEKS;
   return {
     kind: 'trend',
     weeksBefore,
@@ -203,7 +215,7 @@ export function trendOf(db: QueryDb, weekStart: string): Trend {
     daysBefore: daysWorkedOf(db, weeksBefore),
     payCents: pool.payCents,
     weeksWithoutMinutes: pool.weeksWithoutMinutes,
-    perHrOnlineCents: pool.perHrOnlineCents,
-    deadMin: pool.deadMin,
+    perHrOnlineCents: hasUsualOnline ? pool.perHrOnlineCents : null,
+    deadMin: hasUsualOnline ? pool.deadMin : null,
   };
 }

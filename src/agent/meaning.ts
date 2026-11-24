@@ -215,7 +215,7 @@ const DAY_RATES_VIEW: ViewEntry = {
   name: 'day_rates',
   words: ["a day's numbers", 'a worked day', 'by day of week', 'online time', 'active time'],
   meaning:
-    "one earnings day with online time, from Uber's day summary, with its two per-hour-online rates (pooled over days, use the measures below) and, beside its dead_min, that day's waits summed (waits_min), so the two clocks compare over every worked day; a day whose online minutes were never captured (days.online_min NULL) is not here: it has trips and pay but no per-hour-online rate, so a rate from this view rests on the days it counts and on no other",
+    "one earnings day with online time, from Uber's day summary, with its two per-hour-online rates (pooled over days, use the measures below) and, beside its dead_min, that day's waits summed (waits_min), so the two clocks compare over every worked day; a day whose online minutes were never captured (days.online_min NULL) is not here: it has trips and pay but no per-hour-online rate, so a rate from this view rests on the days it counts and on no other; for pay or promotions in all, or a count of every worked day, read days",
   source: "Uber's day summary",
   select:
     'SELECT date, day_of_week, online_min, active_min, dead_min, completed_runs, uber_trip_count, net_fare_cents, tip_cents, other_earnings_cents AS promotions_cents, total_cents, total_cents * 60.0 / online_min AS per_hr_online, (total_cents - other_earnings_cents) * 60.0 / online_min AS per_hr_online_no_promo, COALESCE((SELECT SUM(wait_min) FROM waits WHERE waits.earnings_date = days.date), 0) AS waits_min FROM days WHERE online_min > 0',
@@ -281,7 +281,7 @@ const WAITS_VIEW: ViewEntry = {
  * 2026-11-07): one statement, quoted by the dead_min entry and the prompt's
  * wait rule, pointed at by day_rates and waits. */
 export const TWO_CLOCKS_RULE =
-  'asked whether the waits add up to the dead time, compare SUM(waits_min) with SUM(dead_min) over every row of day_rates: all worked days count, a day with no wait row as zero wait minutes, never dropped by a join; the answer may add that such a day had dead minutes and no wait row';
+  'asked whether the waits add up to the dead time, compare SUM(waits_min) with SUM(dead_min) over every row of day_rates: every day with online minutes counts, a day with no wait row as zero wait minutes, never dropped by a join; the answer may add that such a day had dead minutes and no wait row';
 
 const DEAD_MIN: ColumnEntry = {
   kind: 'column',
@@ -350,7 +350,7 @@ const PROMOTIONS: ColumnEntry = {
   source: "Uber's day summary",
   column: 'day_rates.promotions_cents',
   limits:
-    'per day only: no trip carries its share, so it is in per_hr_online and never in per_hr_on_trip; not the surge split (not captured)',
+    'per day only: no trip carries its share, so it is in per_hr_online and never in per_hr_on_trip; not the surge split (not captured); for promotions in all read SUM(other_earnings_cents) FROM days, which holds the days with no online minutes that day_rates leaves out',
 };
 
 const ZONES: ColumnEntry = {
