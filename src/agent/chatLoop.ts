@@ -27,10 +27,11 @@ import {
   type ExecutedQuery,
 } from './protocol.js';
 import { MAX_RESULT_ROWS, type QueryDb } from './queryDb.js';
+import { RECOMMEND_TOOL, RECOMMEND_TOOL_NAME, runRecommendCall } from '../recommend/chatTool.js';
 import { guardSampleSize } from './sampleSize.js';
 
 // The chat: a session of turns over one read-only database. One turn is the
-// model and the two tools (query, answer: protocol.ts) going back and forth
+// model and its tools (query, recommend, answer: protocol.ts) going back and forth
 // until the model answers or the turn runs out of patience. Mirrors the
 // extraction retry loop: every reply is replayed as an assistant turn, and
 // what the harness has to say about it (a tool result or a refusal)
@@ -106,6 +107,9 @@ export interface TurnOptions {
   readonly maxAttempts?: number;
   readonly maxQueries?: number;
   readonly firstQueryNumber?: number;
+  /** The clock a recommend call reads "today" from; the system's when not
+   * given. */
+  readonly now?: () => Date;
 }
 
 /** The most of a rejected reply the record keeps, so a transcript shows
@@ -158,7 +162,7 @@ export const CUT_NOTE =
 /** The tools the turn registers on every request, the query tool's
  * description carrying this turn's budget. */
 function turnToolsOf(maxQueries: number) {
-  return [queryToolOf(maxQueries, MAX_RESULT_ROWS), ANSWER_TOOL];
+  return [queryToolOf(maxQueries, MAX_RESULT_ROWS), RECOMMEND_TOOL, ANSWER_TOOL];
 }
 
 /** Raised when the provider cut the reply at its cap on every try of the
@@ -336,7 +340,31 @@ async function completeWithCapRetry(
   }
 }
 
+/** The refusal of a query or a recommendation past the turn's budget;
+ * null while there is budget left. */
+function spentBudget(state: TurnState, options: TurnOptions): Verdict | null {
+  const maxQueries = maxQueriesOf(options);
+  if (state.queries.length < maxQueries) return null;
+  return {
+    kind: 'rejected',
+    problems: [`query budget of ${String(maxQueries)} queries per turn is spent; answer now`],
+  };
+}
+
+/** A recommend call: the recommendation code works out for the day, kept
+ * as one of the turn's results under the next id. */
+function judgeRecommend(call: ToolCall, state: TurnState, options: TurnOptions): Verdict {
+  const id = `q${String((options.firstQueryNumber ?? 1) + state.queries.length)}`;
+  const outcome = runRecommendCall(call.input, options.db, options.now ?? (() => new Date()), id);
+  return outcome.ok
+    ? { kind: 'executed', query: outcome.query }
+    : { kind: 'rejected', problems: outcome.problems };
+}
+
 function judgeCall(call: ToolCall, state: TurnState, options: TurnOptions): Verdict {
+  if (call.name === RECOMMEND_TOOL_NAME) {
+    return spentBudget(state, options) ?? judgeRecommend(call, state, options);
+  }
   const read = readToolCall(call);
   if (!read.ok) return { kind: 'rejected', problems: read.problems };
   if (read.action === 'answer') {
@@ -345,13 +373,8 @@ function judgeCall(call: ToolCall, state: TurnState, options: TurnOptions): Verd
       ? { kind: 'answer', answer: check.answer }
       : { kind: 'rejected', problems: check.problems };
   }
-  const maxQueries = maxQueriesOf(options);
-  if (state.queries.length >= maxQueries) {
-    return {
-      kind: 'rejected',
-      problems: [`query budget of ${String(maxQueries)} queries per turn is spent; answer now`],
-    };
-  }
+  const spent = spentBudget(state, options);
+  if (spent !== null) return spent;
   const id = `q${String((options.firstQueryNumber ?? 1) + state.queries.length)}`;
   const result = guardSampleSize(read.sql, options.db.runQuery(read.sql));
   return { kind: 'executed', query: { id, sql: read.sql, result } };

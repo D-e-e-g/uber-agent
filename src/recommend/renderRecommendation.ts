@@ -15,7 +15,7 @@ import type { TimeFigures, TimesOfDay } from './timesOfDay.js';
 // and nothing uses a word he had to ask about on the plan page.
 
 const INDENT = '  ';
-const DAY_NAMES: Readonly<Record<string, string>> = {
+export const DAY_NAMES: Readonly<Record<string, string>> = {
   Mon: 'Monday',
   Tue: 'Tuesday',
   Wed: 'Wednesday',
