@@ -267,13 +267,13 @@ describe('readToolCall: the two tools, read against their schemas', () => {
     expect(problemsOf(n).join(' ')).toMatch(/n\b/);
   });
 
-  it('refuses a call to a tool that does not exist, naming the two that do', () => {
+  it('refuses a call to a tool that does not exist, naming the three that do', () => {
     // Act
     const read = readToolCall({ id: 'c1', name: 'x', input: {} });
 
     // Assert
     expect(read.ok).toBe(false);
-    expect(problemsOf(read)[0]).toMatch(/tool "x" does not exist: call query or answer/);
+    expect(problemsOf(read)[0]).toMatch(/tool "x" does not exist: call query, recommend or answer/);
   });
 
   it('the two tool specs carry strict-ready schemas: no draft header, every field required, no extra fields', () => {
@@ -1382,7 +1382,7 @@ describe('runTurn', () => {
     expect(CUT_NOTE).toMatch(/answer now/);
     expect(requests[3]?.cutNote).toBeUndefined();
     expect(requests.map((request) => request?.tools.map((tool) => tool.name))).toEqual(
-      Array.from({ length: 4 }, () => ['query', 'answer']),
+      Array.from({ length: 4 }, () => ['query', 'recommend', 'answer']),
     );
   });
 

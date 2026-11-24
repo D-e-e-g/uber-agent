@@ -222,6 +222,8 @@ export function toolInputSchemaOf(schema: z.ZodType): Readonly<Record<string, un
 
 export const QUERY_TOOL_NAME = 'query';
 export const ANSWER_TOOL_NAME = 'answer';
+/** The third tool, the recommendation for a day (recommend/chatTool.ts). */
+export const RECOMMEND_TOOL_NAME = 'recommend';
 
 /** The query tool as the model reads it: the read-only SQL rule lives in
  * its description, where both APIs say the model looks. */
@@ -242,7 +244,7 @@ export const ANSWER_TOOL: ToolSpec = {
 /** The contract as the model reads it (the system prompt quotes it, the
  * feedback restates it). */
 export const TOOL_CONTRACT = [
-  `Reply with exactly one tool call: ${QUERY_TOOL_NAME} to run one SELECT, or ${ANSWER_TOOL_NAME} to answer. A reply with no tool call is not accepted, whatever it says.`,
+  `Reply with exactly one tool call: ${QUERY_TOOL_NAME} to run one SELECT, ${RECOMMEND_TOOL_NAME} for the recommendation for a day he means to go out on, or ${ANSWER_TOOL_NAME} to answer. A reply with no tool call is not accepted, whatever it says.`,
   `The trust word is computed, not written: it says how far the data carries the answer, read from the rows your answer uses (a row whose figure you print, or whose group you rank; a count n or n_days is not such a figure), or from every cited row when you print no figure and rank nothing. solid when every such row is thick; partly thin when some are thin (report the thin rows' figures, never rank them; the line prints how many of the rows are thin, as N of M); no call only when you set declined: the data cannot answer the question asked, so the answer says so, draws no conclusion, and reports the figures with the counts that show it. Decline only on a thin row or an empty result you cite; when every such row is thin or a cited result is empty, you must decline. A row with both n and n_days is thin when either is, so return n_days beside n where the days matter. not-in-data is yours to say: when the measurement the question needs was never captured, set missing to its id (${NOT_CAPTURED_IDS.join(', ')}), name it in the answer, and cite nothing if no query bears on it; missing is null under every other answer. sample is {n, unit, slice}: n a count cell of a cited result (n or n_days, a COUNT queried under one of those names, or n_total), unit what it counts, slice which rows; null only when you cite nothing. Every answer but not-in-data comes after at least one query: an answer citing nothing when no query ran this turn is refused, and you are sent to query first.`,
   "Every number in the answer must be a cell of a cited result or a number the question printed, and the sample's n a cited count cell; a group the tool marked thin may be reported but never ranked.",
 ].join(' ');
@@ -272,13 +274,13 @@ export function readToolCall(call: ToolCall): ReadToolCall {
   return {
     ok: false,
     problems: [
-      `tool "${quoteModelText(call.name)}" does not exist: call ${QUERY_TOOL_NAME} or ${ANSWER_TOOL_NAME}`,
+      `tool "${quoteModelText(call.name)}" does not exist: call ${QUERY_TOOL_NAME}, ${RECOMMEND_TOOL_NAME} or ${ANSWER_TOOL_NAME}`,
     ],
   };
 }
 
 /** The one rejection of a reply that made no tool call. */
-export const TEXT_REPLY_PROBLEM = `reply is text with no tool call: call ${QUERY_TOOL_NAME} to run SQL or ${ANSWER_TOOL_NAME} to answer`;
+export const TEXT_REPLY_PROBLEM = `reply is text with no tool call: call ${QUERY_TOOL_NAME} to run SQL, ${RECOMMEND_TOOL_NAME} for a day he means to go out on, or ${ANSWER_TOOL_NAME} to answer`;
 
 // --- checking an answer ---
 

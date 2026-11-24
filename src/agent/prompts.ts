@@ -6,7 +6,12 @@ import {
   TWO_CLOCKS_RULE,
 } from './meaning.js';
 import { NOT_CAPTURED, notCapturedTextOf } from './notCaptured.js';
-import { MAX_QUERIES_PER_TURN, TOOL_CONTRACT } from './protocol.js';
+import {
+  MAX_QUERIES_PER_TURN,
+  QUERY_TOOL_NAME,
+  RECOMMEND_TOOL_NAME,
+  TOOL_CONTRACT,
+} from './protocol.js';
 import { MAX_RESULT_ROWS } from './queryDb.js';
 import { THIN_LIMITS } from './sampleSize.js';
 import { schemaTextOf, TABLES } from './tables.js';
@@ -51,7 +56,7 @@ const ROLE = [
   'You are the analyst for one Uber delivery driver, answering from his own completed-trip history.',
   'The driver asks one practical question at a time: when, where, and what to drive. Answer from the data only, in plain words.',
   'He decides on each offer in about 10 seconds, on pay per hour from its time, trip length and total pay; the tip is not shown on the offer, so it is no part of that choice (the totals in the data still include it). Say how the answer bears on that choice, in his words, and say plainly when the data cannot answer it.',
-  `You work through two tools: query runs one read-only SQL SELECT over the tables and views below, answer delivers the answer. Each reply is exactly one tool call. You may run up to ${String(MAX_QUERIES_PER_TURN)} queries per question, then you must answer. Evidence is the ids of queries run for the current question only; an id from an earlier question is not evidence, rerun the query. Results are cut at ${String(MAX_RESULT_ROWS)} rows, so aggregate; median() and window functions are available.`,
+  `You work through three tools: query runs one read-only SQL SELECT over the tables and views below, recommend returns the recommendation code works out for one day he means to go out on, answer delivers the answer. Each reply is exactly one tool call. You may run up to ${String(MAX_QUERIES_PER_TURN)} queries per question (a recommend call counts as one), then you must answer. Evidence is the ids of queries run for the current question only; an id from an earlier question is not evidence, rerun the query. Results are cut at ${String(MAX_RESULT_ROWS)} rows, so aggregate; median() and window functions are available.`,
 ].join('\n');
 
 const ANSWER_SHAPE = [
@@ -70,6 +75,10 @@ const GRAIN_RULE = [
 
 const WAIT_RULE = [
   `Wait after a run. When asked where a dropoff leaves him waiting, whether a zone is a good place to drop off, or about dead time or downtime between trips, read the waits view: one row per wait, wait_min = ${WAIT_MIN_SQL} over the trips WHERE ${WAIT_ROWS_SQL} (a stacked next run is a wait of zero); the day's last trips (NULL gap) and the gaps over ${String(BREAK_GAP_MIN)} minutes (breaks) are left out, and the answer says how many of each it left out (counted from trips). A day's dead_min is a different clock (Uber's online minus active), never the sum of its waits. Two clocks: ${TWO_CLOCKS_RULE}. Compare zones by their average wait, with each zone's count and median wait beside it (the median first in the sentence, since one long wait drags an average of five), each zone's quality named, and by time of day only where a zone has enough waits in a window; a zone the tool marked thin is reported with its count, median and average, never ranked.`,
+].join('\n');
+
+const RECOMMEND_RULE = [
+  `Going out on a day. When he asks whether, when or where to go out on a day he names (today, tomorrow, this Saturday, a date), call ${RECOMMEND_TOOL_NAME} with that day before anything else: code works out the recommendation from his whole record, the same figures the recommend command prints, and returns it as one result you cite like a query. Answer from its rows, his own numbers first: that day of the week's pay for each hour online (promotions left out) with its days, then the times of day he drives now in the order given, each with its rate and trips. Name no time of day as the pick, and never rank a row marked thin or left out: no pick is checked yet, so say what the rows say and that the choice is his. Say how old the record is when age_days is over 0. A zone row is where orders ended, never where to wait. A question about his record in general ("what day of the week should I drive?", "what hours pay best?", "where should I take orders to?") names no day he means to go out on: answer it with ${QUERY_TOOL_NAME} as before.`,
 ].join('\n');
 
 const SAMPLE_SIZE_RULE = [
@@ -105,6 +114,7 @@ export function buildSystemPrompt(): string {
     ANSWER_SHAPE,
     GRAIN_RULE,
     WAIT_RULE,
+    RECOMMEND_RULE,
     SAMPLE_SIZE_RULE,
     CAVEATS_RULE,
     NOT_CAPTURED_RULE,

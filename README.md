@@ -160,6 +160,16 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
   node dist/cli.js eval-capability --data data-snapshots/2026-10-16 --report ../uber-agent-workspace/reports/m5-capability-run.md
   ```
 
+- `chat` and `recommend`: asked whether, when or where to go out on a day
+  you name ("should I go out Saturday?", "when should I drive tomorrow?"),
+  the chat calls a third tool, `recommend`, instead of writing SQL: code
+  works out the same recommendation the `recommend` command prints and
+  hands it back as one result table, so one question has one answer
+  wherever you ask it. The checks that hold an answer to a query's cells
+  hold it to that table too: every number a cell, the sample a count, and
+  a row marked thin (a day of the week with too few days, a time of day
+  left out or with too few trips) reported, never ranked. A question about
+  your record in general is still answered by SQL.
 - `chat`: a session over the read model built from every `--data` dir
   (default: `./data`, his own ingested weeks; `golden-web`, the golden week as
   the website serves it, is the offline fixture and is read only when named).
