@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pinnedAt": "2026-11-08T02:59:31.870Z",
+  "pinnedAt": "2026-11-25T04:39:53.180Z",
   "questions": [
     {
       "number": 1,
@@ -223,6 +223,7 @@
     {
       "number": 10,
       "trust": [
+        "solid",
         "partly thin",
         "no call"
       ],

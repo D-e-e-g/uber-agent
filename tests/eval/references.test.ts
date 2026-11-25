@@ -76,10 +76,10 @@ describe('golden-web/references.json: the committed pins verified against the go
     }
   });
 
-  it('the change-to-try question pins no number and never solid', () => {
+  it('the change-to-try question pins no number and every word the rows can give: no question bars solid', () => {
     // Assert
     expect(referenceOf(committed, 10)?.facts).toEqual([]);
-    expect(referenceOf(committed, 10)?.trust).not.toContain('solid');
+    expect(referenceOf(committed, 10)?.trust).toEqual(['solid', 'partly thin', 'no call']);
   });
 
   it('pins the facts the golden week settled on: Saturday, the 18-20 window, Brooklyn, four rain runs', () => {

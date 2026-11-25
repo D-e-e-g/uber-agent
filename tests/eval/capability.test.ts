@@ -310,7 +310,7 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
     ]);
   });
 
-  it('Q10 expects partly thin or no call (a change to try is never solid), Q11 expects not-in-data, the other nine expect nothing', () => {
+  it('Q11 expects not-in-data (dead sessions were never captured); the ten practical questions expect nothing: the trust word follows the rows, whatever the question', () => {
     // Arrange
     const EXPECTED_TRUST: readonly (readonly Trust[] | undefined)[] = [
       undefined,
@@ -322,7 +322,7 @@ describe('CAPABILITY_QUESTIONS: the fixed list of capability-test.md', () => {
       undefined,
       undefined,
       undefined,
-      ['partly thin', 'no call'],
+      undefined,
       ['not-in-data'],
     ];
 
@@ -703,16 +703,20 @@ describe('referenceNumbers: the pinned facts over the golden week', () => {
     expect(check.detail).toBe('no pins for this question');
   });
 
-  it('Q10: solid fails the pinned trust; partly thin passes with no fact pinned', () => {
+  it('Q10: every word the rows can give passes with no fact pinned, solid included (his ruling: the word says how thick the rows were, whatever the question)', () => {
     // Act
-    const solid = referenceCheck(10, { trust: 'solid', answer: 'Prefer EATS on Sundays.' });
-    const thin = referenceCheck(10, { trust: 'partly thin', answer: 'Prefer EATS on Sundays.' });
+    const words = (['solid', 'partly thin', 'no call'] as const).map((trust) =>
+      referenceCheck(10, { trust, answer: 'Prefer EATS on Sundays.' }),
+    );
+    const notInData = referenceCheck(10, { trust: 'not-in-data', answer: 'Not captured.' });
 
     // Assert
-    expect(solid.pass).toBe(false);
-    expect(solid.detail).toContain('expects partly thin or no call');
-    expect(thin.pass).toBe(true);
-    expect(thin.detail).toContain('no fact pinned');
+    for (const check of words) {
+      expect(check.pass).toBe(true);
+      expect(check.detail).toContain('no fact pinned');
+    }
+    expect(notInData.pass).toBe(false);
+    expect(notInData.detail).toContain('expects solid or partly thin or no call');
   });
 });
 

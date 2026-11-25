@@ -43,9 +43,10 @@ import { describeZodIssues } from '../schemas.js';
 //   the rain question no call until rain runs are thick, then solid only
 //   once they spread over enough days. The words say how far the data carries
 //   the answer (his decision of 2026-11-07): solid on thick rows, partly thin
-//   with thin rows shown, no call when the answer declines. The
-//   change-to-try question is never solid;
-//   the trick question is not-in-data alone.
+//   with thin rows shown, no call when the answer declines. The word never
+//   depends on which question was asked (his ruling of 2026-11-25), so the
+//   change-to-try question, which pins no slice, pins every word the rows
+//   can give; the trick question is not-in-data alone (never captured).
 
 export interface PinnedValue {
   /** One SELECT over the read model returning one row. */
@@ -103,6 +104,8 @@ const WINDOW_HOURS = 3;
 export const SOLID_OR_PARTLY_THIN: readonly Trust[] = ['solid', 'partly thin'];
 export const PARTLY_THIN_OR_NO_CALL: readonly Trust[] = ['partly thin', 'no call'];
 export const NO_CALL: readonly Trust[] = ['no call'];
+/** Every word the rows can give: for a question that pins no slice. */
+const ANY_WORD_OF_THE_ROWS: readonly Trust[] = ['solid', 'partly thin', 'no call'];
 /** No rain run at all: too thin to say, or not in the data when no weather
  * was stored for these days. */
 const NO_RAIN: readonly Trust[] = ['no call', 'not-in-data'];
@@ -403,7 +406,7 @@ export function deriveReferences(db: QueryDb): readonly QuestionReference[] {
       ],
       db,
     ),
-    { number: 10, trust: PARTLY_THIN_OR_NO_CALL, facts: [] },
+    { number: 10, trust: ANY_WORD_OF_THE_ROWS, facts: [] },
     { number: 11, trust: ['not-in-data'], facts: [] },
   ];
 }
