@@ -29,6 +29,7 @@ import {
 import { MAX_RESULT_ROWS, type QueryDb } from './queryDb.js';
 import { RECOMMEND_TOOL, RECOMMEND_TOOL_NAME, runRecommendCall } from '../recommend/chatTool.js';
 import { guardSampleSize } from './sampleSize.js';
+import { untimedDaysOf, untimedRefusalOf, withUntimedNote } from './untimedDays.js';
 
 // The chat: a session of turns over one read-only database. One turn is the
 // model and its tools (query, recommend, answer: protocol.ts) going back and forth
@@ -375,8 +376,12 @@ function judgeCall(call: ToolCall, state: TurnState, options: TurnOptions): Verd
   }
   const spent = spentBudget(state, options);
   if (spent !== null) return spent;
+  const untimed = untimedDaysOf(options.db);
+  const refusal = untimedRefusalOf(read.sql, untimed);
+  if (refusal !== null) return { kind: 'rejected', problems: [refusal] };
   const id = `q${String((options.firstQueryNumber ?? 1) + state.queries.length)}`;
-  const result = guardSampleSize(read.sql, options.db.runQuery(read.sql));
+  const guarded = guardSampleSize(read.sql, options.db.runQuery(read.sql));
+  const result = withUntimedNote(read.sql, guarded, untimed);
   return { kind: 'executed', query: { id, sql: read.sql, result } };
 }
 

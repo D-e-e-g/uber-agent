@@ -82,12 +82,23 @@ function runToFields(run: Run): string[] {
   ];
 }
 
+/** A day's or week's minutes as a cell: empty when unknown, never 0. */
+function minutesCell(minutes: number | null): string {
+  return minutes === null ? '' : String(minutes);
+}
+
+/** The cell back: an empty one is unknown minutes, anything else a whole
+ * number or a refusal. */
+function parseMinutesCell(field: string, name: string): number | null {
+  return field === '' ? null : parseWholeNumber(field, name);
+}
+
 function dayToFields(day: DaySummary): string[] {
   return [
     day.date,
     day.dayOfWeek,
-    String(day.onlineMin),
-    String(day.activeMin),
+    minutesCell(day.onlineMin),
+    minutesCell(day.activeMin),
     String(day.uberTripCount),
     String(day.completedRuns),
     formatCentsToDollars(day.netFareCents),
@@ -101,8 +112,8 @@ function weekToFields(week: WeekSummary): string[] {
   return [
     week.weekStart,
     week.weekEnd,
-    String(week.onlineMin),
-    String(week.activeMin),
+    minutesCell(week.onlineMin),
+    minutesCell(week.activeMin),
     String(week.uberTripCount),
     formatCentsToDollars(week.netFareCents),
     formatCentsToDollars(week.otherEarningsCents),
@@ -178,8 +189,8 @@ function dayFromFields(fields: readonly string[]): DaySummary {
   return DaySummarySchema.parse({
     date,
     dayOfWeek,
-    onlineMin: parseWholeNumber(onlineMin ?? '', 'online_min'),
-    activeMin: parseWholeNumber(activeMin ?? '', 'active_min'),
+    onlineMin: parseMinutesCell(onlineMin ?? '', 'online_min'),
+    activeMin: parseMinutesCell(activeMin ?? '', 'active_min'),
     uberTripCount: parseWholeNumber(uberTripCount ?? '', 'uber_trip_count'),
     completedRuns: parseWholeNumber(completedRuns ?? '', 'completed_runs'),
     netFareCents: parseDollarsToCents(netFare ?? ''),
@@ -195,8 +206,8 @@ function weekFromFields(fields: readonly string[]): WeekSummary {
   return WeekSummarySchema.parse({
     weekStart,
     weekEnd,
-    onlineMin: parseWholeNumber(onlineMin ?? '', 'online_min'),
-    activeMin: parseWholeNumber(activeMin ?? '', 'active_min'),
+    onlineMin: parseMinutesCell(onlineMin ?? '', 'online_min'),
+    activeMin: parseMinutesCell(activeMin ?? '', 'active_min'),
     uberTripCount: parseWholeNumber(uberTripCount ?? '', 'uber_trip_count'),
     points: parseWholeNumber(points ?? '', 'points'),
     netFareCents: parseDollarsToCents(netFare ?? ''),

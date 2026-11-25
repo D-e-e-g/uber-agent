@@ -105,12 +105,12 @@ const WEEK_SHAPES: readonly WeekShape[] = [
   },
 ];
 
-function weekRowOf(shape: WeekShape): WeekSummary {
+function weekRowOf(shape: WeekShape, hasMinutes: boolean): WeekSummary {
   return {
     weekStart: shape.start,
     weekEnd: addDays(shape.start, DAYS_PER_WEEK),
-    onlineMin: shape.onlineMin,
-    activeMin: shape.activeMin,
+    onlineMin: hasMinutes ? shape.onlineMin : null,
+    activeMin: hasMinutes ? shape.activeMin : null,
     uberTripCount: 0,
     points: 0,
     netFareCents: shape.netFareCents,
@@ -122,14 +122,14 @@ function weekRowOf(shape: WeekShape): WeekSummary {
 
 /** The week's figures split evenly over its worked days (every figure
  * above divides). */
-function dayRowsOf(shape: WeekShape): DaySummary[] {
+function dayRowsOf(shape: WeekShape, hasMinutes: boolean): DaySummary[] {
   return Array.from({ length: shape.days }, (_, index): DaySummary => {
     const share = (value: number): number => value / shape.days;
     return {
       date: addDays(shape.start, index),
       dayOfWeek: DAYS_OF_WEEK[index] ?? 'Mon',
-      onlineMin: share(shape.onlineMin),
-      activeMin: share(shape.activeMin),
+      onlineMin: hasMinutes ? share(shape.onlineMin) : null,
+      activeMin: hasMinutes ? share(shape.activeMin) : null,
       uberTripCount: 0,
       completedRuns: 0,
       netFareCents: share(shape.netFareCents),
@@ -242,8 +242,14 @@ function runsOf(): Run[] {
 }
 
 /** The store, cut to the weeks named when any are (a record as it stood
- * on an earlier Monday). */
-export function fixtureSource(weekStarts: readonly string[] = FIXTURE_WEEK_STARTS): DatasetSource {
+ * on an earlier Monday). The weeks of `withoutMinutes` are landed as the
+ * website serves them with no minutes typed: pay and trips, no online or
+ * active minutes. */
+export function fixtureSource(
+  weekStarts: readonly string[] = FIXTURE_WEEK_STARTS,
+  withoutMinutes: readonly string[] = [],
+): DatasetSource {
+  const hasMinutes = (shape: WeekShape): boolean => !withoutMinutes.includes(shape.start);
   const shapes = WEEK_SHAPES.filter((shape) => weekStarts.includes(shape.start));
   const inWeeks = (date: string): boolean =>
     shapes.some((shape) => date >= shape.start && date < addDays(shape.start, DAYS_PER_WEEK));
@@ -251,13 +257,16 @@ export function fixtureSource(weekStarts: readonly string[] = FIXTURE_WEEK_START
     label: 'fixture',
     store: {
       runs: runsOf().filter((run) => inWeeks(run.earningsDate)),
-      days: shapes.flatMap(dayRowsOf),
-      weeks: shapes.map(weekRowOf),
+      days: shapes.flatMap((shape) => dayRowsOf(shape, hasMinutes(shape))),
+      weeks: shapes.map((shape) => weekRowOf(shape, hasMinutes(shape))),
     },
     weather: [],
   };
 }
 
-export function openFixtureDb(weekStarts: readonly string[] = FIXTURE_WEEK_STARTS): QueryDb {
-  return openQueryDb(buildDataset([fixtureSource(weekStarts)]));
+export function openFixtureDb(
+  weekStarts: readonly string[] = FIXTURE_WEEK_STARTS,
+  withoutMinutes: readonly string[] = [],
+): QueryDb {
+  return openQueryDb(buildDataset([fixtureSource(weekStarts, withoutMinutes)]));
 }

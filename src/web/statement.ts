@@ -143,14 +143,18 @@ export function parseStatementLines(lines: readonly string[]): StatementMoney {
     .filter((line): line is AmountLine => line !== null);
   const netFareCents = firstAnchorCents(amountLines, FARE_LABEL);
   const promotionCents = optionalAnchorCents(amountLines, PROMOTION_LABEL);
-  const printedOtherCents = firstAnchorCents(amountLines, OTHER_EARNINGS_LABEL);
+  // A week with no other earnings prints no such line: its parts still
+  // have to sum to Your earnings, so a line this reader missed is refused.
+  const printedOtherCents = optionalAnchorCents(amountLines, OTHER_EARNINGS_LABEL);
   const tipCents = firstAnchorCents(amountLines, TIP_LABEL);
   const totalCents = agreeingAnchorCents(amountLines, TOTAL_LABEL);
   // Each part as the statement prints it, so a refusal quotes Uber's lines.
   const printedParts = [
     { label: FARE_LABEL, cents: netFareCents },
     ...(promotionCents === null ? [] : [{ label: PROMOTION_LABEL, cents: promotionCents }]),
-    { label: OTHER_EARNINGS_LABEL, cents: printedOtherCents },
+    ...(printedOtherCents === null
+      ? []
+      : [{ label: OTHER_EARNINGS_LABEL, cents: printedOtherCents }]),
     { label: TIP_LABEL, cents: tipCents },
   ];
   const partsCents = printedParts.reduce((sum, part) => sum + part.cents, 0);
@@ -165,7 +169,7 @@ export function parseStatementLines(lines: readonly string[]): StatementMoney {
   }
   return {
     netFareCents,
-    otherEarningsCents: printedOtherCents + (promotionCents ?? 0),
+    otherEarningsCents: (printedOtherCents ?? 0) + (promotionCents ?? 0),
     tipCents,
     totalCents,
   };
@@ -286,7 +290,11 @@ function workedDates(input: DeriveWeekInput): string[] {
   ].sort();
 }
 
-function toDaySummary(date: string, input: DeriveWeekInput, minutes: DayMinutes): DaySummary {
+function toDaySummary(
+  date: string,
+  input: DeriveWeekInput,
+  minutes: DayMinutes | undefined,
+): DaySummary {
   const runs = input.runs.filter((run) => run.earningsDate === date);
   const earnings = input.otherEarnings.filter((earning) => earning.date === date);
   const runTotalCents = sumBy(runs, (run) => run.totalCents);
@@ -295,8 +303,8 @@ function toDaySummary(date: string, input: DeriveWeekInput, minutes: DayMinutes)
   return DaySummarySchema.parse({
     date,
     dayOfWeek: weekdayOf(date),
-    onlineMin: minutes.onlineMin,
-    activeMin: minutes.activeMin,
+    onlineMin: minutes?.onlineMin ?? null,
+    activeMin: minutes?.activeMin ?? null,
     uberTripCount: sumBy(runs, (run) => run.tripsInRun),
     completedRuns: runs.filter((run) => run.status === 'completed').length,
     netFareCents: runTotalCents - tipCents,
@@ -306,24 +314,29 @@ function toDaySummary(date: string, input: DeriveWeekInput, minutes: DayMinutes)
   });
 }
 
+/** A week's minutes: the sum of its days', or unknown when any day's are.
+ * A sum of the days he did type would read as a shorter week than he drove. */
+function weekMinutesOf(
+  days: readonly DaySummary[],
+  pick: (day: DaySummary) => number | null,
+): number | null {
+  const minutes = days.map(pick);
+  return minutes.some((value) => value === null) ? null : sumBy(minutes, (value) => value ?? 0);
+}
+
 /** The day rows (money derived from the rows, minutes typed) and the week
- * row (money from the statement, minutes and counts summed from the days). */
+ * row (money from the statement, minutes and counts summed from the days).
+ * A worked day he typed no minutes for lands with its minutes unknown (his
+ * word of 2026-11-24): it keeps its pay and trips, and never reads as 0. */
 export function deriveWeek(input: DeriveWeekInput): DerivedWeek {
-  const dated = workedDates(input).map((date) => ({ date, minutes: input.dayMinutes.get(date) }));
-  const untyped = dated.filter((entry) => entry.minutes === undefined).map((entry) => entry.date);
-  if (untyped.length > 0) {
-    throw new StatementError(
-      `no typed Online / Active minutes for ${untyped.join(', ')} - run set-day-minutes for each day first`,
-    );
-  }
-  const days = dated.flatMap(({ date, minutes }) =>
-    minutes === undefined ? [] : [toDaySummary(date, input, minutes)],
+  const days = workedDates(input).map((date) =>
+    toDaySummary(date, input, input.dayMinutes.get(date)),
   );
   const week = WeekSummarySchema.parse({
     weekStart: input.weekStart,
     weekEnd: input.weekEnd,
-    onlineMin: sumBy(days, (day) => day.onlineMin),
-    activeMin: sumBy(days, (day) => day.activeMin),
+    onlineMin: weekMinutesOf(days, (day) => day.onlineMin),
+    activeMin: weekMinutesOf(days, (day) => day.activeMin),
     uberTripCount: sumBy(days, (day) => day.uberTripCount),
     points: sumBy(input.runs, (run) => run.points),
     ...input.statement,

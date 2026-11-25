@@ -104,6 +104,54 @@ describe('the recommendation as he reads it', () => {
     expect(printed('2026-04-14')).toContain('  No Tuesday on your record.');
   });
 
+  it('says of days landed with no online minutes that they are on record and in no hourly rate', () => {
+    const untimed = { withoutMinutes: ['2026-04-06', '2026-04-10', '2026-04-11'] };
+
+    expect(sectionOn(untimed, 'THE DAY')).toStrictEqual([
+      '  4 Saturdays on your record, 3 with online minutes. That is too few to rate (more than 3 with minutes are needed).',
+      '  All days: $19.80 for each hour online, promotions left out.',
+    ]);
+    expect(sectionOn(untimed, 'HOW SURE')).toContain(
+      '  3 of those days have no online minutes: pay for each hour online reads the other 10.',
+    );
+    // The record still runs to its last trip.
+    const other = openRecordDb(untimed);
+    try {
+      expect(renderRecommendation(recommendationOf(other, A_SATURDAY)).split('\n')[0]).toBe(
+        'Going out Saturday 2026-04-18? Your record stops 2026-04-11, 7 days before.',
+      );
+    } finally {
+      other.close();
+    }
+  });
+
+  it('says beside a rated day how many more of that day have no online minutes', () => {
+    const rated = recommendationOf(db, A_SATURDAY);
+    const withTwoMore: Recommendation = { ...rated, day: { ...rated.day, daysWithoutMinutes: 2 } };
+    const withOneMore: Recommendation = { ...rated, day: { ...rated.day, daysWithoutMinutes: 1 } };
+
+    expect(renderRecommendation(withTwoMore)).toContain(
+      '2 more Saturdays have no online minutes and are not in this rate.',
+    );
+    expect(renderRecommendation(withOneMore)).toContain(
+      '1 more Saturday has no online minutes and is not in this rate.',
+    );
+    expect(renderRecommendation(rated)).not.toContain('no online minutes');
+  });
+
+  it('says of a record with no online minutes at all that there is no hourly rate to read, and of one day that it has none', () => {
+    const rated = recommendationOf(db, A_SATURDAY);
+    const of = (daysWithMinutes: number): string =>
+      renderRecommendation({ ...rated, record: { ...rated.record, daysWithMinutes } });
+
+    expect(of(0)).toContain(
+      'None of those days has online minutes: there is no pay for each hour online to read.',
+    );
+    expect(of(12)).toContain(
+      '1 of those days has no online minutes: pay for each hour online reads the other 12.',
+    );
+  });
+
   it('says a wait with the waits it is read from, and not at all on 5 waits or fewer', () => {
     const base = recommendationOf(db, A_SATURDAY);
     const [morning, lunch] = base.times.ranked;

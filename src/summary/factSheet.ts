@@ -192,15 +192,32 @@ export const MAX_STANDOUTS = 3;
 
 // --- the week and the trend ---
 
-function weekDrafts(numbers: WeekNumbers): Draft[] {
+/** What the sheet says of a week landed without its online minutes. */
+export const NO_ONLINE_MINUTES_NOTE =
+  'This week has days with no online minutes captured, so its hours online, its pay for each hour online and its minutes online with no trip are unknown. Say in "made" that the pay for each hour online is unknown this week, and print no figure for it.';
+
+/** What the sheet says of the weeks before when some have no online
+ * minutes: nothing with a digit in it, so no count of weeks can be lifted
+ * into an answer. */
+function untimedTrendNotes(trend: Extract<Trend, { kind: 'trend' }>): Draft[] {
+  if (trend.weeksWithoutMinutes.length === 0) return [];
+  return [
+    note(
+      trend.deadMin === null
+        ? 'Too few of those weeks have online minutes captured for a usual pay for each hour online or usual minutes online with no trip: hold neither against a usual week.'
+        : 'Some of those weeks have no online minutes captured: the usual pay for each hour online and the usual minutes online with no trip read the others.',
+    ),
+  ];
+}
+
+/** The week's online clock: hours, the two hourly rates, minutes with no
+ * trip; one note in their place when the minutes were never captured. */
+function onlineDrafts(numbers: WeekNumbers): Draft[] {
+  if (numbers.onlineMin === null || numbers.deadMin === null) {
+    return [note(NO_ONLINE_MINUTES_NOTE)];
+  }
   const hours = Math.round((numbers.onlineMin / MINUTES_PER_HOUR) * TENTHS) / TENTHS;
   return [
-    heading(`THE WEEK (${numbers.weekStart} to ${numbers.weekEnd})`),
-    entry(moneyFact(WEEK_PAY, numbers.totalCents)),
-    entry(moneyFact('fare', numbers.fareCents)),
-    entry(moneyFact('promotions', numbers.promotionsCents)),
-    entry(moneyFact('tips', numbers.tipCents)),
-    entry(countFact('days worked', numbers.daysWorked, 'day')),
     entry(countFact('hours online', hours, 'hour')),
     ...rateFacts(WEEK_PER_HOUR_ONLINE, numbers.perHrOnlineCents).map(entry),
     ...rateFacts(
@@ -208,6 +225,18 @@ function weekDrafts(numbers: WeekNumbers): Draft[] {
       numbers.perHrOnlineNoPromoCents,
     ).map(entry),
     entry(countFact(WEEK_NO_TRIP_MINUTES, numbers.deadMin, 'minute')),
+  ];
+}
+
+function weekDrafts(numbers: WeekNumbers): Draft[] {
+  return [
+    heading(`THE WEEK (${numbers.weekStart} to ${numbers.weekEnd})`),
+    entry(moneyFact(WEEK_PAY, numbers.totalCents)),
+    entry(moneyFact('fare', numbers.fareCents)),
+    entry(moneyFact('promotions', numbers.promotionsCents)),
+    entry(moneyFact('tips', numbers.tipCents)),
+    entry(countFact('days worked', numbers.daysWorked, 'day')),
+    ...onlineDrafts(numbers),
     entry(countFact('trips', numbers.trips, 'trip')),
     ...(isThinCount(numbers.trips, 'runs')
       ? [note('Too few trips this week to rate pay for each hour on a trip.')]
@@ -222,8 +251,8 @@ function weekDrafts(numbers: WeekNumbers): Draft[] {
   ];
 }
 
-function noTripGap(numbers: WeekNumbers, usualMin: number): FactDraft {
-  const difference = differenceOf(numbers.deadMin, usualMin);
+function noTripGap(weekMin: number, usualMin: number): FactDraft {
+  const difference = differenceOf(weekMin, usualMin);
   return {
     ...countFact(
       'how far the minutes online with no trip are from a usual week',
@@ -254,13 +283,14 @@ function trendDrafts(numbers: WeekNumbers, trend: Trend): Draft[] {
     ];
   }
   const weeks = trend.weeksBefore.length;
-  const usualMin = Math.round(trend.deadMin);
+  const usualMin = trend.deadMin === null ? null : Math.round(trend.deadMin);
   return [
     heading(`TRENDING (a usual week is the ${String(weeks)} worked weeks before this one)`),
     entry(countFact('worked weeks it is held against', weeks, 'week')),
     ...(trend.missingWeeks.length === 0
       ? []
       : [note(`No week of ${trend.missingWeeks.join(', ')} in your record between them.`)]),
+    ...untimedTrendNotes(trend),
     ...[
       moneyFact(USUAL_PAY, trend.payCents),
       ...gapFacts(PAY_GAP, numbers.totalCents, trend.payCents, {
@@ -274,8 +304,10 @@ function trendDrafts(numbers: WeekNumbers, trend: Trend): Draft[] {
         usualSays: USUAL_PER_HOUR_ONLINE,
         hasBar: false,
       }),
-      countFact(USUAL_NO_TRIP_MINUTES, usualMin, 'minute'),
-      noTripGap(numbers, usualMin),
+      ...(usualMin === null ? [] : [countFact(USUAL_NO_TRIP_MINUTES, usualMin, 'minute')]),
+      ...(usualMin === null || numbers.deadMin === null
+        ? []
+        : [noTripGap(numbers.deadMin, usualMin)]),
     ].map(entry),
   ];
 }

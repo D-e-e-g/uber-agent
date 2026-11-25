@@ -1,4 +1,4 @@
-import { measureExpressionOf } from '../agent/meaning.js';
+import { measureExpressionOf, WORKED_DAY_SQL } from '../agent/meaning.js';
 import type { QueryDb } from '../agent/queryDb.js';
 import {
   allRowsOf,
@@ -43,16 +43,20 @@ export interface WeekNumbers {
   readonly weekStart: string;
   /** The Monday after it: the first day not in the week. */
   readonly weekEnd: string;
-  /** Days with online time in the week. */
+  /** Worked days in the week. */
   readonly daysWorked: number;
   readonly totalCents: number;
   readonly fareCents: number;
   readonly promotionsCents: number;
   readonly tipCents: number;
-  readonly onlineMin: number;
-  /** Minutes online with no trip. */
-  readonly deadMin: number;
-  /** Cents for each hour online, unrounded; null with no online time. */
+  /** Day rows of the week with no online minutes captured. */
+  readonly daysWithoutMinutes: number;
+  /** Null when any day of the week has no online minutes captured. */
+  readonly onlineMin: number | null;
+  /** Minutes online with no trip; null with onlineMin. */
+  readonly deadMin: number | null;
+  /** Cents for each hour online, unrounded; null with no online time, or
+   * with online minutes never captured. */
   readonly perHrOnlineCents: number | null;
   readonly perHrOnlineNoPromoCents: number | null;
   /** Completed trips that drove. */
@@ -70,14 +74,20 @@ export type Trend =
       readonly weeksBefore: readonly string[];
       /** Mondays between the first of them and the week with no week row. */
       readonly missingWeeks: readonly string[];
-      /** Days with online time over those weeks. */
+      /** Worked days over those weeks. */
       readonly daysBefore: number;
       /** Their pay, the average for a week, unrounded cents. */
       readonly payCents: number;
-      /** Their pay for each hour online, pooled. */
+      /** Those of them with no online minutes captured: left out of the
+       * two figures below, which read the others. */
+      readonly weeksWithoutMinutes: readonly string[];
+      /** Their pay for each hour online, pooled over those with online
+       * minutes; null when fewer than MIN_TREND_WEEKS of them have any (one
+       * week is no more a usual hour than it is a usual week). */
       readonly perHrOnlineCents: number | null;
-      /** Their minutes online with no trip, the average for a week. */
-      readonly deadMin: number;
+      /** Their minutes online with no trip, the average for a week over
+       * those with online minutes; null on the same rule. */
+      readonly deadMin: number | null;
     };
 
 /** The weeks of the store by the Monday they start on, oldest first. */
@@ -94,31 +104,42 @@ function weeksInSql(weekStarts: readonly string[]): string {
 
 interface WeekPool {
   readonly payCents: number;
-  readonly deadMin: number;
+  readonly deadMin: number | null;
+  readonly weeksWithoutMinutes: readonly string[];
   readonly perHrOnlineCents: number | null;
   readonly perHrOnlineNoPromoCents: number | null;
 }
 
-/** Some weeks as one: pay and dead minutes averaged for a week, the two
- * hourly rates pooled. */
+/** Some weeks as one: pay averaged for a week over all of them; the dead
+ * minutes averaged and the two hourly rates pooled over those with online
+ * minutes only. A week landed without its minutes still has its pay, and
+ * pay over the minutes of the other weeks would be a rate nobody earned. */
 function poolOf(db: QueryDb, weekStarts: readonly string[]): WeekPool {
-  const row = rowOf(
+  const inWeeks = weeksInSql(weekStarts);
+  const pay = rowOf(db, `SELECT AVG(total_cents) AS pay_cents FROM ${WEEK_ROWS} WHERE ${inWeeks}`);
+  const timed = rowOf(
     db,
-    `SELECT AVG(total_cents) AS pay_cents, AVG(dead_min) AS dead_min, ${measureExpressionOf('per_hr_online')} AS per_hr_online, ${measureExpressionOf('per_hr_online_no_promo')} AS per_hr_online_no_promo FROM ${WEEK_ROWS} WHERE ${weeksInSql(weekStarts)}`,
+    `SELECT AVG(dead_min) AS dead_min, ${measureExpressionOf('per_hr_online')} AS per_hr_online, ${measureExpressionOf('per_hr_online_no_promo')} AS per_hr_online_no_promo FROM ${WEEK_ROWS} WHERE ${inWeeks} AND online_min IS NOT NULL`,
+  );
+  const untimed = allRowsOf(
+    db,
+    `SELECT week_start FROM ${WEEK_ROWS} WHERE ${inWeeks} AND online_min IS NULL ORDER BY week_start`,
   );
   return {
-    payCents: wholeOf(row, 'pay_cents'),
-    deadMin: wholeOf(row, 'dead_min'),
-    perHrOnlineCents: numberOf(row, 'per_hr_online'),
-    perHrOnlineNoPromoCents: numberOf(row, 'per_hr_online_no_promo'),
+    payCents: wholeOf(pay, 'pay_cents'),
+    deadMin: numberOf(timed, 'dead_min'),
+    weeksWithoutMinutes: untimed.flatMap((row) => textOf(row, 'week_start') ?? []),
+    perHrOnlineCents: numberOf(timed, 'per_hr_online'),
+    perHrOnlineNoPromoCents: numberOf(timed, 'per_hr_online_no_promo'),
   };
 }
 
-/** Days with online time over the given weeks. */
+/** Worked days over the given weeks (meaning.ts WORKED_DAY_SQL: a day with
+ * online time, or one with a trip whose minutes were never captured). */
 function daysWorkedOf(db: QueryDb, weekStarts: readonly string[]): number {
   const inAnyWeek = weekStarts.map((start) => `(${inWeekSql('date', start)})`).join(' OR ');
   return wholeOf(
-    rowOf(db, `SELECT COUNT(*) AS n_days FROM day_rates WHERE ${inAnyWeek}`),
+    rowOf(db, `SELECT COUNT(*) AS n_days FROM days WHERE ${WORKED_DAY_SQL} AND (${inAnyWeek})`),
     'n_days',
   );
 }
@@ -147,12 +168,19 @@ export function weekNumbersOf(db: QueryDb, weekStart: string): WeekNumbers {
     weekStart,
     weekEnd: weekEndOf(weekStart),
     daysWorked: daysWorkedOf(db, [weekStart]),
+    daysWithoutMinutes: wholeOf(
+      rowOf(
+        db,
+        `SELECT COUNT(*) AS n_days FROM days WHERE online_min IS NULL AND ${inWeekSql('date', weekStart)}`,
+      ),
+      'n_days',
+    ),
     totalCents: wholeOf(week, 'total_cents'),
     fareCents: wholeOf(week, 'net_fare_cents'),
     promotionsCents: wholeOf(week, 'promotions_cents'),
     tipCents: wholeOf(week, 'tip_cents'),
-    onlineMin: wholeOf(week, 'online_min'),
-    deadMin: wholeOf(week, 'dead_min'),
+    onlineMin: numberOf(week, 'online_min'),
+    deadMin: numberOf(week, 'dead_min'),
     perHrOnlineCents: pool.perHrOnlineCents,
     perHrOnlineNoPromoCents: pool.perHrOnlineNoPromoCents,
     trips: wholeOf(trips, 'n'),
@@ -178,13 +206,16 @@ export function trendOf(db: QueryDb, weekStart: string): Trend {
   const weeksBefore = before.slice(-TREND_WEEKS);
   const [first = weekStart] = weeksBefore;
   const pool = poolOf(db, weeksBefore);
+  const timedWeeks = weeksBefore.length - pool.weeksWithoutMinutes.length;
+  const hasUsualOnline = timedWeeks >= MIN_TREND_WEEKS;
   return {
     kind: 'trend',
     weeksBefore,
     missingWeeks: missingWeeksOf(first, weekStart, known),
     daysBefore: daysWorkedOf(db, weeksBefore),
     payCents: pool.payCents,
-    perHrOnlineCents: pool.perHrOnlineCents,
-    deadMin: pool.deadMin,
+    weeksWithoutMinutes: pool.weeksWithoutMinutes,
+    perHrOnlineCents: hasUsualOnline ? pool.perHrOnlineCents : null,
+    deadMin: hasUsualOnline ? pool.deadMin : null,
   };
 }

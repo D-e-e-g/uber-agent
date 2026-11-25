@@ -699,7 +699,7 @@ describe('ingest-web command', () => {
     expect(await storeFiles(dataDir)).toStrictEqual(before);
   });
 
-  it('refuses a worked day with no typed minutes, naming the date and set-day-minutes, writing nothing', async () => {
+  it('lands a worked day with no typed minutes: its minutes empty, never 0, the hourly rate said to be unknown, and filled in by a later replay', async () => {
     // Arrange
     const { capturesDir } = await writeSyntheticWeek();
     const dataDir = await webDataDir();
@@ -708,10 +708,22 @@ describe('ingest-web command', () => {
     const result = await runCli(['ingest-web', capturesDir, '--data', dataDir], keylessEnv());
 
     // Assert
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain(SYNTHETIC_DAY);
-    expect(result.stderr).toContain('set-day-minutes');
-    expect(await readdir(dataDir)).toStrictEqual([]);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain(
+      `  No Online / Active minutes typed for ${SYNTHETIC_DAY}: that day lands with its pay and any trips, and pay for each hour online is unknown for it and for the week. To fill them in, run set-day-minutes for each day, then ingest-web again.`,
+    );
+    expect(result.stdout).toContain(
+      "Hours online and pay for each hour online: unknown, 1 of this week's days has no online minutes.",
+    );
+    const untyped = await storeFiles(dataDir);
+    expect(untyped['days.csv']).toBe(EXPECTED_DAYS_CSV.replace(',190,165,', ',,,'));
+    expect(untyped['weeks.csv']).toBe(EXPECTED_WEEKS_CSV.replace(',190,165,', ',,,'));
+    // The minutes typed later, the same capture replayed: the week is whole.
+    await typeMinutes(dataDir);
+    expect((await runCli(['ingest-web', capturesDir, '--data', dataDir], keylessEnv())).code).toBe(
+      0,
+    );
+    expect((await storeFiles(dataDir))['days.csv']).toBe(EXPECTED_DAYS_CSV);
   });
 
   it('refuses the committed golden dir by name, leaving golden/ untouched', async () => {

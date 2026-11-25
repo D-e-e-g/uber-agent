@@ -125,6 +125,35 @@ describe('parseStatementLines', () => {
     expect(money).toStrictEqual(GOLDEN_WEEK_MONEY);
   });
 
+  it('reads a week with no Other earnings line as $0.00 of other earnings, its parts still summed against Your earnings', () => {
+    // Arrange - as the statement of a week with fares and tips alone prints.
+    const lines = [
+      'Breakdown of Your earnings',
+      'Fare $486.66',
+      'Fare $24.08',
+      'Base $462.58',
+      'Tip $106.16',
+      'Your earnings $592.82',
+    ];
+
+    // Act
+    const money = parseStatementLines(lines);
+    const refusal = refusalOf(() =>
+      parseStatementLines(lines.map((line) => (line === 'Tip $106.16' ? 'Tip $100.00' : line))),
+    );
+
+    // Assert
+    expect(money).toStrictEqual({
+      netFareCents: 48666,
+      otherEarningsCents: 0,
+      tipCents: 10616,
+      totalCents: 59282,
+    });
+    expect(refusal.message).toBe(
+      'statement breakdown does not sum: Fare $486.66 + Tip $100.00 = $586.66, but Your earnings is $592.82',
+    );
+  });
+
   it('normalizes each line before matching it', () => {
     // Arrange
     const messy = STATEMENT_LINES.map((line) =>
@@ -229,7 +258,19 @@ describe('parseStatementLines', () => {
     expect(refusal.message).toMatch(/1,?150\.89/);
   });
 
-  it.each([['Fare'], ['Other earnings'], ['Tip'], ['Your earnings']])(
+  it('refuses a statement that lost the "Other earnings" line it should have: the parts no longer sum', () => {
+    // Act - Uber prints no such line in a week with none, so its absence is
+    // not refused by name; the $35.23 it carried here is still missed.
+    const refusal = refusalOf(() => parseStatementLines(withoutLabel('Other earnings')));
+
+    // Assert
+    expect(refusal.name).toBe('StatementError');
+    expect(refusal.message).toContain(
+      'statement breakdown does not sum: Fare $946.60 + Tip $169.05',
+    );
+  });
+
+  it.each([['Fare'], ['Tip'], ['Your earnings']])(
     'refuses a statement with no "%s" line, naming the missing label - never assumes $0',
     (label) => {
       // Act
@@ -521,7 +562,7 @@ describe('deriveWeek - days', () => {
     expect(derived.week.onlineMin).toBe(420);
   });
 
-  it('refuses worked days with no typed minutes, naming every such date in order in one message', () => {
+  it('lands a worked day he typed no minutes for with its minutes unknown, never 0, and the week unknown with it', () => {
     // Arrange - Thursday's run fed before Wednesday's; only Tuesday was typed.
     const thursday = run({
       runUuid: 'b0000000-0000-4000-8000-000000000005',
@@ -535,14 +576,31 @@ describe('deriveWeek - days', () => {
     });
 
     // Act
-    const refusal = refusalOf(() => deriveWeek(input));
+    const { days, week } = deriveWeek(input);
+
+    // Assert - the days keep their pay and trips; a sum of the minutes he
+    // did type would read as a shorter week than he drove.
+    expect(days.map((day) => [day.date, day.onlineMin, day.activeMin])).toStrictEqual([
+      [TUE, 240, 150],
+      [WED, null, null],
+      [THU, null, null],
+    ]);
+    expect(days.every((day) => day.totalCents > 0)).toBe(true);
+    expect(week).toMatchObject({ onlineMin: null, activeMin: null });
+  });
+
+  it('passes the reconcile gate with unknown minutes: the money still has to equal the statement', () => {
+    // Arrange
+    const input = weekInput({ dayMinutes: new Map() });
+    const { days, week } = deriveWeek(input);
+
+    // Act
+    const passing = reconcile(input.runs, days, week);
+    const lagged = reconcile(input.runs, days, { ...week, tipCents: week.tipCents + 150 });
 
     // Assert
-    expect(refusal.name).toBe('StatementError');
-    expect(refusal.message).toContain(WED);
-    expect(refusal.message).toContain(THU);
-    expect(refusal.message.indexOf(WED)).toBeLessThan(refusal.message.indexOf(THU));
-    expect(refusal.message).not.toContain(TUE);
+    expect(passing).toStrictEqual({ ok: true, failures: [] });
+    expect(lagged.failures.map((failure) => failure.check)).toContain('week_tips');
   });
 
   it('leaves its inputs untouched', () => {

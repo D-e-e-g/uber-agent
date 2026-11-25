@@ -5,9 +5,9 @@ import { errorMessageOf } from '../errors.js';
 import { formatCentsToDisplayDollars } from '../money.js';
 import { assertOutsideGoldenDir } from '../paths.js';
 import { reconcile, type ReconcileReport } from '../pipeline/reconcile.js';
-import { describeZodIssues } from '../schemas.js';
+import { describeZodIssues, type DaySummary } from '../schemas.js';
 import { describeStoreTarget, loadDataStore, mergeDataset, saveDataStore } from '../store/csv.js';
-import { loadMinutes, minutesByDate } from '../store/minutes.js';
+import { loadMinutes, minutesByDate, type DayMinutes } from '../store/minutes.js';
 import {
   CapturedFeedSchema,
   CapturedStatementSchema,
@@ -152,10 +152,17 @@ interface ReplayOutcome {
   capturesDir: string;
   captured: CapturedWeek;
   normalized: NormalizedWeek;
-  days: readonly { date: string; dayOfWeek: string; totalCents: number }[];
+  days: readonly {
+    date: string;
+    dayOfWeek: string;
+    totalCents: number;
+    onlineMin: number | null;
+  }[];
   week: { weekStart: string; weekEnd: string; totalCents: number };
   gate: ReconcileReport;
   storeLine: string | null;
+  /** Days with no typed minutes that kept the store's. */
+  keptMinutesDates: readonly string[];
 }
 
 const TIPS_CHECK = 'week_tips';
@@ -178,6 +185,54 @@ function statementHintOf(gate: ReconcileReport): string | null {
   return failed.some((check) => STATEMENT_CHECKS.has(check)) ? OTHER_MONEY_HINT : null;
 }
 
+/** Said of the days he typed no minutes for. A day the store already
+ * holds minutes for keeps them. Any other lands with its trips and pay,
+ * and what is then unknown is named, with the way to fill it in later. */
+function untypedMinutesNotes(outcome: ReplayOutcome): string[] {
+  const kept = outcome.keptMinutesDates;
+  const unknown = outcome.days.filter((day) => day.onlineMin === null).map((day) => day.date);
+  const one = unknown.length === 1;
+  const noRun = unknown.filter(
+    (date) => !outcome.normalized.runs.some((run) => run.earningsDate === date),
+  );
+  return [
+    ...(kept.length === 0
+      ? []
+      : [
+          `No Online / Active minutes typed for ${kept.join(', ')}: the minutes the store already holds for ${kept.length === 1 ? 'it' : 'them'} were kept.`,
+        ]),
+    ...(unknown.length === 0 || !outcome.gate.ok
+      ? []
+      : [
+          `No Online / Active minutes typed for ${unknown.join(', ')}: ${one ? 'that day lands' : 'those days land'} with ${one ? 'its' : 'their'} pay and any trips, and pay for each hour online is unknown for ${one ? 'it' : 'them'} and for the week. To fill them in, run set-day-minutes for each day, then ingest-web again.`,
+        ]),
+    ...(noRun.length === 0 || !outcome.gate.ok
+      ? []
+      : [
+          `${noRun.join(', ')}: no run that day, only other earnings. If you were not online then, set-day-minutes <date> 0 0 says so.`,
+        ]),
+  ];
+}
+
+/** The minutes each day of the replay reads: the typed ones first; for a
+ * day with none typed, the minutes the store already holds for it (a week
+ * that first came in through screenshots, or was typed and landed before).
+ * Landing without minutes must never turn known minutes into unknown. */
+function minutesForReplay(
+  typed: ReadonlyMap<string, DayMinutes>,
+  stored: readonly DaySummary[],
+): { minutes: ReadonlyMap<string, DayMinutes>; storedDates: ReadonlySet<string> } {
+  const fromStore = stored.flatMap((day): [string, DayMinutes][] =>
+    typed.has(day.date) || day.onlineMin === null || day.activeMin === null
+      ? []
+      : [[day.date, { onlineMin: day.onlineMin, activeMin: day.activeMin }]],
+  );
+  return {
+    minutes: new Map([...typed, ...fromStore]),
+    storedDates: new Set(fromStore.map(([date]) => date)),
+  };
+}
+
 function formatReport(outcome: ReplayOutcome): string {
   const { captured, normalized, days, week, gate } = outcome;
   const lines = [
@@ -189,7 +244,7 @@ function formatReport(outcome: ReplayOutcome): string {
     }),
     `Week ${week.weekStart} to ${week.weekEnd}: $${formatCentsToDisplayDollars(week.totalCents)}.`,
   ];
-  const notes = [...normalized.notes, ...strayCardNotes(captured)];
+  const notes = [...normalized.notes, ...strayCardNotes(captured), ...untypedMinutesNotes(outcome)];
   if (notes.length > 0) {
     lines.push('Notes:', ...notes.map((note) => `  ${note}`));
   }
@@ -214,8 +269,9 @@ async function statementMoneyOf(captured: CapturedWeek): Promise<StatementMoney>
 }
 
 /** Replay a captured week through normalize -> statement -> deriveWeek ->
- * reconcile -> store. The store is loaded and written only after a passing
- * gate; a failing gate returns the report without touching the data dir. */
+ * reconcile -> store. The store is read for the minutes it already holds
+ * and written only after a passing gate; a failing gate returns the report
+ * without touching the data dir. */
 export async function ingestWeb(options: IngestWebOptions): Promise<IngestWebResult> {
   const dataRoot = path.resolve(options.dataDir);
   assertOutsideGoldenDir(dataRoot, 'ingest');
@@ -223,7 +279,11 @@ export async function ingestWeb(options: IngestWebOptions): Promise<IngestWebRes
   const captured = await readCapturedWeek(capturesDir);
   const normalized = normalizeWeek({ activities: captured.activities, cards: captured.cards });
   const statement = await statementMoneyOf(captured);
-  const minutes = minutesByDate(await loadMinutes(dataRoot));
+  const existing = await loadDataStore(dataRoot);
+  const { minutes, storedDates } = minutesForReplay(
+    minutesByDate(await loadMinutes(dataRoot)),
+    existing.days,
+  );
   const { days, week } = deriveWeek({
     weekStart: captured.weekStart,
     weekEnd: captured.weekEnd,
@@ -233,7 +293,8 @@ export async function ingestWeb(options: IngestWebOptions): Promise<IngestWebRes
     dayMinutes: minutes,
   });
   const gate = reconcile(normalized.runs, days, week);
-  const outcomeBase = { capturesDir, captured, normalized, days, week, gate };
+  const keptMinutesDates = days.map((day) => day.date).filter((date) => storedDates.has(date));
+  const outcomeBase = { capturesDir, captured, normalized, days, week, gate, keptMinutesDates };
   if (!gate.ok) {
     return {
       ok: false,
@@ -241,7 +302,6 @@ export async function ingestWeb(options: IngestWebOptions): Promise<IngestWebRes
       weekStart: week.weekStart,
     };
   }
-  const existing = await loadDataStore(dataRoot);
   await saveDataStore(dataRoot, mergeDataset(existing, { runs: normalized.runs, days, week }));
   return {
     ok: true,

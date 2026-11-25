@@ -65,15 +65,23 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
 - `set-day-minutes`: the day's Online and Active minutes as the app shows
   them, typed once per worked day into `minutes.csv` beside the other CSVs
   (replace by date). The site serves the runs and the statement but no
-  per-day minutes, so `ingest-web` refuses a week with a worked day missing
-  here, naming the dates. Keyless; refuses `golden/`.
+  per-day minutes. They are optional: a worked day with none typed still
+  lands, with its trips and pay and its minutes left empty (unknown, never
+  0), and `ingest-web` names those days. Type them later and replay the
+  same capture to fill them in. Keyless; refuses `golden/`.
 - `ingest-web`: the keyless replay of a captured week: rows normalized (the
   earnings day starts at 4 AM, money from the trip card's settled breakdown),
   the statement PDF read for the week's Fare, Other earnings, Tip and Your
   earnings, day rows derived from the rows with the typed minutes, and the
   same reconcile gate as the screenshot path: the week's money must equal
   the statement to the cent or nothing is written (re-pull after the tips
-  settle). Two cases the site serves oddly land with a note in the report. A
+  settle). A day with no typed minutes lands without them, and the week's
+  minutes are then unknown too: pay for each hour online is unknown for
+  that day and that week, and everything that reads it says so instead of
+  printing a rate (the weekly summary, `recommend`, the chat's `day_rates`
+  view, which holds only days with online time). Pay for each hour on a
+  trip, the zones, the trip types and the times of day read every trip and
+  are whole. Two cases the site serves oddly land with a note in the report. A
   paid Quest is its own `Promotion` group on the statement and two rows in
   the feed (a marker and a payout): it is counted once, as other earnings. A
   bundled run that took on more orders after its feed row was written is

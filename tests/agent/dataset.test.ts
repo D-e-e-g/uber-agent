@@ -17,6 +17,7 @@ import {
   makeWeek,
   withoutHour,
 } from '../eval/fixtures.js';
+import { openRecordDb } from '../recommend/recordFixture.js';
 
 // The read model's row sets (M4 Task 4): every --data dir merged into one
 // dataset of run, day, and week rows, each run carrying its derived clock,
@@ -275,6 +276,38 @@ describe('the dataset of golden/', () => {
     expect(merged.runs).toStrictEqual(dataset.runs);
     expect(merged.weather).toHaveLength(216);
     expect(merged.weather).toStrictEqual(hours);
+  });
+});
+
+describe('a day landed with no online minutes', () => {
+  it('holds NULL minutes, never 0, keeps its pay, and is in no per-hour-online rate', () => {
+    const db = openRecordDb({ withoutMinutes: ['2026-04-10', '2026-04-11'] });
+    try {
+      const rowsOf = (sql: string): readonly unknown[] => {
+        const result = db.runQuery(sql);
+        if (!result.ok) throw new Error(result.message);
+        return result.rows;
+      };
+
+      expect(
+        rowsOf(
+          'SELECT date, online_min, active_min, dead_min, total_cents > 0 AS paid FROM days WHERE online_min IS NULL ORDER BY date',
+        ),
+      ).toStrictEqual([
+        { date: '2026-04-10', online_min: null, active_min: null, dead_min: null, paid: 1 },
+        { date: '2026-04-11', online_min: null, active_min: null, dead_min: null, paid: 1 },
+      ]);
+      expect(rowsOf('SELECT COUNT(*) AS n_days FROM day_rates')).toStrictEqual([{ n_days: 11 }]);
+      expect(
+        rowsOf("SELECT online_min, active_min FROM weeks WHERE week_start = '2026-04-06'"),
+      ).toStrictEqual([{ online_min: null, active_min: null }]);
+      // Their trips are whole: an hour on a trip needs no online minutes.
+      expect(
+        rowsOf("SELECT COUNT(*) > 0 AS has_trips FROM trips WHERE earnings_date = '2026-04-11'"),
+      ).toStrictEqual([{ has_trips: 1 }]);
+    } finally {
+      db.close();
+    }
   });
 });
 

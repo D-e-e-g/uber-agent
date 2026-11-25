@@ -523,19 +523,40 @@ describe('loadDataStore', () => {
     ]);
   });
 
-  it('rejects an empty online_min naming the file and line instead of reading 0', async () => {
-    // Arrange - Number('') === 0, so without the whole-number guard a blanked
-    // field would silently zero the day's online minutes (I9b).
+  const DAYS_HEADER_LINE =
+    'date,day_of_week,online_min,active_min,uber_trip_count,completed_runs,net_fare,other_earnings,tip,total\n';
+  const WEEKS_HEADER_LINE =
+    'week_start,week_end,online_min,active_min,uber_trip_count,net_fare,other_earnings,tip,total,points\n';
+
+  it('reads empty online_min and active_min as unknown, never 0, and writes them back empty', async () => {
+    // Arrange - a day and a week landed from the website with no minutes typed.
+    const dir = await tempDir();
+    const days = `${DAYS_HEADER_LINE}2026-06-02,Tue,,,4,3,56.42,0.0,11.91,68.33\n`;
+    const weeks = `${WEEKS_HEADER_LINE}2026-06-01,2026-06-08,,,4,56.42,0.0,11.91,68.33,0\n`;
+    await writeFile(path.join(dir, 'days.csv'), days);
+    await writeFile(path.join(dir, 'weeks.csv'), weeks);
+
+    // Act
+    const store = await loadDataStore(dir);
+
+    // Assert
+    expect(store.days[0]).toMatchObject({ onlineMin: null, activeMin: null, totalCents: 6833 });
+    expect(store.weeks[0]).toMatchObject({ onlineMin: null, activeMin: null });
+    expect(serializeDays(store.days)).toBe(days);
+    expect(serializeWeeks(store.weeks)).toBe(weeks);
+  });
+
+  it('rejects one of the two minutes empty without the other, naming the file and line', async () => {
+    // Arrange - Number('') === 0, so a blanked field must never read as 0 (I9b).
     const dir = await tempDir();
     await writeFile(
       path.join(dir, 'days.csv'),
-      'date,day_of_week,online_min,active_min,uber_trip_count,completed_runs,net_fare,other_earnings,tip,total\n' +
-        '2026-06-02,Tue,,165,4,3,56.42,0.0,11.91,68.33\n',
+      `${DAYS_HEADER_LINE}2026-06-02,Tue,,165,4,3,56.42,0.0,11.91,68.33\n`,
     );
 
     // Act + Assert
     await expect(loadDataStore(dir)).rejects.toThrow(
-      /days\.csv:2: online_min is not a whole number: ""/,
+      /days\.csv:2: .*online and active minutes are known together or not at all/,
     );
   });
 

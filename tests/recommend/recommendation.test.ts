@@ -36,6 +36,7 @@ describe('the recommendation for a day (unit: one test per rule)', () => {
       expect(day).toStrictEqual({
         dayOfWeek: 'Sat',
         days: 4,
+        daysWithoutMinutes: 0,
         rateCents: 2200,
         place: 1,
         ratedDays: 3,
@@ -224,6 +225,7 @@ describe('the recommendation for a day (unit: one test per rule)', () => {
     it('says how much record there is and how many days it stops before the day asked about', () => {
       expect(recommendationOf(db, A_SATURDAY).record).toStrictEqual({
         days: RECORD_DAYS,
+        daysWithMinutes: RECORD_DAYS,
         trips: RECORD_TRIPS,
         firstDay: RECORD_FIRST_DAY,
         lastDay: RECORD_LAST_DAY,
@@ -232,6 +234,70 @@ describe('the recommendation for a day (unit: one test per rule)', () => {
       expect(recommendationOf(db, '2026-05-30').record.ageDays).toBe(49);
       // A day inside the record is not ahead of it.
       expect(recommendationOf(db, '2026-03-21').record.ageDays).toBe(0);
+    });
+
+    describe('days landed with no online minutes (his word of 2026-11-24)', () => {
+      // The last week of the record, as the website serves it with no
+      // minutes typed: a Monday, a Friday and a Saturday.
+      const LAST_WEEK = ['2026-04-06', '2026-04-10', '2026-04-11'];
+      let untimed: QueryDb;
+      beforeAll(() => {
+        untimed = openRecordDb({ withoutMinutes: LAST_WEEK });
+      });
+      afterAll(() => {
+        untimed.close();
+      });
+
+      it('keeps such days on the record, so it still runs to its last trip, and counts the days a rate can read apart', () => {
+        expect(recommendationOf(untimed, A_SATURDAY).record).toStrictEqual({
+          days: RECORD_DAYS,
+          daysWithMinutes: RECORD_DAYS - LAST_WEEK.length,
+          trips: RECORD_TRIPS,
+          firstDay: RECORD_FIRST_DAY,
+          lastDay: RECORD_LAST_DAY,
+          ageDays: 7,
+        });
+      });
+
+      it("leaves such a day out of its day of the week's rate, never as a day of 0 minutes: 3 Saturdays with minutes are too few to rate", () => {
+        const { day } = recommendationOf(untimed, A_SATURDAY);
+
+        expect(day).toMatchObject({
+          days: 3,
+          daysWithoutMinutes: 1,
+          rateCents: null,
+          place: null,
+          // Wednesday alone keeps more than 3 days with minutes.
+          ratedDays: 1,
+        });
+        // The all-days rate reads the 10 days with minutes, as if the
+        // other 3 had never been worked: no pay over hours nobody counted.
+        const neverWorked = openRecordDb({ withoutDays: LAST_WEEK });
+        try {
+          expect(day.allDaysRateCents).toBe(
+            recommendationOf(neverWorked, A_SATURDAY).day.allDaysRateCents,
+          );
+        } finally {
+          neverWorked.close();
+        }
+      });
+
+      it('still splits the times of day by that day of the week: 4 worked Saturdays are enough, whatever their minutes', () => {
+        const timed = recommendationOf(db, A_SATURDAY);
+        const sameDay = recommendationOf(untimed, A_SATURDAY);
+
+        expect(sameDay.day.place).toBeNull();
+        expect(sameDay.times.scope).toBe('day of week');
+        expect(sameDay.times).toStrictEqual(timed.times);
+      });
+
+      it('still reads the times of day and the zones from every trip: an hour on a trip needs no online minutes', () => {
+        const timed = recommendationOf(db, '2026-04-15');
+        const sameDay = recommendationOf(untimed, '2026-04-15');
+
+        expect(sameDay.times).toStrictEqual(timed.times);
+        expect(sameDay.zones).toStrictEqual(timed.zones);
+      });
     });
 
     it('refuses a store with nothing landed, and a day that is not a date', () => {

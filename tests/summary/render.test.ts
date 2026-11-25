@@ -69,6 +69,52 @@ describe('the weekly summary as he reads it', () => {
     expect(textOf(FIXTURE_WEEK)).toBe(FIXTURE_WEEK_TEXT);
   });
 
+  it('a week landed with no online minutes says its hourly rate is unknown, never $0.00, and still prints the money and the trips', () => {
+    const db = openFixtureDb(undefined, [FIXTURE_WEEK]);
+    try {
+      const text = renderWeeklySummary(weeklySummaryOf(db, FIXTURE_WEEK));
+
+      expect(text).toContain('$450.00: fare $300.00, promotions $50.00, tips $100.00.');
+      expect(text).toContain(
+        "Hours online and pay for each hour online: unknown, 5 of this week's days have no online minutes.",
+      );
+      expect(text).toContain(
+        'For each hour online, and online with no trip: unknown this week, it has days with no online minutes.',
+      );
+      expect(text).not.toContain('0 h 0 m online');
+      expect(text).not.toContain('no rate for each hour online');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('says which weeks the usual hourly rate leaves out when one of them has no online minutes', () => {
+    const db = openFixtureDb(undefined, ['2026-03-16']);
+    try {
+      const text = renderWeeklySummary(weeklySummaryOf(db, FIXTURE_WEEK));
+
+      expect(text).toContain(
+        'The usual for each hour online reads 3 of those weeks: 2026-03-16 has no online minutes.',
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it('holds the hourly rate to no usual when fewer than 3 of the weeks before have online minutes: one week is not a usual hour', () => {
+    const db = openFixtureDb(undefined, ['2026-03-09', '2026-03-16']);
+    try {
+      const text = renderWeeklySummary(weeklySummaryOf(db, FIXTURE_WEEK));
+
+      expect(text).toContain(
+        'For each hour online, and online with no trip: no usual to hold them to, only 2 of the weeks before have online minutes and it takes 3.',
+      );
+      expect(text).toContain('Pay for the week: down 10% ($450.00 against $500.00 a week).');
+    } finally {
+      db.close();
+    }
+  });
+
   it('the first week of a record reads as a first week: no trend, and the rankings are that week alone', () => {
     const text = textOf('2026-03-02');
 

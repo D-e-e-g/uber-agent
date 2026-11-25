@@ -536,6 +536,22 @@ describe('reconcileWeek', () => {
     expect(reconcileWeek(goldenDays, goldenWeek)).toEqual([]);
   });
 
+  it('refuses a week that states minutes while a day of it has none: the sum would be short', () => {
+    const [first, ...rest] = goldenDays;
+    if (first === undefined) throw new Error('the golden week has days');
+    const days = [{ ...first, onlineMin: null, activeMin: null }, ...rest];
+
+    const failures = reconcileWeek(days, goldenWeek);
+
+    expect(failures.map((failure) => failure.check)).toStrictEqual([
+      'week_online_min',
+      'week_active_min',
+    ]);
+    expect(failures[0]?.message).toContain(
+      `the week states online minutes but ${first.date} has none`,
+    );
+  });
+
   it('reports week_online_min when minute drift exceeds ±(days/2)', () => {
     // Σ(day online) = 2416; a drift of 3 is allowed for 6 days, 4 is not.
     const drifted = WeekSummarySchema.parse({ ...goldenWeek, onlineMin: 2420 });

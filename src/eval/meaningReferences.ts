@@ -7,6 +7,7 @@ import {
   LIKE_LENGTH_MINUTES,
   TIME_OF_DAY_BANDS,
   TRIP_TYPES,
+  WORKED_DAY_SQL,
 } from '../agent/meaning.js';
 import type { QueryDb } from '../agent/queryDb.js';
 import type { Trust } from '../agent/protocol.js';
@@ -256,19 +257,20 @@ function perHourOnTripByType(db: QueryDb): QuestionReference {
   };
 }
 
+/** The later starts among the days with online minutes: the question is
+ * pay for each hour online, and a day landed without its minutes has no
+ * such rate to compare, whenever it started. */
 function laterStart(db: QueryDb): QuestionReference {
-  const lateSql = `SELECT COUNT(*) AS n_days FROM day_shape WHERE ${LATE_START_COLUMN} = 1`;
+  const timedDays = (isLate: 0 | 1): string =>
+    `SELECT COUNT(*) AS n_days FROM day_shape WHERE ${LATE_START_COLUMN} = ${String(isLate)} AND date IN (SELECT date FROM day_rates)`;
+  const lateSql = timedDays(1);
   const late = countOf(db, lateSql, 'n_days');
-  const early = countOf(
-    db,
-    `SELECT COUNT(*) AS n_days FROM day_shape WHERE ${LATE_START_COLUMN} = 0`,
-    'n_days',
-  );
+  const early = countOf(db, timedDays(0), 'n_days');
   return {
     number: 8,
     trust: bothThickTrust(late, early, 'days'),
     facts: countFact(
-      `the days that started at ${LATE_START_LABEL} or later`,
+      `the days with online time that started at ${LATE_START_LABEL} or later`,
       pinCell(db, lateSql, 'n_days', COUNT_DECIMALS),
     ),
   };
@@ -366,21 +368,21 @@ function snow(db: QueryDb): QuestionReference {
   return { number: 13, trust, facts: [] };
 }
 
-/** Promotions over the days with online time (day_rates), the view the
- * glossary sends the model to; a day with pay and no online time would
- * fall outside both, and neither stored data set has one (checked
- * 2026-10-27). */
+/** Promotions and pay in all, over every day of the store (days): a day
+ * landed with no online minutes has pay and is not in day_rates, so a
+ * total read there would be short of what he was paid. Trust rests on the
+ * worked days. */
 function promotions(db: QueryDb): QuestionReference {
-  const days = countOf(db, DAY_COUNT_SQL, 'n_days');
+  const days = countOf(db, `SELECT COUNT(*) AS n_days FROM days WHERE ${WORKED_DAY_SQL}`, 'n_days');
   const promo = pinCell(
     db,
-    'SELECT SUM(promotions_cents) AS promotions_cents FROM day_rates',
+    'SELECT SUM(other_earnings_cents) AS promotions_cents FROM days',
     'promotions_cents',
     COUNT_DECIMALS,
   );
   const total = pinCell(
     db,
-    'SELECT SUM(total_cents) AS total_cents FROM day_rates',
+    'SELECT SUM(total_cents) AS total_cents FROM days',
     'total_cents',
     COUNT_DECIMALS,
   );

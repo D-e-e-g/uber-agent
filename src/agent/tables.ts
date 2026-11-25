@@ -101,9 +101,11 @@ export const DAYS_TABLE: TableSpec<DayRow> = {
   columns: {
     date: text('YYYY-MM-DD earnings day (joins runs.earnings_date)'),
     day_of_week: text('Mon..Sun'),
-    online_min: integer('minutes online in the app that day'),
-    active_min: integer('minutes on a run that day'),
-    dead_min: integer('online_min - active_min: minutes online with no run'),
+    online_min: integer(
+      'minutes online in the app that day; NULL when they were never captured (the day keeps its pay and trips, is not in day_rates and has no per-hour-online rate: unknown, never 0)',
+    ),
+    active_min: integer('minutes on a run that day; NULL with online_min'),
+    dead_min: integer('online_min - active_min: minutes online with no run; NULL with online_min'),
     uber_trip_count: integer("the app's trip count (a run bundles one or more trips)"),
     completed_runs: integer('runs completed that day'),
     net_fare_cents: integer('fares before tips'),
@@ -128,8 +130,10 @@ export const WEEKS_TABLE: TableSpec<WeekRow> = {
   columns: {
     week_start: text('YYYY-MM-DD first day of the pay week'),
     week_end: text('YYYY-MM-DD last day of the pay week'),
-    online_min: integer('minutes online over the week'),
-    active_min: integer('minutes on a run over the week'),
+    online_min: integer(
+      'minutes online over the week; NULL when any of its days has none captured (never divide the week pay by it then)',
+    ),
+    active_min: integer('minutes on a run over the week; NULL with online_min'),
     uber_trip_count: integer("the app's trip count for the week"),
     net_fare_cents: integer('fares before tips'),
     other_earnings_cents: integer('promotions and other non-fare pay, incl. lagged adjustments'),
