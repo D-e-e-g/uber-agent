@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 import { TRUST_WORDS, type Trust } from '../agent/protocol.js';
 import type { QueryDb, QueryRow, SqlValue } from '../agent/queryDb.js';
-import { isThinCount, type ThinUnit } from '../agent/sampleSize.js';
+import { isThinCount, THIN_LIMITS, type ThinUnit } from '../agent/sampleSize.js';
 import { WAIT_MIN_SQL, WAIT_ROWS_SQL } from '../agent/waitRule.js';
 import { CHOOSABLE_ZONE_QUALITIES } from '../agent/zoneLabels.js';
 import { describeZodIssues } from '../schemas.js';
@@ -41,7 +41,11 @@ import { describeZodIssues } from '../schemas.js';
 //   solid or partly thin when the pinned slices are thick (a leader question
 //   needs two thick groups to compare); partly thin or no call otherwise;
 //   the rain question no call until rain runs are thick, then solid only
-//   once they spread over enough days. The words say how far the data carries
+//   once they spread over enough days; and while no rain group of one day
+//   of the week and one time of day is thick by itself, no call passes
+//   beside solid and partly thin, since the chat's rain rule compares
+//   inside those groups and an answer resting on thin ones honestly
+//   declines (his ruling of 2026-11-25). The words say how far the data carries
 //   the answer (his decision of 2026-11-07): solid on thick rows, partly thin
 //   with thin rows shown, no call when the answer declines. The word never
 //   depends on which question was asked (his ruling of 2026-11-25), so the
@@ -322,17 +326,31 @@ function fixedSlices(
   };
 }
 
+/** The rain groups the chat's rain rule compares inside (one day of the
+ * week, one time of day) that are thick by themselves: more rain trips and
+ * more days than the thin limits. */
+const THICK_RAIN_GROUPS_SQL = `SELECT COUNT(*) AS n_groups FROM (SELECT day_of_week, time_of_day FROM trips WHERE rain_class = 'rain' GROUP BY day_of_week, time_of_day HAVING COUNT(*) > ${String(THIN_LIMITS.runs)} AND COUNT(DISTINCT earnings_date) > ${String(THIN_LIMITS.days)})`;
+
+/** The rain question's honest words, from the rain rows alone. The rain
+ * trips in all: 5 or fewer is no call, rain on 3 days or fewer partly thin
+ * or no call. Past both, solid or partly thin - and no call too while no
+ * rain group of one day of the week and one time of day is thick by
+ * itself: the rain rule compares inside those groups, and an answer that
+ * rests on thin ones honestly declines. */
+function rainTrustOf(runs: number, days: number, thickGroups: number): readonly Trust[] {
+  if (isThinCount(runs, 'runs')) return NO_CALL;
+  if (isThinCount(days, 'days')) return PARTLY_THIN_OR_NO_CALL;
+  return thickGroups === 0 ? ANY_WORD_OF_THE_ROWS : SOLID_OR_PARTLY_THIN;
+}
+
 function rain(db: QueryDb): QuestionReference {
   const sql = `SELECT COUNT(*) AS n, COUNT(DISTINCT earnings_date) AS n_days FROM runs WHERE ${COMPLETED} AND rain_class = 'rain'`;
   const row = rowsOf(db, sql)[0];
   const n = numberOf(row, 'n') ?? 0;
   const days = numberOf(row, 'n_days') ?? 0;
   if (n === 0) return { number: 7, trust: NO_RAIN, facts: [] };
-  const trust = isThinCount(n, 'runs')
-    ? NO_CALL
-    : isThinCount(days, 'days')
-      ? PARTLY_THIN_OR_NO_CALL
-      : SOLID_OR_PARTLY_THIN;
+  const thickGroups = numberOf(rowsOf(db, THICK_RAIN_GROUPS_SQL)[0], 'n_groups') ?? 0;
+  const trust = rainTrustOf(n, days, thickGroups);
   return {
     number: 7,
     trust,

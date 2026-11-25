@@ -309,15 +309,16 @@ function offerChoice(db: QueryDb, offer: Offer): QuestionReference {
   };
 }
 
-/** One zone's waits, never pinned solid (his ruling: five waits are not
- * enough to call a zone; a bar for solid needs his ruling first). */
+/** One zone's waits, by their count like every other count: five waits or
+ * fewer are not enough to call a zone (his ruling), and more allow solid
+ * (his ruling of 2026-11-25: no question bars a word thick rows give). */
 function oneZone(db: QueryDb): QuestionReference {
   const where = `dropoff_zone = ${sqlLiteral(ONE_ZONE)}`;
   const countSql = `${WAIT_COUNT_SQL} WHERE ${where}`;
   const n = countOf(db, countSql, 'n');
   return {
     number: 10,
-    trust: isThinCount(n, 'runs') ? NO_CALL : PARTLY_THIN_OR_NO_CALL,
+    trust: isThinCount(n, 'runs') ? NO_CALL : SOLID_OR_PARTLY_THIN,
     facts: [
       ...countFact(`the ${ONE_ZONE} waits`, pinCell(db, countSql, 'n', COUNT_DECIMALS)),
       ...minutesFact(`the median ${ONE_ZONE} wait`, medianWaitPin(db, where)),
