@@ -52,7 +52,7 @@ export function normalizeStatementLine(line: string): string {
 }
 
 /** A money token as the statement prints it: "$946.60", "-$7.46", "$1,150.88". */
-const AMOUNT_TOKEN = String.raw`-?\$(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}`;
+export const AMOUNT_TOKEN = String.raw`-?\$(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}`;
 const AMOUNT_LINE_PATTERN = new RegExp(`^(.+) (${AMOUNT_TOKEN})$`);
 const AMOUNT_INSIDE_LABEL_PATTERN = new RegExp(AMOUNT_TOKEN);
 

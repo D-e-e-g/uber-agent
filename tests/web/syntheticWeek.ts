@@ -62,6 +62,9 @@ export interface SyntheticLateMoney {
   fareCents?: number;
   otherCents?: number;
   tipCents?: number;
+  /** When the trip it is for happened, as the Transactions ledger prints
+   * an event: "Jun 2 6:12 PM". Null prints no ledger row for it. */
+  event: string | null;
 }
 
 export const SYNTHETIC_QUEST_MARKER_UUID = '7c8d9e0f-5555-4666-8777-88889999aaaa';
@@ -248,6 +251,13 @@ function previousWeeksLines(late: SyntheticLateMoney | undefined): PdfTextLine[]
       labelAndValue(500 - index * 20, label, dollars(amount)),
     ),
     labelAndValue(420, 'Your earnings', total),
+    ...(late.event === null
+      ? []
+      : [
+          { y: 400, parts: [{ x: 72, text: 'Transactions' }] },
+          { y: 380, parts: [{ x: 72, text: `Mon, Jun 8 Tip ${total} ${total}` }] },
+          { y: 370, parts: [{ x: 72, text: `5:04 AM ${late.event} ${total}` }] },
+        ]),
   ];
 }
 
@@ -337,12 +347,13 @@ export async function writeSyntheticWeek(
   return { capturesDir, activities, summary };
 }
 
-/** A later week pulled beside `capturesDir`: its statement alone, paying
- * `previousWeeks` for trips of earlier weeks. */
+/** Another week pulled beside `capturesDir`: its statement alone, the
+ * synthetic week's own money, paying `previousWeeks` for trips of earlier
+ * weeks when given. */
 export async function writeLaterStatement(
   capturesDir: string,
   weekStart: string,
-  previousWeeks: SyntheticLateMoney,
+  previousWeeks?: SyntheticLateMoney,
 ): Promise<void> {
   const laterDir = path.join(path.dirname(capturesDir), weekStart);
   await mkdir(laterDir, { recursive: true });
