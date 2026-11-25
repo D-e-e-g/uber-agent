@@ -44,9 +44,10 @@ import {
 // - two clocks: a day's dead_min (Uber's day summary) and the waits (trip
 //   times) are close in total and not day by day; M4 and M5 keep them
 //   apart.
-// - his ruling on M10: five waits are thin (the thin rule is n <= 5) and not
-//   enough to call a zone, so one zone's wait is never pinned solid here; a
-//   bar for solid on one zone needs his ruling first.
+// - his rulings on M10: five waits are thin (the thin rule is n <= 5) and not
+//   enough to call a zone, so they pin no call; more than five pin solid or
+//   partly thin like any other count (2026-11-25: no check bars a word
+//   thick rows give).
 // - a zero count is said as "none", never as a figure, so it is not
 //   pinned; a zero median IS pinned (the typical wait being none is the
 //   finding), which an answer carries by printing the 0.
