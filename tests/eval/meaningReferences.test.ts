@@ -304,7 +304,7 @@ describe('the trust rules over a stub database', () => {
     };
   }
 
-  it("M10: one zone's waits are never solid: 5 waits pin no call (his ruling: 5 is thin), 6 and 40 waits partly thin or no call, under 5 no call", () => {
+  it("M10: one zone's waits follow the count like every other count: 5 waits or fewer pin no call (his ruling: 5 is thin, too few to call a zone), 6 and 40 waits solid or partly thin", () => {
     const withWaits = (n: number) =>
       referenceOf(
         deriveMeaningReferences(
@@ -313,10 +313,10 @@ describe('the trust rules over a stub database', () => {
         10,
       );
 
-    expect(withWaits(5)?.trust).toEqual(['no call']);
-    expect(withWaits(6)?.trust).toEqual(['partly thin', 'no call']);
-    expect(withWaits(40)?.trust).toEqual(['partly thin', 'no call']);
     expect(withWaits(4)?.trust).toEqual(['no call']);
+    expect(withWaits(5)?.trust).toEqual(['no call']);
+    expect(withWaits(6)?.trust).toEqual(['solid', 'partly thin']);
+    expect(withWaits(40)?.trust).toEqual(['solid', 'partly thin']);
     expect(withWaits(5)?.facts.map((fact) => fact.label)).toEqual([
       'the Hollis waits (5)',
       'the median Hollis wait (0 minutes)',
