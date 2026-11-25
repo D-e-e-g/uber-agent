@@ -22,10 +22,13 @@ import {
   type StatementSummary,
   type TripCard,
 } from './schemas.js';
+import { addMoney, lateMoneyFor, lateMoneyWords, type LateMoney } from './lateMoney.js';
 import {
   deriveWeek,
   extractStatementLines,
+  parsePreviousWeeksLines,
   parseStatementLines,
+  type DerivedWeek,
   type StatementMoney,
 } from './statement.js';
 
@@ -163,6 +166,10 @@ interface ReplayOutcome {
   storeLine: string | null;
   /** Days with no typed minutes that kept the store's. */
   keptMinutesDates: readonly string[];
+  /** Money for this week's trips paid on a later statement, counted here. */
+  late: LateMoney | null;
+  /** Money this week's statement pays for earlier weeks, not counted here. */
+  paidForEarlierWeeks: StatementMoney | null;
 }
 
 const TIPS_CHECK = 'week_tips';
@@ -233,6 +240,26 @@ function minutesForReplay(
   };
 }
 
+/** Late-paid money counts in the week earned: said of the week that takes
+ * it in, and of the week whose statement paid it. */
+function lateMoneyNotes(outcome: ReplayOutcome): string[] {
+  const { late, paidForEarlierWeeks } = outcome;
+  const taken = late === null ? null : lateMoneyWords(late.money);
+  const paid = paidForEarlierWeeks === null ? null : lateMoneyWords(paidForEarlierWeeks);
+  return [
+    ...(late === null || taken === null
+      ? []
+      : [
+          `Late money: ${taken.total} for this week's trips (${taken.parts}) was paid on the statement of the week of ${late.paidInWeek}. It is counted here, in the week earned.`,
+        ]),
+    ...(paid === null
+      ? []
+      : [
+          `This week's statement also pays ${paid.total} for trips of earlier weeks (${paid.parts}). It is counted in the week earned, not here.`,
+        ]),
+  ];
+}
+
 function formatReport(outcome: ReplayOutcome): string {
   const { captured, normalized, days, week, gate } = outcome;
   const lines = [
@@ -244,7 +271,12 @@ function formatReport(outcome: ReplayOutcome): string {
     }),
     `Week ${week.weekStart} to ${week.weekEnd}: $${formatCentsToDisplayDollars(week.totalCents)}.`,
   ];
-  const notes = [...normalized.notes, ...strayCardNotes(captured), ...untypedMinutesNotes(outcome)];
+  const notes = [
+    ...normalized.notes,
+    ...strayCardNotes(captured),
+    ...lateMoneyNotes(outcome),
+    ...untypedMinutesNotes(outcome),
+  ];
   if (notes.length > 0) {
     lines.push('Notes:', ...notes.map((note) => `  ${note}`));
   }
@@ -264,8 +296,16 @@ function formatReport(outcome: ReplayOutcome): string {
 
 // --- the replay ---
 
-async function statementMoneyOf(captured: CapturedWeek): Promise<StatementMoney> {
-  return parseStatementLines(await extractStatementLines(captured.statementPdfBase64));
+interface StatementRead {
+  /** The week's own money. */
+  week: StatementMoney;
+  /** What the statement also pays for earlier weeks; null when nothing. */
+  previousWeeks: StatementMoney | null;
+}
+
+async function statementOf(captured: CapturedWeek): Promise<StatementRead> {
+  const lines = await extractStatementLines(captured.statementPdfBase64);
+  return { week: parseStatementLines(lines), previousWeeks: parsePreviousWeeksLines(lines) };
 }
 
 /** Replay a captured week through normalize -> statement -> deriveWeek ->
@@ -278,23 +318,39 @@ export async function ingestWeb(options: IngestWebOptions): Promise<IngestWebRes
   const capturesDir = path.resolve(options.capturesDir);
   const captured = await readCapturedWeek(capturesDir);
   const normalized = normalizeWeek({ activities: captured.activities, cards: captured.cards });
-  const statement = await statementMoneyOf(captured);
+  const statement = await statementOf(captured);
   const existing = await loadDataStore(dataRoot);
   const { minutes, storedDates } = minutesForReplay(
     minutesByDate(await loadMinutes(dataRoot)),
     existing.days,
   );
-  const { days, week } = deriveWeek({
-    weekStart: captured.weekStart,
-    weekEnd: captured.weekEnd,
-    runs: normalized.runs,
-    otherEarnings: normalized.otherEarnings,
-    statement,
-    dayMinutes: minutes,
-  });
+  const weekOf = (money: StatementMoney): DerivedWeek =>
+    deriveWeek({
+      weekStart: captured.weekStart,
+      weekEnd: captured.weekEnd,
+      runs: normalized.runs,
+      otherEarnings: normalized.otherEarnings,
+      statement: money,
+      dayMinutes: minutes,
+    });
+  // Late-paid money counts in the week earned: when a later statement pays
+  // exactly what the rows hold over this week's own, the week takes it in.
+  const own = weekOf(statement.week);
+  const late = await lateMoneyFor(capturesDir, captured.weekStart, own.days, statement.week);
+  const { days, week } = late === null ? own : weekOf(addMoney(statement.week, late.money));
   const gate = reconcile(normalized.runs, days, week);
   const keptMinutesDates = days.map((day) => day.date).filter((date) => storedDates.has(date));
-  const outcomeBase = { capturesDir, captured, normalized, days, week, gate, keptMinutesDates };
+  const outcomeBase = {
+    capturesDir,
+    captured,
+    normalized,
+    days,
+    week,
+    gate,
+    keptMinutesDates,
+    late,
+    paidForEarlierWeeks: statement.previousWeeks,
+  };
   if (!gate.ok) {
     return {
       ok: false,

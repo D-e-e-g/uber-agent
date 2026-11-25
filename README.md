@@ -75,7 +75,14 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
   earnings, day rows derived from the rows with the typed minutes, and the
   same reconcile gate as the screenshot path: the week's money must equal
   the statement to the cent or nothing is written (re-pull after the tips
-  settle). A day with no typed minutes lands without them, and the week's
+  settle). Late-paid money counts in the week earned, where the trips are: a
+  tip or an adjustment paid a week or two later is printed on the later
+  statement under "Events from previous weeks". The later week lands with
+  its own money alone. The earlier week takes the late money in when a
+  later statement pulled beside it (up to 5 weeks on) pays exactly what its
+  trips hold over its own statement, part by part; short of that it is
+  refused as before. The statement does not name the week its late money
+  is for, so the match is by amount. A day with no typed minutes lands without them, and the week's
   minutes are then unknown too: pay for each hour online is unknown for
   that day and that week, and everything that reads it says so instead of
   printing a rate (the weekly summary, `recommend`, the chat's `day_rates`
