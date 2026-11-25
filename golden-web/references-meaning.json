@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pinnedAt": "2026-11-24T17:45:28.259Z",
+  "pinnedAt": "2026-11-25T04:45:00.553Z",
   "questions": [
     {
       "number": 1,
@@ -228,11 +228,11 @@
       ],
       "facts": [
         {
-          "label": "the days that started at 2 PM or later (4)",
+          "label": "the days with online time that started at 2 PM or later (4)",
           "kind": "count",
           "anyOf": [
             {
-              "sql": "SELECT COUNT(*) AS n_days FROM day_shape WHERE started_after_2pm = 1",
+              "sql": "SELECT COUNT(*) AS n_days FROM day_shape WHERE started_after_2pm = 1 AND date IN (SELECT date FROM day_rates)",
               "column": "n_days",
               "value": 4,
               "decimals": 0

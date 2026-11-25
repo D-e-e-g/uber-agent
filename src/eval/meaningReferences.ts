@@ -257,19 +257,20 @@ function perHourOnTripByType(db: QueryDb): QuestionReference {
   };
 }
 
+/** The later starts among the days with online minutes: the question is
+ * pay for each hour online, and a day landed without its minutes has no
+ * such rate to compare, whenever it started. */
 function laterStart(db: QueryDb): QuestionReference {
-  const lateSql = `SELECT COUNT(*) AS n_days FROM day_shape WHERE ${LATE_START_COLUMN} = 1`;
+  const timedDays = (isLate: 0 | 1): string =>
+    `SELECT COUNT(*) AS n_days FROM day_shape WHERE ${LATE_START_COLUMN} = ${String(isLate)} AND date IN (SELECT date FROM day_rates)`;
+  const lateSql = timedDays(1);
   const late = countOf(db, lateSql, 'n_days');
-  const early = countOf(
-    db,
-    `SELECT COUNT(*) AS n_days FROM day_shape WHERE ${LATE_START_COLUMN} = 0`,
-    'n_days',
-  );
+  const early = countOf(db, timedDays(0), 'n_days');
   return {
     number: 8,
     trust: bothThickTrust(late, early, 'days'),
     facts: countFact(
-      `the days that started at ${LATE_START_LABEL} or later`,
+      `the days with online time that started at ${LATE_START_LABEL} or later`,
       pinCell(db, lateSql, 'n_days', COUNT_DECIMALS),
     ),
   };

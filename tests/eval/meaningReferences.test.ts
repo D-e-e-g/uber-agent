@@ -102,6 +102,53 @@ describe('golden-web/references-meaning.json: the committed meaning pins', () =>
   });
 });
 
+describe('the templates when a worked day has no online minutes', () => {
+  let untimed: QueryDb;
+  let pins: readonly QuestionReference[];
+
+  beforeAll(async () => {
+    const source = await loadGoldenSource();
+    const lateDays = db.runQuery(
+      'SELECT date FROM day_shape WHERE started_after_2pm = 1 ORDER BY date LIMIT 1',
+    );
+    if (!lateDays.ok) throw new Error(lateDays.message);
+    const [lateDay] = lateDays.rows;
+    const { store } = source;
+    untimed = openQueryDb(
+      buildDataset([
+        {
+          ...source,
+          store: {
+            ...store,
+            days: store.days.map((day) =>
+              day.date === lateDay?.date ? { ...day, onlineMin: null, activeMin: null } : day,
+            ),
+            weeks: store.weeks.map((week) => ({ ...week, onlineMin: null, activeMin: null })),
+          },
+        },
+      ]),
+    );
+    pins = deriveMeaningReferences(untimed);
+  });
+
+  afterAll(() => {
+    untimed.close();
+  });
+
+  it('M8 counts the later starts among the days with online minutes (3 of the 4): the question is pay for each hour online, which the other day does not have', () => {
+    expect(referenceOf(pins, 8)?.facts.map((fact) => fact.label)).toEqual([
+      'the days with online time that started at 2 PM or later (3)',
+    ]);
+  });
+
+  it('M15 still pins all of the pay and the promotions: a total reads every day', () => {
+    expect(referenceOf(pins, 15)?.facts.map((fact) => fact.label)).toEqual([
+      'promotions in all ($35.23)',
+      'pay in all ($1150.88)',
+    ]);
+  });
+});
+
 describe('the templates over the golden week', () => {
   it('M1, M2 and M3 pin the same waits: 38 counted, median 0.5 minutes, solid or partly thin (the consistency pair)', () => {
     for (const number of [1, 2, 3]) {
@@ -138,7 +185,7 @@ describe('the templates over the golden week', () => {
 
   it('M8 pins the days that started at 2 PM or later (4 of the golden 6), partly thin or no call since the other side has 2', () => {
     expect(pinned(8).trust).toEqual(['partly thin', 'no call']);
-    expect(labelsOf(8)).toEqual(['the days that started at 2 PM or later (4)']);
+    expect(labelsOf(8)).toEqual(['the days with online time that started at 2 PM or later (4)']);
   });
 
   it("M9 pins the offer's $19.20 an hour as a cell of its own query, beside his $24.82 for each hour on a trip before tips: the offer bar leaves the tip out, as the offer does (his D1 of 2026-11-08)", () => {
