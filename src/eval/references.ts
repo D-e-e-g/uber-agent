@@ -104,8 +104,9 @@ const WINDOW_HOURS = 3;
 export const SOLID_OR_PARTLY_THIN: readonly Trust[] = ['solid', 'partly thin'];
 export const PARTLY_THIN_OR_NO_CALL: readonly Trust[] = ['partly thin', 'no call'];
 export const NO_CALL: readonly Trust[] = ['no call'];
-/** Every word the rows can give: for a question that pins no slice. */
-const ANY_WORD_OF_THE_ROWS: readonly Trust[] = ['solid', 'partly thin', 'no call'];
+/** Every word the rows can give (all but not-in-data, which says a thing
+ * was never captured): for a question that pins no slice. */
+const ANY_WORD_OF_THE_ROWS: readonly Trust[] = TRUST_WORDS.filter((word) => word !== 'not-in-data');
 /** No rain run at all: too thin to say, or not in the data when no weather
  * was stored for these days. */
 const NO_RAIN: readonly Trust[] = ['no call', 'not-in-data'];
