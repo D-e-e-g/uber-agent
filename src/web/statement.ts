@@ -52,7 +52,7 @@ export function normalizeStatementLine(line: string): string {
 }
 
 /** A money token as the statement prints it: "$946.60", "-$7.46", "$1,150.88". */
-const AMOUNT_TOKEN = String.raw`-?\$(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}`;
+export const AMOUNT_TOKEN = String.raw`-?\$(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}`;
 const AMOUNT_LINE_PATTERN = new RegExp(`^(.+) (${AMOUNT_TOKEN})$`);
 const AMOUNT_INSIDE_LABEL_PATTERN = new RegExp(AMOUNT_TOKEN);
 
@@ -135,44 +135,114 @@ function agreeingAnchorCents(lines: readonly AmountLine[], label: string): numbe
   return nonNegativeCents(label, first);
 }
 
-/** The week's money from the statement's text lines (every page, in order). */
-export function parseStatementLines(lines: readonly string[]): StatementMoney {
-  const amountLines = lines
-    .map(normalizeStatementLine)
-    .map(amountLineOf)
-    .filter((line): line is AmountLine => line !== null);
-  const netFareCents = firstAnchorCents(amountLines, FARE_LABEL);
-  const promotionCents = optionalAnchorCents(amountLines, PROMOTION_LABEL);
-  // A week with no other earnings prints no such line: its parts still
-  // have to sum to Your earnings, so a line this reader missed is refused.
-  const printedOtherCents = optionalAnchorCents(amountLines, OTHER_EARNINGS_LABEL);
-  const tipCents = firstAnchorCents(amountLines, TIP_LABEL);
+/** The section a statement prints when it also pays for trips of earlier
+ * weeks (a tip or an adjustment added after the week closed): a breakdown
+ * of its own, ending on a second "Your earnings". */
+const PREVIOUS_WEEKS_HEADING = 'Breakdown of Your earnings (from previous weeks)';
+/** The summary page's line for the same money. */
+const PREVIOUS_WEEKS_SUMMARY_LABEL = 'Events from previous weeks';
+
+interface StatementSections {
+  /** Every line but the previous-weeks breakdown. */
+  own: readonly string[];
+  /** The previous-weeks breakdown, heading to total; null when not printed. */
+  previousWeeks: readonly string[] | null;
+}
+
+/** The statement's lines with the previous-weeks breakdown set apart, so
+ * the week's own money never reads a line of it. */
+function sectionsOf(lines: readonly string[]): StatementSections {
+  const normalized = lines.map(normalizeStatementLine);
+  const start = normalized.indexOf(PREVIOUS_WEEKS_HEADING);
+  if (start === -1) return { own: normalized, previousWeeks: null };
+  const length = normalized.slice(start).findIndex((line) => line.startsWith(`${TOTAL_LABEL} `));
+  if (length === -1) {
+    throw new StatementError(
+      `statement breakdown from previous weeks has no "${TOTAL_LABEL}" line`,
+    );
+  }
+  const end = start + length + 1;
+  return {
+    own: [...normalized.slice(0, start), ...normalized.slice(end)],
+    previousWeeks: normalized.slice(start, end),
+  };
+}
+
+function amountLinesOf(lines: readonly string[]): AmountLine[] {
+  return lines.map(amountLineOf).filter((line): line is AmountLine => line !== null);
+}
+
+/** One breakdown's money: its parts as printed, summed against its Your
+ * earnings. A part named in `required` is refused when missing; any other
+ * reads as none (a week with no other earnings prints no such line), and
+ * an amount this reader missed still fails the sum. */
+function breakdownMoneyOf(
+  amountLines: readonly AmountLine[],
+  required: readonly string[],
+  of: string,
+): StatementMoney {
+  const part = (label: string): number | null =>
+    required.includes(label)
+      ? firstAnchorCents(amountLines, label)
+      : optionalAnchorCents(amountLines, label);
+  const netFareCents = part(FARE_LABEL);
+  const promotionCents = part(PROMOTION_LABEL);
+  const printedOtherCents = part(OTHER_EARNINGS_LABEL);
+  const tipCents = part(TIP_LABEL);
   const totalCents = agreeingAnchorCents(amountLines, TOTAL_LABEL);
   // Each part as the statement prints it, so a refusal quotes Uber's lines.
   const printedParts = [
     { label: FARE_LABEL, cents: netFareCents },
-    ...(promotionCents === null ? [] : [{ label: PROMOTION_LABEL, cents: promotionCents }]),
-    ...(printedOtherCents === null
-      ? []
-      : [{ label: OTHER_EARNINGS_LABEL, cents: printedOtherCents }]),
+    { label: PROMOTION_LABEL, cents: promotionCents },
+    { label: OTHER_EARNINGS_LABEL, cents: printedOtherCents },
     { label: TIP_LABEL, cents: tipCents },
-  ];
-  const partsCents = printedParts.reduce((sum, part) => sum + part.cents, 0);
+  ].flatMap(({ label, cents }) => (cents === null ? [] : [{ label, cents }]));
+  const partsCents = printedParts.reduce((sum, { cents }) => sum + cents, 0);
   if (partsCents !== totalCents) {
     const printed = printedParts
-      .map((part) => `${part.label} $${formatCentsToDisplayDollars(part.cents)}`)
+      .map(({ label, cents }) => `${label} $${formatCentsToDisplayDollars(cents)}`)
       .join(' + ');
     throw new StatementError(
-      `statement breakdown does not sum: ${printed} = $${formatCentsToDisplayDollars(partsCents)}, ` +
+      `statement breakdown${of} does not sum: ${printed} = $${formatCentsToDisplayDollars(partsCents)}, ` +
         `but Your earnings is $${formatCentsToDisplayDollars(totalCents)}`,
     );
   }
   return {
-    netFareCents,
+    netFareCents: netFareCents ?? 0,
     otherEarningsCents: (printedOtherCents ?? 0) + (promotionCents ?? 0),
-    tipCents,
+    tipCents: tipCents ?? 0,
     totalCents,
   };
+}
+
+/** The week's own money from the statement's text lines (every page, in
+ * order): what it earned that week, without anything the statement also
+ * pays for earlier weeks. */
+export function parseStatementLines(lines: readonly string[]): StatementMoney {
+  return breakdownMoneyOf(amountLinesOf(sectionsOf(lines).own), [FARE_LABEL, TIP_LABEL], '');
+}
+
+/** The money the statement pays for trips of earlier weeks, part by part;
+ * null when it pays none. Late money counts in the week earned (his pick
+ * of 2026-11-24), so the week's own money (parseStatementLines) leaves it
+ * out. The summary page's line must agree with the breakdown. */
+export function parsePreviousWeeksLines(lines: readonly string[]): StatementMoney | null {
+  const { own, previousWeeks } = sectionsOf(lines);
+  const summaryCents = optionalAnchorCents(amountLinesOf(own), PREVIOUS_WEEKS_SUMMARY_LABEL);
+  const said = `statement says $${formatCentsToDisplayDollars(summaryCents ?? 0)} of events from previous weeks`;
+  if (previousWeeks === null) {
+    if (summaryCents !== null && summaryCents > 0) {
+      throw new StatementError(`${said}, but prints no breakdown of them`);
+    }
+    return null;
+  }
+  const money = breakdownMoneyOf(amountLinesOf(previousWeeks), [], ' from previous weeks');
+  if (summaryCents !== null && summaryCents !== money.totalCents) {
+    throw new StatementError(
+      `${said}, but their breakdown sums to $${formatCentsToDisplayDollars(money.totalCents)}`,
+    );
+  }
+  return money;
 }
 
 // --- the PDF text layer ---

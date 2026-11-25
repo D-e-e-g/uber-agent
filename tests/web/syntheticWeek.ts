@@ -52,6 +52,19 @@ export interface SyntheticWeekOptions {
    * breakdown still sums), so the week's money disagrees with the rows. */
   statementTipBumpCents?: number;
   quest?: SyntheticQuest;
+  /** Money for trips of earlier weeks, paid on this statement: printed as
+   * the statement prints it, a summary line and its own breakdown. */
+  previousWeeks?: SyntheticLateMoney;
+}
+
+/** Late money by part; a part of 0 or absent prints no line. */
+export interface SyntheticLateMoney {
+  fareCents?: number;
+  otherCents?: number;
+  tipCents?: number;
+  /** When the trip it is for happened, as the Transactions ledger prints
+   * an event: "Jun 2 6:12 PM". Null prints no ledger row for it. */
+  event: string | null;
 }
 
 export const SYNTHETIC_QUEST_MARKER_UUID = '7c8d9e0f-5555-4666-8777-88889999aaaa';
@@ -220,10 +233,39 @@ function labelAndValue(y: number, label: string, value: string): PdfTextLine {
  * tips, Your earnings = all of it. A Quest is printed as the statement
  * prints it, whatever the feed holds: its own Promotion group between Fare
  * and Other earnings. */
+/** The previous-weeks lines as the statement prints them: one line in the
+ * summary, then a breakdown of its own that ends on a second Your earnings. */
+function previousWeeksLines(late: SyntheticLateMoney | undefined): PdfTextLine[] {
+  if (late === undefined) return [];
+  const parts: [string, number][] = [
+    ['Fare', late.fareCents ?? 0],
+    ['Other earnings', late.otherCents ?? 0],
+    ['Tip', late.tipCents ?? 0],
+  ];
+  const printed = parts.filter(([, amount]) => amount > 0);
+  const total = dollars(printed.reduce((sum, [, amount]) => sum + amount, 0));
+  return [
+    labelAndValue(670, 'Events from previous weeks', total),
+    { y: 520, parts: [{ x: 72, text: 'Breakdown of Your earnings (from previous weeks)' }] },
+    ...printed.map(([label, amount], index) =>
+      labelAndValue(500 - index * 20, label, dollars(amount)),
+    ),
+    labelAndValue(420, 'Your earnings', total),
+    ...(late.event === null
+      ? []
+      : [
+          { y: 400, parts: [{ x: 72, text: 'Transactions' }] },
+          { y: 380, parts: [{ x: 72, text: `Mon, Jun 8 Tip ${total} ${total}` }] },
+          { y: 370, parts: [{ x: 72, text: `5:04 AM ${late.event} ${total}` }] },
+        ]),
+  ];
+}
+
 function statementPdfBase64(
   activities: readonly FeedActivity[],
   tipBumpCents: number,
   quest: SyntheticQuest | undefined,
+  previousWeeks?: SyntheticLateMoney,
 ): string {
   const runs = activities.filter((row) => row.type === 'TRIP' || row.type === 'CT');
   const runTotalCents = runs.reduce((sum, row) => sum + cents(row.formattedTotal), 0);
@@ -250,6 +292,7 @@ function statementPdfBase64(
     labelAndValue(600, 'Other earnings', dollars(otherCents)),
     labelAndValue(580, 'Tip', dollars(tipCents + tipBumpCents)),
     labelAndValue(560, 'Your earnings', dollars(totalCents)),
+    ...previousWeeksLines(previousWeeks),
   ]);
   return pdf.toString('base64');
 }
@@ -297,8 +340,33 @@ export async function writeSyntheticWeek(
         activities,
         options.statementTipBumpCents ?? 0,
         options.quest,
+        options.previousWeeks,
       ),
     }),
   );
   return { capturesDir, activities, summary };
+}
+
+/** Another week pulled beside `capturesDir`: its statement alone, the
+ * synthetic week's own money, paying `previousWeeks` for trips of earlier
+ * weeks when given. */
+export async function writeLaterStatement(
+  capturesDir: string,
+  weekStart: string,
+  previousWeeks?: SyntheticLateMoney,
+): Promise<void> {
+  const laterDir = path.join(path.dirname(capturesDir), weekStart);
+  await mkdir(laterDir, { recursive: true });
+  await writeFile(
+    path.join(laterDir, 'statement.json'),
+    json({
+      summary: await statementSummary(),
+      statementPdfBase64: statementPdfBase64(
+        await syntheticActivities(undefined),
+        0,
+        undefined,
+        previousWeeks,
+      ),
+    }),
+  );
 }
