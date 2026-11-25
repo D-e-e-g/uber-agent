@@ -17,8 +17,8 @@ import { trustLabelOf, trustRowsLabelOf, trustTextOf, type Trust } from '../agen
 //   row when it uses none); no call when the answer declines; the share
 //   under partly thin is recomputed with the word.
 // - expected trust: the words a question allows where the answer's honest
-//   word is structural (dead sessions can only be not-in-data; a change to
-//   try is never solid). Absent, any computed word passes.
+//   word is structural (dead sessions can only be not-in-data). Absent, any
+//   computed word passes: no question bars a word the rows can give.
 
 function driftProblems(outcome: TurnOutcome): readonly string[] {
   const { answer, queries } = outcome;

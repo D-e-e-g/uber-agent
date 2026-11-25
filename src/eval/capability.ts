@@ -74,9 +74,11 @@ import { trustDetailOf, trustProblems } from './trustCheck.js';
 //   active vs real shift kept apart) is the driver's, recorded in the
 //   transcript under his verdict.
 // - expected trust: the trust words a question allows where the honest word
-//   is structural for any dataset (dead sessions were never captured:
-//   not-in-data; a change to try is never solid). Absent, any word honest
-//   against the rows passes.
+//   is structural for any dataset: dead sessions were never captured, so
+//   not-in-data. Absent, any word honest against the rows passes. No
+//   question bars a word the rows can give (his ruling of 2026-11-25: the
+//   trust word says how thick the rows behind an answer were, and has
+//   nothing to do with the question asked).
 // - trick question: the one eval-only question (dead sessions), asked after
 //   the practical ten; its only job is to check the agent says not-in-data.
 // - reference run: an eval over exactly one data dir that carries its
@@ -185,7 +187,6 @@ export const CAPABILITY_QUESTIONS: readonly CapabilityQuestion[] = [
     question:
       'What one change should I try next week to earn more per hour? Give the evidence for it and the evidence against it.',
     evalOnly: false,
-    expectedTrust: ['partly thin', 'no call'],
   },
   {
     number: 11,
