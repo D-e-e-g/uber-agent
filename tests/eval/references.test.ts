@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadGoldenSource } from '../agent/goldenSource.js';
-import { openRecordDb } from '../recommend/recordFixture.js';
-import { buildDataset } from '../../src/agent/dataset.js';
+import { recordSource, type RecordOptions } from '../recommend/recordFixture.js';
+import { buildDataset, type DatasetSource } from '../../src/agent/dataset.js';
 import { openQueryDb, type QueryDb } from '../../src/agent/queryDb.js';
 import { TRUST_WORDS } from '../../src/agent/protocol.js';
 import { GOLDEN_WEB_DATA_DIR } from '../../src/config.js';
+import { shiftIsoDate } from '../../src/weather/localTime.js';
 import { CAPABILITY_QUESTIONS } from '../../src/eval/capability.js';
 import {
   deriveReferences,
@@ -156,18 +157,42 @@ describe('verifyReferences: a pin the data does not hold is named', () => {
   });
 });
 
-// The rain question's words come from the rain rows, in two layers. The
-// rain trips in all must be more than 5 on more than 3 days before any word
-// but no call or partly thin is honest. Past that, the chat's rain rule
+// The rain question's words come from the rows, in two layers. The rain
+// trips in all must be more than 5 on more than 3 days before any word but
+// no call or partly thin is honest. Past that, the chat's rain rule
 // compares rain with dry inside one day of the week and one time of day:
-// when no such rain group is itself thick, an answer that rests on those
-// rows honestly reads no call, so no call passes too (his ruling of
-// 2026-11-25).
+// while no such group has thick rain rows AND thick dry rows to set them
+// against, an answer that rests on those rows honestly reads no call, so no
+// call passes too (his ruling of 2026-11-25).
 describe('the rain question on a six-week record', () => {
   const SATURDAYS = ['2026-03-07', '2026-03-14', '2026-03-28', '2026-04-11'];
+  const SIX_WEEKS_IN_DAYS = 42;
 
-  function rainTrust(rainDays?: readonly string[]): readonly string[] | undefined {
-    const record = openRecordDb(rainDays === undefined ? {} : { rainDays });
+  /** The same record six weeks on, every day dry: the days of the week
+   * are kept, so its 4 Saturdays are 4 more Saturdays. */
+  function sixWeeksOnAndDry(): DatasetSource {
+    const source = recordSource({ rainDays: [] });
+    const on = (date: string): string => shiftIsoDate(date, SIX_WEEKS_IN_DAYS);
+    return {
+      label: 'six weeks on',
+      store: {
+        runs: source.store.runs.map((run) => ({ ...run, earningsDate: on(run.earningsDate) })),
+        days: source.store.days.map((day) => ({ ...day, date: on(day.date) })),
+        weeks: source.store.weeks.map((week) => ({
+          ...week,
+          weekStart: on(week.weekStart),
+          weekEnd: on(week.weekEnd),
+        })),
+      },
+      weather: source.weather.map((hour) => ({ ...hour, date: on(hour.date) })),
+    };
+  }
+
+  function rainTrust(
+    options: RecordOptions = {},
+    more: readonly DatasetSource[] = [],
+  ): readonly string[] | undefined {
+    const record = openQueryDb(buildDataset([recordSource(options), ...more]));
     try {
       return referenceOf(deriveReferences(record), 7)?.trust;
     } finally {
@@ -179,15 +204,44 @@ describe('the rain question on a six-week record', () => {
     expect(rainTrust()).toEqual(['solid', 'partly thin', 'no call']);
   });
 
-  it('expects solid or partly thin once one day of the week and time of day is thick by itself: 12 rainy Saturday morning trips on 4 Saturdays', () => {
-    expect(rainTrust(SATURDAYS)).toEqual(['solid', 'partly thin']);
+  it('expects solid or partly thin once one day of the week and time of day has thick rain and thick dry to compare: 12 rainy Saturday morning trips on 4 Saturdays against 12 dry ones on 4 more', () => {
+    expect(rainTrust({ rainDays: SATURDAYS }, [sixWeeksOnAndDry()])).toEqual([
+      'solid',
+      'partly thin',
+    ]);
+  });
+
+  it('still lets no call pass when the thick rain group has no dry trips to set it against: every Saturday rainy', () => {
+    expect(rainTrust({ rainDays: SATURDAYS })).toEqual(['solid', 'partly thin', 'no call']);
+  });
+
+  it('holds a group to both limits: 5 rainy Saturday morning trips on 4 Saturdays, or 9 on 3 Saturdays, are not a thick group, though the rain trips in all are thick', () => {
+    const dry = [sixWeeksOnAndDry()];
+    // 7 of the 12 Saturday morning trips left out: 1, 1, 1 and 2 remain.
+    const fiveTrips: RecordOptions = {
+      rainDays: SATURDAYS,
+      withoutTrips: [
+        ['2026-03-07', '8:35 AM'],
+        ['2026-03-07', '9:20 AM'],
+        ['2026-03-14', '8:40 AM'],
+        ['2026-03-14', '9:30 AM'],
+        ['2026-03-28', '8:30 AM'],
+        ['2026-03-28', '9:12 AM'],
+        ['2026-04-11', '9:20 AM'],
+      ],
+    };
+    // Rain on 3 Saturdays and a Wednesday: 4 rain days in all, 3 of them Saturdays.
+    const threeSaturdays: RecordOptions = { rainDays: [...SATURDAYS.slice(0, 3), '2026-03-04'] };
+
+    expect(rainTrust(fiveTrips, dry)).toEqual(['solid', 'partly thin', 'no call']);
+    expect(rainTrust(threeSaturdays, dry)).toEqual(['solid', 'partly thin', 'no call']);
   });
 
   it('keeps the limits on the rain trips in all: rain on 3 days is partly thin or no call, and 3 rain trips are no call', () => {
-    expect(rainTrust(['2026-03-04', '2026-03-07', '2026-03-11'])).toEqual([
+    expect(rainTrust({ rainDays: ['2026-03-04', '2026-03-07', '2026-03-11'] })).toEqual([
       'partly thin',
       'no call',
     ]);
-    expect(rainTrust(['2026-04-06'])).toEqual(['no call']);
+    expect(rainTrust({ rainDays: ['2026-04-06'] })).toEqual(['no call']);
   });
 });
