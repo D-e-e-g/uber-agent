@@ -391,6 +391,7 @@ const BASE_RUN = {
   dropoffArea: 'Sample St, Queens, NY, US',
   tripsInRun: 1,
   points: 0,
+  otherEarningsCents: 0,
 } as const;
 
 /** A completed one-trip run on Tue unless overridden; parsed through RunSchema. */
@@ -402,6 +403,7 @@ function run(fields: RunFields): NormalizedRun {
     runUuid: merged.runUuid,
     tripsInRun: merged.tripsInRun,
     points: merged.points,
+    otherEarningsCents: merged.otherEarningsCents,
   };
 }
 
@@ -513,6 +515,37 @@ function weekInput(overrides: Partial<DeriveWeekInput> = {}): DeriveWeekInput {
 }
 
 describe('deriveWeek - days', () => {
+  it("files a run's own other earnings (a delivery adjustment on its trip card) under the day's other earnings, not its fare: the day's total does not move", () => {
+    // Arrange - Tuesday's plain trip, $18.01, of which 47 cents is an adjustment.
+    const plain = weekInput();
+    const adjusted = {
+      ...plain,
+      runs: plain.runs.map((entry) =>
+        entry.runUuid === RUNS.plain.runUuid ? { ...entry, otherEarningsCents: 47 } : entry,
+      ),
+      statement: {
+        ...plain.statement,
+        netFareCents: plain.statement.netFareCents - 47,
+        otherEarningsCents: plain.statement.otherEarningsCents + 47,
+      },
+    };
+
+    // Act
+    const [before] = deriveWeek(plain).days;
+    const [after] = deriveWeek(adjusted).days;
+
+    // Assert
+    expect(after).toStrictEqual({
+      ...before,
+      netFareCents: (before?.netFareCents ?? 0) - 47,
+      otherEarningsCents: (before?.otherEarningsCents ?? 0) + 47,
+    });
+    expect(reconcile(adjusted.runs, deriveWeek(adjusted).days, deriveWeek(adjusted).week).ok).toBe(
+      true,
+    );
+    expect(reconcile(adjusted.runs, deriveWeek(plain).days, deriveWeek(plain).week).ok).toBe(false);
+  });
+
   it('derives one day row per worked date, sorted, its money summed from the rows', () => {
     // Act
     const { days } = deriveWeek(weekInput());

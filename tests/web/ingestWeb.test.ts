@@ -6,7 +6,7 @@ import { MINUTES_FILE } from '../../src/store/minutes.js';
 import { ingestWeb } from '../../src/web/ingestWeb.js';
 import { setDayMinutes } from '../../src/web/setDayMinutes.js';
 import { SYNTHETIC_DAY, writeSyntheticWeek } from './syntheticWeek.js';
-import { EXPECTED_DAYS_CSV, EXPECTED_WEEKS_CSV } from './syntheticWeekStore.js';
+import { EXPECTED_DAYS_CSV, EXPECTED_RUNS_CSV, EXPECTED_WEEKS_CSV } from './syntheticWeekStore.js';
 
 // A week replayed over a store that already holds it (his word of
 // 2026-11-24: weeks land without typed minutes). Landing without minutes
@@ -33,5 +33,77 @@ describe('ingest-web over a day the store already holds', () => {
       `No Online / Active minutes typed for ${SYNTHETIC_DAY}: the minutes the store already holds for it were kept.`,
     );
     expect(replay.report).not.toContain('is unknown');
+  });
+});
+
+// What the trip card prints is what is read (his call of 2026-11-26, for the
+// two weeks of 2026 that could not land), and the statement still decides:
+// the week's money must equal it to the cent, part by part.
+describe('ingest-web reads the trip card as the site prints it (reconcile test)', () => {
+  async function dataDirWithMinutes(): Promise<string> {
+    const dataDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-ingest-web-'));
+    await setDayMinutes({ dataDir, date: SYNTHETIC_DAY, onlineMin: 190, activeMin: 165 });
+    return dataDir;
+  }
+
+  const csv = (dataDir: string, file: string): Promise<string> =>
+    readFile(path.join(dataDir, file), 'utf8');
+
+  it('lands a week with a toll paid back beside the pay and larger than it: the toll is kept on the run, and no pay figure moves', async () => {
+    // Arrange - the plain trip pays $14.82; its card pays a $27.15 toll back beside it.
+    const { capturesDir } = await writeSyntheticWeek({ plainTripTollBesidePayCents: 2715 });
+    const dataDir = await dataDirWithMinutes();
+
+    // Act
+    const result = await ingestWeb({ capturesDir, dataDir });
+
+    // Assert
+    expect(result.ok).toBe(true);
+    expect(await csv(dataDir, 'runs.csv')).toBe(
+      EXPECTED_RUNS_CSV.replace('14.82,3.25,0.0,completed', '14.82,3.25,27.15,completed'),
+    );
+    expect(await csv(dataDir, 'days.csv')).toBe(EXPECTED_DAYS_CSV);
+    expect(await csv(dataDir, 'weeks.csv')).toBe(EXPECTED_WEEKS_CSV);
+  });
+
+  it("lands a week whose statement files a trip's delivery adjustment under other earnings: 47 cents leave the fare, the totals stay", async () => {
+    // Arrange
+    const { capturesDir } = await writeSyntheticWeek({ plainTripAdjustmentCents: 47 });
+    const dataDir = await dataDirWithMinutes();
+
+    // Act
+    const result = await ingestWeb({ capturesDir, dataDir });
+
+    // Assert - net fare 30.72 - 0.47, other earnings 5.00 + 0.47, total as it was.
+    expect(result.ok).toBe(true);
+    expect(await csv(dataDir, 'runs.csv')).toBe(EXPECTED_RUNS_CSV);
+    expect(await csv(dataDir, 'days.csv')).toBe(
+      EXPECTED_DAYS_CSV.replace('30.72,5.0,6.5,42.22', '30.25,5.47,6.5,42.22'),
+    );
+    expect(await csv(dataDir, 'weeks.csv')).toBe(
+      EXPECTED_WEEKS_CSV.replace('30.72,5.0,6.5,42.22', '30.25,5.47,6.5,42.22'),
+    );
+  });
+
+  it('still refuses the week when the statement and the trip cards split the same money differently: the match stays to the cent, part by part', async () => {
+    // Arrange - the card prints the adjustment under other earnings, the
+    // statement keeps it under Fare. The week's total agrees; two parts do not.
+    const { capturesDir } = await writeSyntheticWeek({
+      plainTripAdjustmentCents: 47,
+      statementKeepsAdjustmentAsFare: true,
+    });
+    const dataDir = await dataDirWithMinutes();
+
+    // Act
+    const result = await ingestWeb({ capturesDir, dataDir });
+
+    // Assert
+    expect(result.ok).toBe(false);
+    expect(result.report).toContain('RECONCILE GATE FAILED - nothing was written:');
+    expect(result.report).toContain('Σ(day net fare) vs week net fare - expected $30.72');
+    expect(result.report).toContain(
+      'Σ(day other earnings) vs week other earnings - expected $5.00',
+    );
+    expect(result.report).not.toContain('vs week total');
   });
 });

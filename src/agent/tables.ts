@@ -67,9 +67,13 @@ export const RUNS_TABLE: TableSpec<RunRow> = {
     ),
     duration_min: integer('minutes from start to dropoff; 0 for a cancel'),
     miles: real('miles driven on the run'),
-    total_cents: integer('payout including tip and toll reimbursement'),
+    total_cents: integer(
+      'payout including tip; a toll reimbursement is inside it only where toll_cents says so',
+    ),
     tip_cents: integer('tip inside total_cents'),
-    toll_cents: integer('toll reimbursement inside total_cents (not earnings)'),
+    toll_cents: integer(
+      'toll reimbursement, not earnings: paid beside total_cents (not in it) on a trip pulled from the website, whose card lists it under Refunds; inside total_cents on a row read from the app',
+    ),
     dropoff_address: text('dropoff as the app prints it; Unknown on most cancels'),
     dropoff_zone: text(
       'locality where the run ended, read from dropoff_address; NULL when it could not be read',

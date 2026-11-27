@@ -37,8 +37,16 @@ export class NormalizeError extends Error {
 }
 
 /** A Run as the web path produces it: the store row plus the web-only facts
- * the day and week derivations need (D6 columns, the card's points). */
-export type NormalizedRun = Run & { runUuid: string; tripsInRun: number; points: number };
+ * the day and week derivations need (D6 columns, the card's points, and the
+ * run's own other earnings: an adjustment its trip card prints under "Other
+ * earnings", inside its total, which the statement files under the week's
+ * other earnings and not under fare). */
+export type NormalizedRun = Run & {
+  runUuid: string;
+  tripsInRun: number;
+  points: number;
+  otherEarningsCents: number;
+};
 
 /** A MISC feed row (earnings guarantee, regulatory earnings, a Quest's pay), dated to its day. */
 export interface NormalizedOtherEarning {
@@ -141,6 +149,12 @@ const BREAKDOWN_CARD_TYPE = 'TripBreakdownCardV2';
 const TOTAL_LABEL = 'Your earnings';
 const TIP_LABEL = 'Tip';
 const TOLL_LABEL_PATTERN = /^Toll/;
+/** The group a trip card lists a toll under when it is paid back beside
+ * the pay, after "Your earnings". */
+const REFUNDS_LABEL = 'Refunds';
+/** What the card says he is owed in all: the pay plus the refunds. */
+const TRIP_BALANCE_LABEL = 'Trip balance';
+const OTHER_EARNINGS_LABEL = 'Other earnings';
 const POINTS_PATTERN = /^(\d+) points? earned$/;
 const DURATION_LABEL = 'Duration';
 const DISTANCE_LABEL = 'Distance';
@@ -151,14 +165,29 @@ function componentsOf(card: TripCard): TripComponent[] {
 
 type BreakdownLine = Pick<BreakdownItem, 'label' | 'formattedValue'>;
 
-/** The earnings breakdown lines with "Base" (nested under "Fare") flattened
- * in; null when the card carries no breakdown card at all. */
-function breakdownLinesOf(card: TripCard): BreakdownLine[] | null {
+/** The earnings card's top-level lines, each with the lines under it;
+ * null when the card carries no breakdown card at all. */
+function breakdownItemsOf(card: TripCard): BreakdownItem[] | null {
   const breakdownCard = card.cards.find((entry) => entry.type === BREAKDOWN_CARD_TYPE);
   if (breakdownCard === undefined) return null;
-  return breakdownCard.components
-    .flatMap((component) => component.breakdownListV2?.items ?? [])
-    .flatMap((item) => [item, ...(item.items ?? [])]);
+  return breakdownCard.components.flatMap((component) => component.breakdownListV2?.items ?? []);
+}
+
+/** The earnings breakdown lines with the nested ones ("Base" under "Fare",
+ * "Toll" under "Refunds") flattened in; null with no breakdown card. */
+function breakdownLinesOf(card: TripCard): BreakdownLine[] | null {
+  return breakdownItemsOf(card)?.flatMap((item) => [item, ...(item.items ?? [])]) ?? null;
+}
+
+/** Whether the card pays its toll back beside the pay: a Toll line under
+ * "Refunds". Any other toll line (under Fare, or on its own before "Your
+ * earnings") is inside the pay. */
+function isTollBesidePay(card: TripCard): boolean {
+  return (breakdownItemsOf(card) ?? []).some(
+    (item) =>
+      item.label === REFUNDS_LABEL &&
+      (item.items ?? []).some((line) => TOLL_LABEL_PATTERN.test(line.label)),
+  );
 }
 
 /** The cents under exactly one matching line; 0 for none (a tip or toll the
@@ -227,11 +256,77 @@ type Effort = Pick<Run, 'durationMin' | 'miles'>;
 
 /** A run's money and effort as the store takes them, with the fallback or
  * exception that produced them, if any. */
-interface SettledRun extends Effort {
+interface SettledRun extends Effort, RunMoney {
+  note: string | null;
+}
+
+/** A run's money as its trip card prints it. */
+interface RunMoney {
   totalCents: number;
   tipCents: number;
   tollCents: number;
-  note: string | null;
+  /** The card's "Other earnings" line: inside the total, not fare. */
+  otherEarningsCents: number;
+}
+
+const dollarsOf = (cents: number): string => `$${formatCentsToDisplayDollars(cents)}`;
+
+/** A toll printed inside the pay (under Fare, or on its own before "Your
+ * earnings") is part of it, so with the tip it must fit in it. */
+function assertInsideTollFits(money: RunMoney, uuid: string): void {
+  const { totalCents, tipCents, tollCents } = money;
+  if (tollCents === 0 || tipCents + tollCents <= totalCents) return;
+  const printed =
+    tipCents === 0
+      ? `a toll of ${dollarsOf(tollCents)}`
+      : `a toll of ${dollarsOf(tollCents)} and a tip of ${dollarsOf(tipCents)}`;
+  const rule = tipCents === 0 ? 'a toll inside the pay' : 'together they';
+  throw new NormalizeError(
+    `${uuid}: the trip card prints ${printed} inside "${TOTAL_LABEL}" of ${dollarsOf(totalCents)} - ${rule} cannot exceed it`,
+  );
+}
+
+/** A toll paid back beside the pay has no bound in the pay; the card's own
+ * sum is its check: "Trip balance" = "Your earnings" + "Refunds". */
+function assertTripBalanceHolds(card: TripCard, totalCents: number, uuid: string): void {
+  const items = breakdownItemsOf(card) ?? [];
+  const centsOf = (label: string): number | null => {
+    const item = items.find((entry) => entry.label === label);
+    return item === undefined ? null : parseDollarsToCents(item.formattedValue);
+  };
+  const refundsCents = centsOf(REFUNDS_LABEL) ?? 0;
+  const balanceCents = centsOf(TRIP_BALANCE_LABEL);
+  if (balanceCents === null) {
+    throw new NormalizeError(
+      `${uuid}: the trip card prints "${REFUNDS_LABEL}" of ${dollarsOf(refundsCents)} with no "${TRIP_BALANCE_LABEL}" to hold them to`,
+    );
+  }
+  if (totalCents + refundsCents !== balanceCents) {
+    throw new NormalizeError(
+      `${uuid}: the trip card's "${TRIP_BALANCE_LABEL}" of ${dollarsOf(balanceCents)} is not its "${TOTAL_LABEL}" of ${dollarsOf(totalCents)} plus its "${REFUNDS_LABEL}" of ${dollarsOf(refundsCents)}`,
+    );
+  }
+}
+
+/** The card's money, held to what a card can print: a toll inside the pay
+ * fits in it with the tip, a toll beside the pay agrees with the card's
+ * trip balance, and other earnings with the tip do not exceed the pay. */
+function cardMoneyOf(card: TripCard, lines: readonly BreakdownLine[], uuid: string): RunMoney {
+  const totalCents = totalLineCents(lines, uuid);
+  const money: RunMoney = {
+    totalCents,
+    tipCents: optionalLineCents(lines, (label) => label === TIP_LABEL, uuid),
+    tollCents: optionalLineCents(lines, (label) => TOLL_LABEL_PATTERN.test(label), uuid),
+    otherEarningsCents: optionalLineCents(lines, (label) => label === OTHER_EARNINGS_LABEL, uuid),
+  };
+  if (isTollBesidePay(card)) assertTripBalanceHolds(card, totalCents, uuid);
+  else assertInsideTollFits(money, uuid);
+  if (money.otherEarningsCents + money.tipCents > totalCents) {
+    throw new NormalizeError(
+      `${uuid}: the trip card prints other earnings of ${dollarsOf(money.otherEarningsCents)} and a tip of ${dollarsOf(money.tipCents)}, more than its "${TOTAL_LABEL}" of ${dollarsOf(totalCents)}`,
+    );
+  }
+  return money;
 }
 
 /** A completed run's duration and distance: the feed row's trip metadata,
@@ -318,12 +413,8 @@ function cardSettledRunOf(
   status: RunStatus,
   feedEffort: Effort,
 ): SettledRun {
-  const totalCents = totalLineCents(lines, activity.uuid);
-  const money = {
-    totalCents,
-    tipCents: optionalLineCents(lines, (label) => label === TIP_LABEL, activity.uuid),
-    tollCents: optionalLineCents(lines, (label) => TOLL_LABEL_PATTERN.test(label), activity.uuid),
-  };
+  const money = cardMoneyOf(card, lines, activity.uuid);
+  const { totalCents } = money;
   if (totalCents === parseDollarsToCents(activity.formattedTotal)) {
     return { ...money, ...feedEffort, note: null };
   }
@@ -351,6 +442,7 @@ function feedSettledRunOf(activity: FeedActivity, feedEffort: Effort): SettledRu
     totalCents: parseDollarsToCents(activity.formattedTotal),
     tipCents: formattedTip === null ? 0 : parseDollarsToCents(formattedTip),
     tollCents: 0,
+    otherEarningsCents: 0,
     ...feedEffort,
     note: `${activity.uuid}: the trip card has no breakdown card, the feed row's total and tip were used`,
   };
@@ -438,7 +530,13 @@ function toRun(activity: FeedActivity, card: TripCard): NormalizedRunEntry {
     tripsInRun,
   });
   return {
-    run: { ...run, runUuid: activity.uuid, tripsInRun, points: pointsOf(card) },
+    run: {
+      ...run,
+      runUuid: activity.uuid,
+      tripsInRun,
+      points: pointsOf(card),
+      otherEarningsCents: settled.otherEarningsCents,
+    },
     note: settled.note,
   };
 }

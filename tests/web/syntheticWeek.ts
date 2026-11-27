@@ -52,6 +52,15 @@ export interface SyntheticWeekOptions {
    * breakdown still sums), so the week's money disagrees with the rows. */
   statementTipBumpCents?: number;
   quest?: SyntheticQuest;
+  /** A toll the plain trip's card pays back beside the pay: "Refunds: Toll"
+   * and "Trip balance" after "Your earnings", as the site prints it. */
+  plainTripTollBesidePayCents?: number;
+  /** An adjustment inside the plain trip's pay: its card prints it under
+   * "Other earnings", and the statement files it there, not under Fare. */
+  plainTripAdjustmentCents?: number;
+  /** True keeps the adjustment under Fare on the statement: the trip cards
+   * and the statement then split the week's money differently. */
+  statementKeepsAdjustmentAsFare?: boolean;
   /** Money for trips of earlier weeks, paid on this statement: printed as
    * the statement prints it, a summary line and its own breakdown. */
   previousWeeks?: SyntheticLateMoney;
@@ -144,13 +153,43 @@ function summaryCardOf(activity: FeedActivity, points: number | null) {
   };
 }
 
-/** A completed run's card: "Your earnings" = the row's total, "Tip" = its tip. */
-function completedCardOf(activity: FeedActivity, points: number): TripCard {
+/** One breakdown line of a trip card, with the lines nested under it. */
+function cardLine(label: string, amountCents: number, nestedLabel?: string) {
+  const formattedValue = dollars(amountCents);
+  return {
+    label,
+    formattedValue,
+    items: nestedLabel === undefined ? null : [{ label: nestedLabel, formattedValue }],
+  };
+}
+
+/** A completed run's breakdown lines: "Your earnings" = the row's total,
+ * "Tip" = its tip; an adjustment under "Other earnings" comes out of the
+ * fare, a toll paid back beside the pay follows "Your earnings". */
+function breakdownLinesOf(activity: FeedActivity, options: SyntheticWeekOptions) {
   const totalCents = cents(activity.formattedTotal);
   const tipCents = cents(activity.breakdownDetails?.formattedTip);
-  const fare = dollars(totalCents - tipCents);
-  const tipLine =
-    tipCents === 0 ? [] : [{ label: 'Tip', formattedValue: dollars(tipCents), items: null }];
+  const adjustmentCents = options.plainTripAdjustmentCents ?? 0;
+  const tollCents = options.plainTripTollBesidePayCents ?? 0;
+  return [
+    cardLine('Fare', totalCents - tipCents - adjustmentCents, 'Base'),
+    ...(adjustmentCents === 0
+      ? []
+      : [cardLine('Other earnings', adjustmentCents, 'Delivery Adjustment')]),
+    ...(tipCents === 0 ? [] : [cardLine('Tip', tipCents)]),
+    cardLine('Your earnings', totalCents),
+    ...(tollCents === 0
+      ? []
+      : [cardLine('Refunds', tollCents, 'Toll'), cardLine('Trip balance', totalCents + tollCents)]),
+  ];
+}
+
+/** A completed run's card: the summary card and its earnings breakdown. */
+function completedCardOf(
+  activity: FeedActivity,
+  points: number,
+  options: SyntheticWeekOptions,
+): TripCard {
   return TripCardSchema.parse({
     cards: [
       summaryCardOf(activity, points),
@@ -160,17 +199,7 @@ function completedCardOf(activity: FeedActivity, points: number): TripCard {
           { type: 'header', header: { title: 'Your earnings' } },
           {
             type: 'breakdownListV2',
-            breakdownListV2: {
-              items: [
-                {
-                  label: 'Fare',
-                  formattedValue: fare,
-                  items: [{ label: 'Base', formattedValue: fare }],
-                },
-                ...tipLine,
-                { label: 'Your earnings', formattedValue: activity.formattedTotal, items: null },
-              ],
-            },
+            breakdownListV2: { items: breakdownLinesOf(activity, options) },
           },
         ],
       },
@@ -212,10 +241,10 @@ async function twoLegCardOf(activity: FeedActivity): Promise<TripCard> {
   });
 }
 
-async function cardOf(activity: FeedActivity): Promise<TripCard> {
+async function cardOf(activity: FeedActivity, options: SyntheticWeekOptions): Promise<TripCard> {
   if (activity.status !== 'COMPLETED') return cancelCardOf(activity);
   if (activity.type === 'CT') return twoLegCardOf(activity);
-  return completedCardOf(activity, PLAIN_TRIP_POINTS);
+  return completedCardOf(activity, PLAIN_TRIP_POINTS, options);
 }
 
 function labelAndValue(y: number, label: string, value: string): PdfTextLine {
@@ -266,6 +295,7 @@ function statementPdfBase64(
   tipBumpCents: number,
   quest: SyntheticQuest | undefined,
   previousWeeks?: SyntheticLateMoney,
+  adjustmentCents = 0,
 ): string {
   const runs = activities.filter((row) => row.type === 'TRIP' || row.type === 'CT');
   const runTotalCents = runs.reduce((sum, row) => sum + cents(row.formattedTotal), 0);
@@ -287,9 +317,9 @@ function statementPdfBase64(
     { y: 720, parts: [{ x: 72, text: 'Jun 1, 2026 4:00 AM - Jun 8, 2026 4:00 AM' }] },
     labelAndValue(680, 'Your earnings', dollars(totalCents)),
     { y: 640, parts: [{ x: 72, text: 'Breakdown of Your earnings' }] },
-    labelAndValue(620, 'Fare', dollars(runTotalCents - tipCents)),
+    labelAndValue(620, 'Fare', dollars(runTotalCents - tipCents - adjustmentCents)),
     ...promotionLines,
-    labelAndValue(600, 'Other earnings', dollars(otherCents)),
+    labelAndValue(600, 'Other earnings', dollars(otherCents + adjustmentCents)),
     labelAndValue(580, 'Tip', dollars(tipCents + tipBumpCents)),
     labelAndValue(560, 'Your earnings', dollars(totalCents)),
     ...previousWeeksLines(previousWeeks),
@@ -329,7 +359,7 @@ export async function writeSyntheticWeek(
   for (const activity of activities.filter((row) => row.type === 'TRIP' || row.type === 'CT')) {
     await writeFile(
       path.join(capturesDir, 'trips', `${activity.uuid}.json`),
-      json(await cardOf(activity)),
+      json(await cardOf(activity, options)),
     );
   }
   await writeFile(
@@ -341,6 +371,9 @@ export async function writeSyntheticWeek(
         options.statementTipBumpCents ?? 0,
         options.quest,
         options.previousWeeks,
+        options.statementKeepsAdjustmentAsFare === true
+          ? 0
+          : (options.plainTripAdjustmentCents ?? 0),
       ),
     }),
   );

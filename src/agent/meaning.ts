@@ -350,7 +350,7 @@ const PROMOTIONS: ColumnEntry = {
   source: "Uber's day summary",
   column: 'day_rates.promotions_cents',
   limits:
-    'per day only: no trip carries its share, so it is in per_hr_online and never in per_hr_on_trip; not the surge split (not captured); for promotions in all read SUM(other_earnings_cents) FROM days, which holds the days with no online minutes that day_rates leaves out',
+    "per day only: no trip carries its share (but for a rare adjustment printed on a trip's own card, which is in that trip's total_cents too), so it is in per_hr_online and never in per_hr_on_trip; not the surge split (not captured); for promotions in all read SUM(other_earnings_cents) FROM days, which holds the days with no online minutes that day_rates leaves out",
 };
 
 const ZONES: ColumnEntry = {
