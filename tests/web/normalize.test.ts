@@ -802,27 +802,97 @@ describe('normalizeWeek - duplicates and refusals', () => {
     expect(refusal.message).toContain('19.01');
   });
 
-  it('refuses a run whose feed total disagrees with its card, naming the uuid and both amounts', () => {
-    // Arrange - settled money moved between the two calls: re-pull, never pick one
-    // (the one exception, a bundled run that grew after its row, is below).
-    const drifted: Pulled = {
+  it("takes the money from the trip card when the feed row disagrees with it, keeps the row's duration and distance, and says so in a note", () => {
+    // Arrange - a tip added after the row was written: the row still says
+    // $18.01, the card of the same run says $20.51 with a $2.50 tip. His call
+    // of 2026-11-27: the card wins, and the statement still decides the week.
+    // All of the card's money is taken: its adjustment and its toll too.
+    const lateTip: Pulled = {
       activity: activity(),
       card: card({
         cards: [
           summaryCard(),
-          breakdownCard([line('Fare', '$17.01'), line('Your earnings', '$17.01')]),
+          breakdownCard([
+            line('Fare', '$17.54', [line('Base', '$17.54')]),
+            line('Other earnings', '$0.47', [line('Delivery Adjustment', '$0.47')]),
+            line('Tip', '$2.50'),
+            line('Your earnings', '$20.51'),
+            line('Refunds', '$3.00', [line('Toll', '$3.00')]),
+            line('Trip balance', '$23.51'),
+          ]),
+        ],
+        metadata: { formattedTotal: '$20.51' },
+      }),
+    };
+
+    // Act
+    const week = normalizeWeek(weekOf(lateTip));
+
+    // Assert
+    expect(onlyRun(week)).toMatchObject({
+      totalCents: 2051,
+      tipCents: 250,
+      tollCents: 300,
+      otherEarningsCents: 47,
+      durationMin: 37,
+      miles: 4.34,
+    });
+    expect(week.notes).toStrictEqual([
+      `${UUID.plain}: the feed row says $18.01 but the trip card's "Your earnings" says $20.51 - the trip card's money was used, the row's duration and distance kept`,
+    ]);
+  });
+
+  it('refuses to take the money of a trip card that does not agree with itself: its own total must be its "Your earnings"', () => {
+    // Arrange - the row says $18.01, the breakdown $20.51, the card's own
+    // total still $18.01: nothing on the card backs the breakdown.
+    const splitCard: Pulled = {
+      activity: activity(),
+      card: card({
+        cards: [
+          summaryCard(),
+          breakdownCard([
+            line('Fare', '$18.01', [line('Base', '$18.01')]),
+            line('Tip', '$2.50'),
+            line('Your earnings', '$20.51'),
+          ]),
         ],
       }),
     };
 
     // Act
-    const refusal = refusalOf(() => normalizeWeek(weekOf(drifted)));
+    const refusal = refusalOf(() => normalizeWeek(weekOf(splitCard)));
+
+    // Assert
+    expect(refusal.message).toBe(
+      `${UUID.plain}: the feed row says $18.01 and the trip card's "Your earnings" says $20.51, but the card's own total says $18.01 - a card that does not agree with itself is not taken over its row`,
+    );
+  });
+
+  it('refuses a run whose figures the store cannot hold, naming the run: a cancel whose trip card carries a tip', () => {
+    // Arrange
+    const tippedCancel: Pulled = {
+      activity: activity({ status: 'CANCELED' }),
+      card: card({
+        cards: [
+          summaryCard(),
+          breakdownCard([
+            line('Fare', '$18.01', [line('Base', '$18.01')]),
+            line('Tip', '$1.00'),
+            line('Your earnings', '$19.01'),
+          ]),
+        ],
+        metadata: { formattedTotal: '$19.01' },
+      }),
+    };
+
+    // Act
+    const refusal = refusalOf(() => normalizeWeek(weekOf(tippedCancel)));
 
     // Assert
     expect(refusal.name).toBe('NormalizeError');
-    expect(refusal.message).toContain(UUID.plain);
-    expect(refusal.message).toContain('18.01');
-    expect(refusal.message).toContain('17.01');
+    expect(refusal.message).toBe(
+      `${UUID.plain}: the run's figures cannot be stored - canceled runs carry no tip`,
+    );
   });
 
   it('takes the whole run from the card when the run took on more orders after its feed row: money, duration and distance, named in a note', () => {
@@ -860,46 +930,6 @@ describe('normalizeWeek - duplicates and refusals', () => {
     expect(week.notes[0]).toContain('3 orders');
   });
 
-  it('still refuses a one-order run whose card says more money over a longer duration', () => {
-    // Arrange - nothing was added to this run, so the card has no reason to be longer.
-    const odd: Pulled = {
-      activity: activity(),
-      card: card({
-        cards: [
-          summaryCard({ duration: '58 min 12 sec', distance: '7.90 mi' }),
-          breakdownCard([line('Fare', '$42.50'), line('Your earnings', '$42.50')]),
-        ],
-      }),
-    };
-
-    // Act
-    const refusal = refusalOf(() => normalizeWeek(weekOf(odd)));
-
-    // Assert
-    expect(refusal.message).toContain('18.01');
-    expect(refusal.message).toContain('42.50');
-  });
-
-  it('still refuses a bundled run whose card says more money over the same duration', () => {
-    // Arrange - same effort, different money: settled money moved, re-pull.
-    const drifted: Pulled = {
-      activity: activity(),
-      card: card({
-        cards: [
-          summaryCard(),
-          breakdownCard([line('Fare', '$42.50'), line('Your earnings', '$42.50')]),
-        ],
-        metadata: { tripLegCount: 3, formattedTotal: '$42.50' },
-      }),
-    };
-
-    // Act
-    const refusal = refusalOf(() => normalizeWeek(weekOf(drifted)));
-
-    // Assert
-    expect(refusal.message).toContain('re-pull');
-  });
-
   /** A bundled card saying $42.50 where the row says $18.01 over 36 min 40 sec, 4.34 mi. */
   function biggerBundledCard(summary: JsonObject): TripCard {
     return card({
@@ -908,81 +938,94 @@ describe('normalizeWeek - duplicates and refusals', () => {
     });
   }
 
-  it('still refuses a cancel whose bundled card says more money: only a completed run can grow', () => {
-    // Arrange - a cancel's effort is 0 min, 0 mi; any card duration is "longer".
-    const cancel: Pulled = {
-      activity: activity({ status: 'CANCELED' }),
-      card: biggerBundledCard(summaryCard({ duration: '58 min 12 sec', distance: '7.90 mi' })),
-    };
+  const LONGER = { duration: '58 min 12 sec', distance: '7.90 mi' };
+  const ROW_EFFORT = { durationMin: 37, miles: 4.34 };
 
-    // Act
-    const refusal = refusalOf(() => normalizeWeek(weekOf(cancel)));
+  // The card's duration and distance replace the row's only when every sign
+  // of a grown run agrees; they have no gate behind them. Its money always
+  // wins, because the statement holds the week's money to the cent.
+  it.each<[string, Pulled, { totalCents: number; durationMin: number; miles: number }]>([
+    [
+      'a one-order run whose card is longer (nothing was added to it)',
+      {
+        activity: activity(),
+        card: card({
+          cards: [
+            summaryCard(LONGER),
+            breakdownCard([line('Fare', '$42.50'), line('Your earnings', '$42.50')]),
+          ],
+          metadata: { formattedTotal: '$42.50' },
+        }),
+      },
+      { totalCents: 4250, ...ROW_EFFORT },
+    ],
+    [
+      'a bundled run whose card says more money over the same duration',
+      { activity: activity(), card: biggerBundledCard(summaryCard()) },
+      { totalCents: 4250, ...ROW_EFFORT },
+    ],
+    [
+      'a bundled run whose card says less money over a longer duration',
+      {
+        activity: activity(),
+        card: card({
+          cards: [
+            summaryCard(LONGER),
+            breakdownCard([line('Fare', '$9.00'), line('Your earnings', '$9.00')]),
+          ],
+          metadata: { tripLegCount: 3, formattedTotal: '$9.00' },
+        }),
+      },
+      { totalCents: 900, ...ROW_EFFORT },
+    ],
+    [
+      'a bundled run whose card is longer by the clock but not by the road',
+      {
+        activity: activity(),
+        card: biggerBundledCard(summaryCard({ ...LONGER, distance: '4.34 mi' })),
+      },
+      { totalCents: 4250, ...ROW_EFFORT },
+    ],
+    [
+      'a bundled run whose bigger card prints no distance',
+      {
+        activity: activity(),
+        card: biggerBundledCard(summaryCard({ ...LONGER, distance: '---' })),
+      },
+      { totalCents: 4250, ...ROW_EFFORT },
+    ],
+    [
+      'a bundled run whose bigger card prints no Duration and Distance at all',
+      {
+        activity: activity(),
+        card: biggerBundledCard({ type: 'TripSummaryCard', components: [] }),
+      },
+      { totalCents: 4250, ...ROW_EFFORT },
+    ],
+    [
+      'a cancel whose bundled card says more money (only a completed run can grow)',
+      {
+        activity: activity({ status: 'CANCELED' }),
+        card: biggerBundledCard(summaryCard(LONGER)),
+      },
+      { totalCents: 4250, durationMin: 0, miles: 0 },
+    ],
+  ])(
+    "takes the card's money and keeps the row's duration and distance for %s",
+    (_name, pulled, expected) => {
+      // Act
+      const week = normalizeWeek(weekOf(pulled));
 
-    // Assert
-    expect(refusal.message).toContain('re-pull');
-  });
-
-  it('still refuses a bundled run whose card says less money over a longer duration', () => {
-    // Arrange
-    const shrunk: Pulled = {
-      activity: activity(),
-      card: card({
-        cards: [
-          summaryCard({ duration: '58 min 12 sec', distance: '7.90 mi' }),
-          breakdownCard([line('Fare', '$9.00'), line('Your earnings', '$9.00')]),
-        ],
-        metadata: { tripLegCount: 3, formattedTotal: '$9.00' },
-      }),
-    };
-
-    // Act
-    const refusal = refusalOf(() => normalizeWeek(weekOf(shrunk)));
-
-    // Assert
-    expect(refusal.message).toContain('re-pull');
-  });
-
-  it('still refuses a bundled run whose card is longer by the clock but not by the road', () => {
-    // Arrange - more orders mean more miles; the same 4.34 mi is not a grown run.
-    const sameRoad: Pulled = {
-      activity: activity(),
-      card: biggerBundledCard(summaryCard({ duration: '58 min 12 sec', distance: '4.34 mi' })),
-    };
-
-    // Act
-    const refusal = refusalOf(() => normalizeWeek(weekOf(sameRoad)));
-
-    // Assert
-    expect(refusal.message).toContain('re-pull');
-  });
-
-  it('still refuses a bundled run whose bigger card prints no distance', () => {
-    // Arrange - the site's "---" marker: a completed run never lands with 0 miles.
-    const noDistance: Pulled = {
-      activity: activity(),
-      card: biggerBundledCard(summaryCard({ duration: '58 min 12 sec', distance: '---' })),
-    };
-
-    // Act
-    const refusal = refusalOf(() => normalizeWeek(weekOf(noDistance)));
-
-    // Assert
-    expect(refusal.message).toContain('re-pull');
-  });
-
-  it('still refuses a bundled run whose bigger card prints no Duration and Distance at all', () => {
-    // Arrange
-    const bare: Pulled = {
-      activity: activity(),
-      card: biggerBundledCard({ type: 'TripSummaryCard', components: [] }),
-    };
-
-    // Act
-    const refusal = refusalOf(() => normalizeWeek(weekOf(bare)));
-
-    // Assert
-    expect(refusal.message).toContain('re-pull');
-  });
+      // Assert
+      expect(onlyRun(week)).toMatchObject(expected);
+      expect(week.notes).toHaveLength(1);
+      expect(week.notes[0]).toContain("the trip card's money was used");
+      // A cancel has no duration or distance to keep; the note does not claim it.
+      expect(week.notes[0]?.endsWith("the row's duration and distance kept")).toBe(
+        expected.durationMin > 0,
+      );
+    },
+  );
 
   it('refuses a bigger bundled card that prints Duration twice, naming the uuid: never the first of two', () => {
     // Arrange

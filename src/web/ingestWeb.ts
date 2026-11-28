@@ -45,10 +45,13 @@ import {
 // the screenshot path runs -> day-level merge into the CSVs. On this path the
 // day checksums hold by construction (the days are derived from the rows);
 // the independent check is the week's money against the statement, Uber's
-// own figure. On a disagreement nothing is written. Tips off means the feed
-// lagged a tip the statement has: the week is re-pulled after the tips
-// settle. Any other money off is a row the feed never served or whose money
-// a rule left out (a Quest with no payout row); a re-pull does not settle it.
+// own figure. On a disagreement nothing is written. Tips short of the
+// statement means the pull came before a tip settled: the week is pulled
+// again (a saved trip card is not pulled again, so it is removed first).
+// Tips over the statement means a tip paid late: a later week's statement
+// has it (lateMoney.ts). Any other money off is a row the feed never served
+// or whose money a rule left out (a Quest with no payout row); a re-pull
+// does not settle it.
 
 export interface IngestWebOptions {
   capturesDir: string;
@@ -185,15 +188,19 @@ const STATEMENT_CHECKS = new Set([
   'week_other_earnings',
 ]);
 const TIPS_LAG_HINT =
-  '  The statement and the rows disagree - re-pull the week after the tips settle.';
+  "  The statement has a tip the trips do not have - pull the week again after the tips settle. A trip card already saved is not pulled again: remove it from the week's trips folder first.";
+const TIPS_AHEAD_HINT =
+  "  The trips have a tip the statement does not have - if it was paid late, a later week's statement has it: capture that week, then land this one again.";
 const OTHER_MONEY_HINT =
-  '  The statement and the rows disagree on money that is not a tip - a re-pull will not settle it; the notes above, if any, name a row whose money was left out.';
+  '  The statement and the rows disagree on money that is not a tip - a re-pull will not settle it; the notes above, if any, name a row whose money was left out or a run whose trip card was used over its feed row.';
 
 /** What to do about a failed statement check, null when none failed: a tip
- * the feed lags settles with time, any other money does not. */
+ * the pull came before settles with a new pull, a tip the statement lacks
+ * is paid on a later one, any other money settles with neither. */
 function statementHintOf(gate: ReconcileReport): string | null {
+  const tips = gate.failures.find((failure) => failure.check === TIPS_CHECK);
+  if (tips !== undefined) return tips.actual < tips.expected ? TIPS_LAG_HINT : TIPS_AHEAD_HINT;
   const failed = gate.failures.map((failure) => failure.check);
-  if (failed.includes(TIPS_CHECK)) return TIPS_LAG_HINT;
   return failed.some((check) => STATEMENT_CHECKS.has(check)) ? OTHER_MONEY_HINT : null;
 }
 

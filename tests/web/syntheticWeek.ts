@@ -58,6 +58,9 @@ export interface SyntheticWeekOptions {
   /** An adjustment inside the plain trip's pay: its card prints it under
    * "Other earnings", and the statement files it there, not under Fare. */
   plainTripAdjustmentCents?: number;
+  /** A tip the plain trip's card has and its feed row lacks: the card's
+   * "Tip" and "Your earnings" are larger than the row's by this much. */
+  plainTripLateTipCents?: number;
   /** True keeps the adjustment under Fare on the statement: the trip cards
    * and the statement then split the week's money differently. */
   statementKeepsAdjustmentAsFare?: boolean;
@@ -163,12 +166,18 @@ function cardLine(label: string, amountCents: number, nestedLabel?: string) {
   };
 }
 
+/** The card's "Your earnings": the row's total, plus a tip the row lacks. */
+function cardTotalCentsOf(activity: FeedActivity, options: SyntheticWeekOptions): number {
+  return cents(activity.formattedTotal) + (options.plainTripLateTipCents ?? 0);
+}
+
 /** A completed run's breakdown lines: "Your earnings" = the row's total,
  * "Tip" = its tip; an adjustment under "Other earnings" comes out of the
  * fare, a toll paid back beside the pay follows "Your earnings". */
 function breakdownLinesOf(activity: FeedActivity, options: SyntheticWeekOptions) {
-  const totalCents = cents(activity.formattedTotal);
-  const tipCents = cents(activity.breakdownDetails?.formattedTip);
+  const totalCents = cardTotalCentsOf(activity, options);
+  const feedTipCents = cents(activity.breakdownDetails?.formattedTip);
+  const tipCents = feedTipCents + (options.plainTripLateTipCents ?? 0);
   const adjustmentCents = options.plainTripAdjustmentCents ?? 0;
   const tollCents = options.plainTripTollBesidePayCents ?? 0;
   return [
@@ -206,7 +215,7 @@ function completedCardOf(
     ],
     metadata: {
       tripLegCount: 0,
-      formattedTotal: activity.formattedTotal,
+      formattedTotal: dollars(cardTotalCentsOf(activity, options)),
       requestedAt: activity.recognizedAt,
       statusType: 'COMPLETED',
       timeZone: 'America/New_York',

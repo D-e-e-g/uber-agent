@@ -107,3 +107,65 @@ describe('ingest-web reads the trip card as the site prints it (reconcile test)'
     expect(result.report).not.toContain('vs week total');
   });
 });
+
+// His call of 2026-11-27: when a run's feed row and its trip card disagree,
+// the trip card is taken, and the week must still match the statement to the
+// cent. One rule for every week: the statement decides which weeks land.
+describe('ingest-web takes the trip card when the feed row disagrees (reconcile test)', () => {
+  const LATE_TIP_CENTS = 150;
+
+  async function dataDirWithMinutes(): Promise<string> {
+    const dataDir = await mkdtemp(path.join(tmpdir(), 'uber-agent-ingest-web-'));
+    await setDayMinutes({ dataDir, date: SYNTHETIC_DAY, onlineMin: 190, activeMin: 165 });
+    return dataDir;
+  }
+
+  it('lands the week when the statement has the tip the trip card shows and the feed row lacks, and names the run in the report', async () => {
+    // Arrange - the plain trip's row says $14.82 (tip $3.25); its card and
+    // the statement both have $1.50 more tip.
+    const { capturesDir } = await writeSyntheticWeek({
+      plainTripLateTipCents: LATE_TIP_CENTS,
+      statementTipBumpCents: LATE_TIP_CENTS,
+    });
+    const dataDir = await dataDirWithMinutes();
+
+    // Act
+    const result = await ingestWeb({ capturesDir, dataDir });
+
+    // Assert
+    expect(result.ok).toBe(true);
+    expect(await readFile(path.join(dataDir, 'runs.csv'), 'utf8')).toBe(
+      EXPECTED_RUNS_CSV.replace('14.82,3.25,0.0,completed', '16.32,4.75,0.0,completed'),
+    );
+    expect(await readFile(path.join(dataDir, 'days.csv'), 'utf8')).toBe(
+      EXPECTED_DAYS_CSV.replace('30.72,5.0,6.5,42.22', '30.72,5.0,8.0,43.72'),
+    );
+    expect(result.report).toContain(
+      `the feed row says $14.82 but the trip card's "Your earnings" says $16.32 - the trip card's money was used`,
+    );
+  });
+
+  it('still refuses the week when the statement does not have the money the trip card shows: nothing is written', async () => {
+    // Arrange - the card says $1.50 more than the row; the statement agrees with the row.
+    const { capturesDir } = await writeSyntheticWeek({ plainTripLateTipCents: LATE_TIP_CENTS });
+    const dataDir = await dataDirWithMinutes();
+
+    // Act
+    const result = await ingestWeb({ capturesDir, dataDir });
+
+    // Assert
+    expect(result.ok).toBe(false);
+    expect(result.report).toContain('RECONCILE GATE FAILED - nothing was written:');
+    expect(result.report).toContain(
+      'Σ(day tips) vs week tips - expected $6.50 (650 cents), got $8.00 (800 cents)',
+    );
+    expect(result.report).toContain(
+      'Σ(day total) vs week total - expected $42.22 (4222 cents), got $43.72 (4372 cents)',
+    );
+    expect(result.report).toContain(
+      "  The trips have a tip the statement does not have - if it was paid late, a later week's statement has it: capture that week, then land this one again.",
+    );
+    expect(result.report).not.toContain('after the tips settle');
+    await expect(readFile(path.join(dataDir, 'runs.csv'), 'utf8')).rejects.toThrow('ENOENT');
+  });
+});
