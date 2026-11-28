@@ -2,7 +2,7 @@ import { formatCentsToDisplayDollars } from '../money.js';
 import { isOutsideWeek, type DaySummary, type Run, type WeekSummary } from '../schemas.js';
 
 // Precondition: inputs are zod-parsed (schemas.ts). The schema invariants
-// (tip + toll ≤ total per run, non-negative cents everywhere) guarantee every
+// (tip ≤ total per run, non-negative cents everywhere) guarantee every
 // figure this module formats is a non-negative integer, which
 // formatCentsToDisplayDollars requires. Hand-built objects that bypass the
 // schemas void that guarantee.
@@ -70,19 +70,43 @@ function moneyFailure(
   };
 }
 
+/** A run as the day checks read it. A website run may carry other earnings
+ * of its own (an adjustment printed on its trip card): inside its total,
+ * filed under the day's other earnings and not under its fare. A run read
+ * from the app's list has none. */
+export type ReconciledRun = Run & { readonly otherEarningsCents?: number };
+
 /**
  * The four day-level checksums of the golden-week reconciliation method:
  * extracted runs are trusted only when they sum to Uber's own daily summary.
  * Money is compared in integer cents with zero tolerance.
  */
-export function reconcileDay(runs: readonly Run[], day: DaySummary): ReconcileFailure[] {
+export function reconcileDay(runs: readonly ReconciledRun[], day: DaySummary): ReconcileFailure[] {
   const runTotalCents = sumBy(runs, (run) => run.totalCents);
   const runTipCents = sumBy(runs, (run) => run.tipCents);
+  const runOtherCents = sumBy(runs, (run) => run.otherEarningsCents ?? 0);
   const completedRunCount = runs.filter((run) => run.status === 'completed').length;
 
+  return [
+    ...dayMoneyFailures(day, { runTotalCents, runTipCents, runOtherCents }),
+    ...tripCountFailures(day, completedRunCount),
+  ];
+}
+
+interface RunSums {
+  runTotalCents: number;
+  runTipCents: number;
+  runOtherCents: number;
+}
+
+/** The day's three money checksums against its runs, to the cent. */
+function dayMoneyFailures(day: DaySummary, sums: RunSums): ReconcileFailure[] {
+  const { runTotalCents, runTipCents, runOtherCents } = sums;
   const failures: ReconcileFailure[] = [];
 
-  const totalFromRuns = runTotalCents + day.otherEarningsCents;
+  // A run's own other earnings are inside its total and inside the day's
+  // other earnings: counted once.
+  const totalFromRuns = runTotalCents + day.otherEarningsCents - runOtherCents;
   if (totalFromRuns !== day.totalCents) {
     failures.push(
       moneyFailure(
@@ -101,7 +125,7 @@ export function reconcileDay(runs: readonly Run[], day: DaySummary): ReconcileFa
     );
   }
 
-  const netFareFromRuns = runTotalCents - runTipCents;
+  const netFareFromRuns = runTotalCents - runTipCents - runOtherCents;
   if (netFareFromRuns !== day.netFareCents) {
     failures.push(
       moneyFailure(
@@ -114,20 +138,23 @@ export function reconcileDay(runs: readonly Run[], day: DaySummary): ReconcileFa
     );
   }
 
-  // uber_trip_count − completed runs = bundled add-on trips, which is always ≥ 0;
-  // a negative delta means a run is misbinned or a counter was misread.
-  if (day.uberTripCount < completedRunCount) {
-    failures.push({
+  return failures;
+}
+
+/** uber_trip_count − completed runs = bundled add-on trips, which is always
+ * ≥ 0; a negative delta means a run is misbinned or a counter was misread. */
+function tripCountFailures(day: DaySummary, completedRunCount: number): ReconcileFailure[] {
+  if (day.uberTripCount >= completedRunCount) return [];
+  return [
+    {
       scope: day.date,
       check: 'trip_count_delta',
       expected: completedRunCount,
       actual: day.uberTripCount,
       unit: 'count',
       message: `${day.date}: Uber trip count (${String(day.uberTripCount)}) is below the ${String(completedRunCount)} completed runs - extraction or day-binning is wrong`,
-    });
-  }
-
-  return failures;
+    },
+  ];
 }
 
 type SummaryFields = Pick<
@@ -294,7 +321,7 @@ function unmatchedDayFailure(date: string, runCount: number): ReconcileFailure {
  * means nothing gets written.
  */
 export function reconcile(
-  runs: readonly Run[],
+  runs: readonly ReconciledRun[],
   days: readonly DaySummary[],
   week: WeekSummary,
 ): ReconcileReport {

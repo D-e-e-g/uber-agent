@@ -215,6 +215,18 @@ describe('RunSchema', () => {
     expect(RunSchema.safeParse(bad).success).toBe(false);
   });
 
+  it('accepts a website row whose toll is larger than its pay: the site pays a toll back beside the pay, not inside it', () => {
+    // The site's card: "Your earnings" $18.40, then "Refunds: Toll" $27.15,
+    // then "Trip balance" $45.55.
+    const webRow = { ...goldenRun, runUuid: '3d4e5f6a-0000-4000-8000-000000000001', tripsInRun: 1 };
+    const tollBesidePay = { ...webRow, totalCents: 1840, tollCents: 2715 };
+    const withTip = { ...webRow, totalCents: 1000, tipCents: 800, tollCents: 900 };
+
+    expect(RunSchema.safeParse(tollBesidePay).success).toBe(true);
+    expect(RunSchema.safeParse(withTip).success).toBe(true);
+    expect(RunSchema.safeParse({ ...withTip, tipCents: 1001 }).success).toBe(false);
+  });
+
   it.each([
     ['US-style date', { earningsDate: '06/02/2026' }],
     ['24h clock time', { startTime: '16:18' }],

@@ -95,7 +95,13 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
   the feed (a marker and a payout): it is counted once, as other earnings. A
   bundled run that took on more orders after its feed row was written is
   taken whole from its trip card (money, duration, distance), because the
-  row still shows the first order alone. Lands in `./data` by default. A
+  row still shows the first order alone. A trip card is read as the site
+  prints it. A toll it pays back beside the pay ("Refunds: Toll", after
+  "Your earnings") is kept on the run and is in no pay figure, however
+  large. An adjustment it prints under "Other earnings" is filed under the
+  day's other earnings, as the statement files it, and not under fare. The
+  week's money must still equal the statement to the cent, part by part.
+  Lands in `./data` by default. A
   passing replay prints the landed week's plain summary under its report
   (what `weekly-brief` prints for that week).
 - `weekly-brief`: one week's summary in plain English, the latest stored

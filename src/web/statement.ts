@@ -369,7 +369,10 @@ function toDaySummary(
   const earnings = input.otherEarnings.filter((earning) => earning.date === date);
   const runTotalCents = sumBy(runs, (run) => run.totalCents);
   const tipCents = sumBy(runs, (run) => run.tipCents);
-  const otherEarningsCents = sumBy(earnings, (earning) => earning.amountCents);
+  // A run's own other earnings (an adjustment on its trip card) are inside
+  // its total; the statement files them under other earnings, not fare.
+  const runOtherCents = sumBy(runs, (run) => run.otherEarningsCents);
+  const otherEarningsCents = sumBy(earnings, (earning) => earning.amountCents) + runOtherCents;
   return DaySummarySchema.parse({
     date,
     dayOfWeek: weekdayOf(date),
@@ -377,10 +380,10 @@ function toDaySummary(
     activeMin: minutes?.activeMin ?? null,
     uberTripCount: sumBy(runs, (run) => run.tripsInRun),
     completedRuns: runs.filter((run) => run.status === 'completed').length,
-    netFareCents: runTotalCents - tipCents,
+    netFareCents: runTotalCents - tipCents - runOtherCents,
     otherEarningsCents,
     tipCents,
-    totalCents: runTotalCents + otherEarningsCents,
+    totalCents: runTotalCents + otherEarningsCents - runOtherCents,
   });
 }
 

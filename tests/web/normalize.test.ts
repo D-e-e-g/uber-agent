@@ -485,6 +485,7 @@ describe('normalizeWeek - runs', () => {
           runUuid: UUID.twoLeg,
           tripsInRun: 2,
           points: 6,
+          otherEarningsCents: 0,
         },
       ],
       otherEarnings: [],
@@ -1077,6 +1078,126 @@ describe('normalizeWeek - duplicates and refusals', () => {
 });
 
 describe('normalizeWeek - the breakdown card', () => {
+  /** One completed trip whose earnings card prints `items`. */
+  function tripWith(total: string, items: JsonObject[]): Pulled {
+    return {
+      activity: activity({ formattedTotal: total }),
+      card: card({
+        cards: [summaryCard(), breakdownCard(items)],
+        metadata: { formattedTotal: total },
+      }),
+    };
+  }
+
+  it('reads a toll paid back beside the pay (under Refunds, after Your earnings), however large: the pay is Your earnings alone', () => {
+    // Arrange - the card as the site prints a toll it pays back.
+    const tollBesidePay = tripWith('$18.40', [
+      line('Fare', '$18.40', [line('Base', '$18.40')]),
+      line('Your earnings', '$18.40'),
+      line('Refunds', '$27.15', [line('Toll', '$27.15')]),
+      line('Trip balance', '$45.55'),
+    ]);
+
+    // Act
+    const run = onlyRun(normalizeWeek(weekOf(tollBesidePay)));
+
+    // Assert
+    expect(run).toMatchObject({ totalCents: 1840, tollCents: 2715, tipCents: 0 });
+  });
+
+  it('still refuses a toll printed inside the pay that does not fit in it', () => {
+    // Arrange - a toll under Fare is part of Your earnings, so it cannot exceed it.
+    const tollInsidePay = tripWith('$11.93', [
+      line('Fare', '$11.93', [line('Base', '$4.47'), line('Tolls', '$12.46')]),
+      line('Your earnings', '$11.93'),
+    ]);
+
+    // Act
+    const refusal = refusalOf(() => normalizeWeek(weekOf(tollInsidePay)));
+
+    // Assert
+    expect(refusal.message).toBe(
+      `${UUID.plain}: the trip card prints a toll of $12.46 inside "Your earnings" of $11.93 - a toll inside the pay cannot exceed it`,
+    );
+  });
+
+  it('refuses a toll inside the pay that fits alone and not beside the tip, naming both', () => {
+    // Arrange
+    const tollAndTip = tripWith('$10.00', [
+      line('Fare', '$4.00', [line('Base', '$4.00'), line('Tolls', '$6.00')]),
+      line('Tip', '$6.00'),
+      line('Your earnings', '$10.00'),
+    ]);
+
+    // Act
+    const refusal = refusalOf(() => normalizeWeek(weekOf(tollAndTip)));
+
+    // Assert
+    expect(refusal.message).toBe(
+      `${UUID.plain}: the trip card prints a toll of $6.00 and a tip of $6.00 inside "Your earnings" of $10.00 - together they cannot exceed it`,
+    );
+  });
+
+  it('holds a toll beside the pay to the card\'s own sum: "Trip balance" must be "Your earnings" plus "Refunds", and must be printed', () => {
+    // Arrange
+    const beside = (balance: JsonObject[]): Pulled =>
+      tripWith('$18.40', [
+        line('Fare', '$18.40', [line('Base', '$18.40')]),
+        line('Your earnings', '$18.40'),
+        line('Refunds', '$27.15', [line('Toll', '$27.15')]),
+        ...balance,
+      ]);
+
+    // Act
+    const wrongSum = refusalOf(() =>
+      normalizeWeek(weekOf(beside([line('Trip balance', '$44.55')]))),
+    );
+    const noBalance = refusalOf(() => normalizeWeek(weekOf(beside([]))));
+
+    // Assert
+    expect(wrongSum.message).toBe(
+      `${UUID.plain}: the trip card's "Trip balance" of $44.55 is not its "Your earnings" of $18.40 plus its "Refunds" of $27.15`,
+    );
+    expect(noBalance.message).toBe(
+      `${UUID.plain}: the trip card prints "Refunds" of $27.15 with no "Trip balance" to hold them to`,
+    );
+  });
+
+  it("reads the card's Other earnings line as the run's other earnings, so the rest of its pay that is not a tip is fare", () => {
+    // Arrange - Fare $6.00, a Delivery Adjustment of $0.47, Tip $3.00:
+    // Your earnings $9.47.
+    const adjusted = tripWith('$9.47', [
+      line('Fare', '$6.00', [line('Base', '$6.00')]),
+      line('Other earnings', '$0.47', [line('Delivery Adjustment', '$0.47')]),
+      line('Tip', '$3.00'),
+      line('Your earnings', '$9.47'),
+    ]);
+
+    // Act
+    const run = onlyRun(normalizeWeek(weekOf(adjusted)));
+
+    // Assert
+    expect(run).toMatchObject({ totalCents: 947, tipCents: 300, otherEarningsCents: 47 });
+    expect(onlyRun(normalizeWeek(weekOf(plainTrip))).otherEarningsCents).toBe(0);
+  });
+
+  it('refuses Other earnings on a card that leave no room for them beside the tip', () => {
+    // Arrange
+    const tooMuch = tripWith('$9.47', [
+      line('Other earnings', '$6.00'),
+      line('Tip', '$4.00'),
+      line('Your earnings', '$9.47'),
+    ]);
+
+    // Act
+    const refusal = refusalOf(() => normalizeWeek(weekOf(tooMuch)));
+
+    // Assert
+    expect(refusal.message).toBe(
+      `${UUID.plain}: the trip card prints other earnings of $6.00 and a tip of $4.00, more than its "Your earnings" of $9.47`,
+    );
+  });
+
   it('reads a toll printed at the top level of the breakdown', () => {
     // Arrange
     const tollRun: Pulled = {

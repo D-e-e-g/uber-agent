@@ -69,15 +69,26 @@ const DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 type PayingRow = { totalCents: number; tipCents: number; status: RunStatus };
 const tipWithinTotal = (row: PayingRow) => row.tipCents <= row.totalCents;
 const TIP_WITHIN_TOTAL_MESSAGE = 'tip cannot exceed total';
-// The toll reimbursement is part of the payout, so it can never exceed it.
-const tollWithinTotal = (row: { tollCents: number; totalCents: number }) =>
-  row.tollCents <= row.totalCents;
+// Where the toll sits depends on where the row was read. In the app's trip
+// list (screenshots) the toll reimbursement is part of the payout, so it can
+// never exceed it. On the website's trip card the toll is paid back BESIDE
+// the pay ("Your earnings", then "Refunds: Toll", then "Trip balance"), so
+// it has no bound in the pay (his call of 2026-11-26: all 27 toll cards of
+// his 2026 captures print it that way, one of them larger than its run's
+// pay). A website row is one with a runUuid; normalize.ts still refuses a
+// card that prints a toll inside the pay which does not fit.
+type TollRow = { tipCents: number; tollCents: number; totalCents: number; runUuid?: string };
+const isWebsiteRow = (row: TollRow) => row.runUuid !== undefined;
+const tollWithinTotal = (row: TollRow) => isWebsiteRow(row) || row.tollCents <= row.totalCents;
 const TOLL_WITHIN_TOTAL_MESSAGE = 'toll cannot exceed total';
-// Tip and toll are both components INSIDE the total, so their sum must fit
-// too - the per-field checks alone would miss a joint overflow. This is the
-// only structural guard toll gets: it participates in no reconcile checksum.
-const componentsWithinTotal = (row: { tipCents: number; tollCents: number; totalCents: number }) =>
-  row.tipCents + row.tollCents <= row.totalCents;
+// In the app's list tip and toll are both components INSIDE the total, so
+// their sum must fit too - the per-field checks alone would miss a joint
+// overflow. The toll participates in no reconcile checksum: this is its
+// structural guard on an app row, and normalize.ts holds a website card's
+// toll to the card's own figures (inside the pay: it fits; beside it: the
+// trip balance is the pay plus the refunds).
+const componentsWithinTotal = (row: TollRow) =>
+  isWebsiteRow(row) || row.tipCents + row.tollCents <= row.totalCents;
 const COMPONENTS_WITHIN_TOTAL_MESSAGE = 'tip plus toll cannot exceed total';
 // A canceled run can carry money - a customer cancel's fee, or the fee the
 // app pays on some driver cancels ("$4.00 · Shop and pay · You canceled",
@@ -126,8 +137,10 @@ const weekEndsAfterStart = (week: WeekBounds) => week.weekStart < week.weekEnd;
 const WEEK_ORDER_MESSAGE = 'week must end after it starts';
 
 // Fields shared by a stored run row and a trip-list extraction row.
-// tollCents: the row's own "$X.XX Toll" line, a reimbursement already inside
-// totalCents; a fully visible row without the line states 0 (like tips).
+// tollCents: the row's own "$X.XX Toll" line, a reimbursement: already inside
+// totalCents on a row read from the app's list, beside it on a website row
+// whose trip card lists it under Refunds; a fully visible row without the
+// line states 0 (like tips).
 const runCore = {
   merchant: nonemptyString,
   type: nonemptyString,
