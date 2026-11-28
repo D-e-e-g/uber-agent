@@ -74,8 +74,9 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
   the statement PDF read for the week's Fare, Other earnings, Tip and Your
   earnings, day rows derived from the rows with the typed minutes, and the
   same reconcile gate as the screenshot path: the week's money must equal
-  the statement to the cent or nothing is written (re-pull after the tips
-  settle). Late-paid money counts in the week earned, where the trips are: a
+  the statement to the cent or nothing is written (the report says what
+  to do: pull again after the tips settle, or capture the later week that
+  pays a late tip). Late-paid money counts in the week earned, where the trips are: a
   tip or an adjustment paid a week or two later is printed on the later
   statement under "Events from previous weeks". The later week lands with
   its own money alone and its report names the week the money was earned
@@ -90,12 +91,16 @@ node dist/cli.js pin-references [--data <data-dir>]   (writes <data-dir>/referen
   printing a rate (the weekly summary, `recommend`, the chat's `day_rates`
   view, which holds only days with online time). Pay for each hour on a
   trip, the zones, the trip types and the times of day read every trip and
-  are whole. Two cases the site serves oddly land with a note in the report. A
+  are whole. Three cases the site serves oddly land with a note in the report. A
   paid Quest is its own `Promotion` group on the statement and two rows in
   the feed (a marker and a payout): it is counted once, as other earnings. A
   bundled run that took on more orders after its feed row was written is
   taken whole from its trip card (money, duration, distance), because the
-  row still shows the first order alone. A trip card is read as the site
+  row still shows the first order alone. Any other run whose feed row and
+  trip card disagree on the money (a tip added after the row was written)
+  takes the card's money and keeps the row's duration and distance; the
+  week must still match the statement to the cent, so a week whose cards
+  do not sum to it stays out. A trip card is read as the site
   prints it. A toll it pays back beside the pay ("Refunds: Toll", after
   "Your earnings") is kept on the run and is in no pay figure, however
   large. An adjustment it prints under "Other earnings" is filed under the

@@ -14,11 +14,13 @@ import type {
 // Feed rows and trip cards -> the store's Run rows and the day's other
 // earnings, pure. The app's own day boundary dates every row (4 AM on the
 // market clock, dayBoundary.ts's DAY_START_MIN, D10). Money comes from the
-// trip card's settled breakdown, cross-checked against the feed row; duration
-// and distance come from the feed row. One exception, with a note: a bundled
-// run that took on more orders after its feed row was written is taken whole
-// from its card (money, duration, distance), because the row still describes
-// the first order alone. Text is normalized here so the store never sees the
+// trip card's settled breakdown; duration and distance come from the feed
+// row. Where the row and the card disagree on the money, the card's is taken,
+// with a note: the row can be stale (a tip added after it was written). One
+// more exception, with a note: a bundled run that took on more orders after
+// its feed row was written is taken whole from its card (money, duration,
+// distance), because the row still describes the first order alone. Text is
+// normalized here so the store never sees the
 // site's double spaces or ", USA" suffixes. A completed run with a fact
 // missing (no trip metadata, no breakdown card, no total line) is refused by
 // uuid, never landed as a zero; only cancels, which the site renders with a
@@ -28,7 +30,8 @@ import type {
 // gate's job against the weekly statement.
 
 /** Raised when a week's rows cannot be turned into trusted runs: a card
- * missing, settled money disagreeing, a figure that cannot be read. */
+ * missing, a card that does not agree with itself, a figure that cannot be
+ * read or stored. */
 export class NormalizeError extends Error {
   constructor(message: string) {
     super(message);
@@ -60,8 +63,8 @@ export interface NormalizedWeek {
   runs: readonly NormalizedRun[];
   otherEarnings: readonly NormalizedOtherEarning[];
   /** Where a rule fell back (a cancel's card with no breakdown), took the
-   * card over the row (a run that grew) or left a row's money out (a paid
-   * QUEST row), one line each. */
+   * card over the row (money that disagrees, a run that grew) or left a
+   * row's money out (a paid QUEST row), one line each. */
   notes: readonly string[];
 }
 
@@ -378,10 +381,11 @@ const MIN_BUNDLED_ORDERS = 2;
  * order alone while the card of the same run counts every order, and a
  * re-pull serves the same row. Every sign must agree: a completed, bundled
  * run whose card says more money over a longer duration (in seconds, not
- * rounded minutes) and a longer distance. Anything less is not this - the
- * same effort with different money is settled money moving between the two
- * calls - and stays a refusal. Duration and distance have no gate behind
- * them, which is why the card must corroborate itself on all three. */
+ * rounded minutes) and a longer distance. Anything less is not this: the
+ * card's money is still taken, and the row's duration and distance are
+ * kept. Duration and distance have no gate behind them, which is why the
+ * card must corroborate itself on all three before its own replace the
+ * row's. */
 function grownRunEffortOf(
   activity: FeedActivity,
   card: TripCard,
@@ -403,9 +407,24 @@ function grownRunEffortOf(
   return { durationMin: Math.round(cardSeconds / SECONDS_PER_MINUTE), miles: cardMiles };
 }
 
-/** The card's settled breakdown, held against the feed row's total: equal,
- * or the card of a run that grew after its row (the statement gate then
- * holds the week's money to the cent), or a refusal. */
+/** A card taken over its feed row must back its breakdown with its own
+ * total, the one money figure on the card outside the breakdown: no row
+ * agrees with it any more, so the card has to agree with itself. */
+function assertCardBacksItsTotal(activity: FeedActivity, card: TripCard, totalCents: number): void {
+  const ownTotal = card.metadata.formattedTotal;
+  if (ownTotal === dollarsOf(totalCents)) return;
+  throw new NormalizeError(
+    `${activity.uuid}: the feed row says ${activity.formattedTotal} and the trip card's "${TOTAL_LABEL}" says ${dollarsOf(totalCents)}, but the card's own total says ${ownTotal} - a card that does not agree with itself is not taken over its row`,
+  );
+}
+
+/** The card's settled breakdown, held against the feed row's total. Where
+ * the two disagree the card's money is taken (his call of 2026-11-27: the
+ * row can be stale, as for a tip added after it was written, and a re-pull
+ * serves the same row) and a note names both amounts; the statement gate
+ * then holds the week's money to the cent, so a week whose cards do not
+ * sum to the statement still stays out. The row's duration and distance
+ * are kept, unless the card is that of a run that grew after its row. */
 function cardSettledRunOf(
   activity: FeedActivity,
   card: TripCard,
@@ -418,12 +437,17 @@ function cardSettledRunOf(
   if (totalCents === parseDollarsToCents(activity.formattedTotal)) {
     return { ...money, ...feedEffort, note: null };
   }
-  const cardTotal = `$${formatCentsToDisplayDollars(totalCents)}`;
+  assertCardBacksItsTotal(activity, card, totalCents);
+  const cardTotal = dollarsOf(totalCents);
   const grownEffort = grownRunEffortOf(activity, card, status, totalCents);
   if (grownEffort === null) {
-    throw new NormalizeError(
-      `${activity.uuid}: the feed row says ${activity.formattedTotal} but the trip card's "${TOTAL_LABEL}" says ${cardTotal} - settled money disagrees, re-pull the week`,
-    );
+    // A cancel has no duration or distance to keep.
+    const kept = status === 'completed' ? ", the row's duration and distance kept" : '';
+    return {
+      ...money,
+      ...feedEffort,
+      note: `${activity.uuid}: the feed row says ${activity.formattedTotal} but the trip card's "${TOTAL_LABEL}" says ${cardTotal} - the trip card's money was used${kept}`,
+    };
   }
   return {
     ...money,
@@ -509,12 +533,22 @@ interface NormalizedRunEntry {
   note: string | null;
 }
 
+/** The store's row for a run, its refusal naming the run: the card's
+ * figures are untrusted, and the store's rules (a canceled run carries no
+ * tip, a tip fits in its total) may not hold for them. */
+function storedRunOf(uuid: string, fields: Record<string, unknown>): Run {
+  const parsed = RunSchema.safeParse(fields);
+  if (parsed.success) return parsed.data;
+  const reasons = parsed.error.issues.map((issue) => issue.message).join('; ');
+  throw new NormalizeError(`${uuid}: the run's figures cannot be stored - ${reasons}`);
+}
+
 function toRun(activity: FeedActivity, card: TripCard): NormalizedRunEntry {
   const status = statusOf(activity);
   const settled = settledRunOf(activity, card, status);
   const addresses = addressesOf(activity, card);
   const tripsInRun = tripsInRunOf(status, card);
-  const run = RunSchema.parse({
+  const run = storedRunOf(activity.uuid, {
     earningsDate: earningsDateOf(activity.recognizedAt),
     startTime: clockLabelOf(activity.recognizedAt),
     merchant: normalizeAddress(addresses.pickup),

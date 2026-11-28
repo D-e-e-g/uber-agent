@@ -623,7 +623,7 @@ describe('ingest-web command', () => {
     expect(result.stdout).toContain('RECONCILE GATE FAILED - nothing was written:');
     expect(result.stdout).toContain('vs week tips');
     expect(result.stdout).toContain(
-      '  The statement and the rows disagree - re-pull the week after the tips settle.',
+      "  The statement has a tip the trips do not have - pull the week again after the tips settle. A trip card already saved is not pulled again: remove it from the week's trips folder first.",
     );
     expect(result.stdout).not.toContain('CSVs updated');
     expect(result.stdout).not.toContain(SUMMARY_HEADING);
@@ -695,7 +695,7 @@ describe('ingest-web command', () => {
     // Assert
     expect(result.code).toBe(1);
     expect(result.stdout).toContain('RECONCILE GATE FAILED');
-    expect(result.stdout).toContain('re-pull');
+    expect(result.stdout).toContain('pull the week again after the tips settle');
     expect(await storeFiles(dataDir)).toStrictEqual(before);
   });
 
