@@ -66,6 +66,25 @@ describe('ingest-web reads the trip card as the site prints it (reconcile test)'
     expect(await csv(dataDir, 'weeks.csv')).toBe(EXPECTED_WEEKS_CSV);
   });
 
+  it('lands a week nobody tipped in: its statement prints no Tip line, the week has $0.00 tips, and the totals equal the statement', async () => {
+    // Arrange - the runs pay their fare alone: $11.57 and $19.15.
+    const { capturesDir } = await writeSyntheticWeek({ hasNoTips: true });
+    const dataDir = await dataDirWithMinutes();
+
+    // Act
+    const result = await ingestWeb({ capturesDir, dataDir });
+
+    // Assert - net fare as it was, tips 6.50 -> 0, total 42.22 - 6.50.
+    expect(result.report).toContain('All reconciliation checksums passed');
+    expect(result.ok).toBe(true);
+    expect(await csv(dataDir, 'days.csv')).toBe(
+      EXPECTED_DAYS_CSV.replace('30.72,5.0,6.5,42.22', '30.72,5.0,0.0,35.72'),
+    );
+    expect(await csv(dataDir, 'weeks.csv')).toBe(
+      EXPECTED_WEEKS_CSV.replace('30.72,5.0,6.5,42.22', '30.72,5.0,0.0,35.72'),
+    );
+  });
+
   it("lands a week whose statement files a trip's delivery adjustment under other earnings: 47 cents leave the fare, the totals stay", async () => {
     // Arrange
     const { capturesDir } = await writeSyntheticWeek({ plainTripAdjustmentCents: 47 });

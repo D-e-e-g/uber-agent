@@ -270,7 +270,43 @@ describe('parseStatementLines', () => {
     );
   });
 
-  it.each([['Fare'], ['Tip'], ['Your earnings']])(
+  it('reads a week with no tips: Uber prints no Tip line, and Fare + Other earnings = Your earnings', () => {
+    // Arrange
+    const lines = [
+      'Your earnings $150.50',
+      'Breakdown of Your earnings',
+      'Fare $140.25',
+      'Base $140.25',
+      'Other earnings $10.25',
+      'Earnings guarantee $10.25',
+      'Your earnings $150.50',
+    ];
+
+    // Act
+    const money = parseStatementLines(lines);
+
+    // Assert
+    expect(money).toStrictEqual({
+      netFareCents: 14025,
+      otherEarningsCents: 1025,
+      tipCents: 0,
+      totalCents: 15050,
+    });
+  });
+
+  it('refuses a statement whose Tip line went unread: the parts no longer sum to Your earnings', () => {
+    // Act - the $169.05 the line carried is missed, never assumed to be $0.
+    const refusal = refusalOf(() => parseStatementLines(withoutLabel('Tip')));
+
+    // Assert
+    expect(refusal.name).toBe('StatementError');
+    expect(refusal.message).toContain(
+      'statement breakdown does not sum: Fare $946.60 + Other earnings $35.23 = $981.83, ' +
+        'but Your earnings is $1150.88',
+    );
+  });
+
+  it.each([['Fare'], ['Your earnings']])(
     'refuses a statement with no "%s" line, naming the missing label - never assumes $0',
     (label) => {
       // Act
@@ -361,9 +397,11 @@ describe('parseStatementLines', () => {
     // Act
     const refusal = refusalOf(() => parseStatementLines(withTips));
 
-    // Assert
-    expect(refusal.message).toContain('Tip');
-    expect(refusal.message).toMatch(/missing/i);
+    // Assert - "Tips" is not read as the Tip line, so its money is missed.
+    expect(refusal.message).toContain(
+      'statement breakdown does not sum: Fare $946.60 + Other earnings $35.23 = $981.83, ' +
+        'but Your earnings is $1150.88',
+    );
   });
 });
 
