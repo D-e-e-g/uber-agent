@@ -11,6 +11,7 @@ import {
   type FeedActivity,
   type StatementSummary,
   type TripCard,
+  type TripComponent,
 } from '../../src/web/schemas.js';
 import { loadEnvelopeFixture } from './fixtures.js';
 import { minimalPdf, type PdfTextLine } from './minimalPdf.js';
@@ -67,6 +68,10 @@ export interface SyntheticWeekOptions {
   /** Money for trips of earlier weeks, paid on this statement: printed as
    * the statement prints it, a summary line and its own breakdown. */
   previousWeeks?: SyntheticLateMoney;
+  /** True makes it a week nobody tipped in: each run's pay is its fare
+   * alone, no row or card carries a tip, and the statement prints no Tip
+   * line, as Uber prints such a week. */
+  hasNoTips?: boolean;
 }
 
 /** Late money by part; a part of 0 or absent prints no line. */
@@ -120,12 +125,28 @@ function questActivities(template: FeedActivity, quest: SyntheticQuest): FeedAct
   return quest.hasPayoutRow ? [marker, payout] : [marker];
 }
 
-async function syntheticActivities(quest: SyntheticQuest | undefined): Promise<FeedActivity[]> {
+/** The row as it would be had nobody tipped: its total less its tip, and no tip on it. */
+function untippedRowOf(activity: FeedActivity): FeedActivity {
+  const details = activity.breakdownDetails;
+  if (details === null) return activity;
+  return FeedActivitySchema.parse({
+    ...activity,
+    formattedTotal: dollars(cents(activity.formattedTotal) - cents(details.formattedTip)),
+    breakdownDetails: { ...details, formattedTip: null },
+  });
+}
+
+async function syntheticActivities(
+  quest: SyntheticQuest | undefined,
+  hasNoTips = false,
+): Promise<FeedActivity[]> {
   const page = parseFeedPage((await loadEnvelopeFixture('feed-page.json')).data);
   if (page.activities === null) throw new Error('fixture feed page has no activities');
-  const rows = page.activities.map((activity, index) =>
-    FeedActivitySchema.parse({ ...activity, recognizedAt: RECOGNIZED_AT[index] }),
-  );
+  const rows = page.activities
+    .map((activity, index) =>
+      FeedActivitySchema.parse({ ...activity, recognizedAt: RECOGNIZED_AT[index] }),
+    )
+    .map((activity) => (hasNoTips ? untippedRowOf(activity) : activity));
   if (quest === undefined) return rows;
   const misc = rows.find((row) => row.type === 'MISC');
   if (misc === undefined) throw new Error('fixture feed page has no MISC row');
@@ -241,9 +262,44 @@ function cancelCardOf(activity: FeedActivity): TripCard {
   });
 }
 
-/** The fixture's two-leg card (6 points, $22.40, tip $3.25), refiled under the CT row. */
-async function twoLegCardOf(activity: FeedActivity): Promise<TripCard> {
-  const card = parseTripCard((await loadEnvelopeFixture('trip-card.json')).data);
+const TIP_LINE_LABELS: readonly string[] = ['Tip', 'Customer tip'];
+const TOTAL_LINE_LABEL = 'Your earnings';
+
+/** One card component as it would be had nobody tipped: no tip line in a
+ * breakdown, "Your earnings" and the headline at the untipped total. */
+function untippedComponentOf(component: TripComponent, total: string): TripComponent {
+  if (component.type === 'heroV2') return { ...component, heroV2: { title: total } };
+  const list = component.breakdownListV2;
+  if (list === undefined) return component;
+  const items = list.items
+    .filter((item) => !TIP_LINE_LABELS.includes(item.label))
+    .map((item) => (item.label === TOTAL_LINE_LABEL ? { ...item, formattedValue: total } : item));
+  return { ...component, breakdownListV2: { ...list, items } };
+}
+
+/** The fixture card with its tip taken out, paying `total`. */
+function untippedCardOf(card: TripCard, total: string): TripCard {
+  return {
+    ...card,
+    cards: card.cards.map((inner) => ({
+      ...inner,
+      components: inner.components
+        .filter((component) => component.statListItemV2?.icon?.iconType !== 'TIP')
+        .map((component) => untippedComponentOf(component, total)),
+    })),
+    metadata: { ...card.metadata, formattedTotal: total },
+  };
+}
+
+/** The fixture's two-leg card (6 points, $22.40, tip $3.25), refiled under
+ * the CT row; in a week nobody tipped in, without its tip. */
+async function twoLegCardOf(
+  activity: FeedActivity,
+  options: SyntheticWeekOptions,
+): Promise<TripCard> {
+  const fixtureCard = parseTripCard((await loadEnvelopeFixture('trip-card.json')).data);
+  const card =
+    options.hasNoTips === true ? untippedCardOf(fixtureCard, activity.formattedTotal) : fixtureCard;
   return TripCardSchema.parse({
     ...card,
     metadata: { ...card.metadata, uuid: activity.uuid, requestedAt: activity.recognizedAt },
@@ -252,7 +308,7 @@ async function twoLegCardOf(activity: FeedActivity): Promise<TripCard> {
 
 async function cardOf(activity: FeedActivity, options: SyntheticWeekOptions): Promise<TripCard> {
   if (activity.status !== 'COMPLETED') return cancelCardOf(activity);
-  if (activity.type === 'CT') return twoLegCardOf(activity);
+  if (activity.type === 'CT') return twoLegCardOf(activity, options);
   return completedCardOf(activity, PLAIN_TRIP_POINTS, options);
 }
 
@@ -266,11 +322,6 @@ function labelAndValue(y: number, label: string, value: string): PdfTextLine {
   };
 }
 
-/** The statement's anchors from the rows: Fare = run totals - run tips,
- * Other earnings = the MISC rows that are not a Quest's payout, Tip = run
- * tips, Your earnings = all of it. A Quest is printed as the statement
- * prints it, whatever the feed holds: its own Promotion group between Fare
- * and Other earnings. */
 /** The previous-weeks lines as the statement prints them: one line in the
  * summary, then a breakdown of its own that ends on a second Your earnings. */
 function previousWeeksLines(late: SyntheticLateMoney | undefined): PdfTextLine[] {
@@ -299,6 +350,12 @@ function previousWeeksLines(late: SyntheticLateMoney | undefined): PdfTextLine[]
   ];
 }
 
+/** The statement's anchors from the rows: Fare = run totals - run tips,
+ * Other earnings = the MISC rows that are not a Quest's payout, Tip = run
+ * tips (no line at all when there are none, as Uber prints a week nobody
+ * tipped in), Your earnings = all of it. A Quest is printed as the
+ * statement prints it, whatever the feed holds: its own Promotion group
+ * between Fare and Other earnings. */
 function statementPdfBase64(
   activities: readonly FeedActivity[],
   tipBumpCents: number,
@@ -321,6 +378,9 @@ function statementPdfBase64(
           labelAndValue(610, 'Promotion', dollars(questCents)),
           labelAndValue(605, 'Quest', dollars(questCents)),
         ];
+  const statementTipCents = tipCents + tipBumpCents;
+  const tipLines =
+    statementTipCents === 0 ? [] : [labelAndValue(580, 'Tip', dollars(statementTipCents))];
   const pdf = minimalPdf([
     { y: 740, parts: [{ x: 72, text: 'Weekly Statement' }] },
     { y: 720, parts: [{ x: 72, text: 'Jun 1, 2026 4:00 AM - Jun 8, 2026 4:00 AM' }] },
@@ -329,7 +389,7 @@ function statementPdfBase64(
     labelAndValue(620, 'Fare', dollars(runTotalCents - tipCents - adjustmentCents)),
     ...promotionLines,
     labelAndValue(600, 'Other earnings', dollars(otherCents + adjustmentCents)),
-    labelAndValue(580, 'Tip', dollars(tipCents + tipBumpCents)),
+    ...tipLines,
     labelAndValue(560, 'Your earnings', dollars(totalCents)),
     ...previousWeeksLines(previousWeeks),
   ]);
@@ -354,7 +414,7 @@ export async function writeSyntheticWeek(
   const root = await mkdtemp(path.join(tmpdir(), 'uber-agent-synthetic-week-'));
   const capturesDir = path.join(root, SYNTHETIC_WEEK_START);
   await mkdir(path.join(capturesDir, 'trips'), { recursive: true });
-  const activities = await syntheticActivities(options.quest);
+  const activities = await syntheticActivities(options.quest, options.hasNoTips);
   const summary = await statementSummary();
   await writeFile(
     path.join(capturesDir, 'feed.json'),
