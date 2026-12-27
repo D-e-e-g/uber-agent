@@ -174,8 +174,8 @@ function amountLinesOf(lines: readonly string[]): AmountLine[] {
 
 /** One breakdown's money: its parts as printed, summed against its Your
  * earnings. A part named in `required` is refused when missing; any other
- * reads as none (a week with no other earnings prints no such line), and
- * an amount this reader missed still fails the sum. */
+ * reads as none (a week with no other earnings, or no tips, prints no such
+ * line), and an amount this reader missed still fails the sum. */
 function breakdownMoneyOf(
   amountLines: readonly AmountLine[],
   required: readonly string[],
@@ -219,7 +219,7 @@ function breakdownMoneyOf(
  * order): what it earned that week, without anything the statement also
  * pays for earlier weeks. */
 export function parseStatementLines(lines: readonly string[]): StatementMoney {
-  return breakdownMoneyOf(amountLinesOf(sectionsOf(lines).own), [FARE_LABEL, TIP_LABEL], '');
+  return breakdownMoneyOf(amountLinesOf(sectionsOf(lines).own), [FARE_LABEL], '');
 }
 
 /** The money the statement pays for trips of earlier weeks, part by part;
